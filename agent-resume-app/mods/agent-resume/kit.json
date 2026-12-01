@@ -42,7 +42,16 @@
       "path": "noHook",
       "default": true,
       "label": "Agents without a hook",
-      "hint": "Record them too, and resume the last session in the folder."
+      "hint": "Record them too. With no known session, they wait in the panel for Resume."
+    },
+    {
+      "id": "autolast",
+      "type": "bool",
+      "key": "agent-resume.config",
+      "path": "autoLast",
+      "default": false,
+      "label": "Auto resume the last session",
+      "hint": "With no known session: the last one of the folder, if it has one such agent."
     },
     {
       "id": "permissions",

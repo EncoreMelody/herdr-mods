@@ -78,8 +78,10 @@ export class Panel {
         this.stepper(t, c.settleMs)))
       .child(this.settingRow(t, "Toast", "Show a notification after a resume.",
         this.toggle(t, "set-toast", c.toast, () => setConfig({ toast: !c.toast }))))
-      .child(this.settingRow(t, "Agents without a hook", "Record them too, and resume the last session in the folder.",
+      .child(this.settingRow(t, "Agents without a hook", "Record them too. With no known session, they wait here for Resume.",
         this.toggle(t, "set-nohook", c.noHook, () => setConfig({ noHook: !c.noHook }))))
+      .child(this.settingRow(t, "Auto resume the last session", "With no known session: the last one of the folder, if it has one such agent.",
+        this.toggle(t, "set-autolast", c.autoLast, () => setConfig({ autoLast: !c.autoLast }))))
       .child(this.settingRow(t, "Keep permission flags", "Resume with --dangerously-skip-permissions and other flags that give permissions.",
         this.toggle(t, "set-permissions", c.keepPermissions, () => setConfig({ keepPermissions: !c.keepPermissions }))))
       .child(this.section(t, `Monitored sessions (${rows.length})`))
@@ -99,7 +101,7 @@ export class Panel {
       )
       .child(
         div().px(14).py(8).border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
-          .child(this.message ?? "Without a hook, the mod resumes the last session in the folder."),
+          .child(this.message ?? "With no known session, Resume opens the last session of the folder."),
       );
   }
 

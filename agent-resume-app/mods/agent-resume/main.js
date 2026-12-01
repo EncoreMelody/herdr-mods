@@ -24,7 +24,7 @@ import {
   AGENTS, config, labeled, inspect, sessionState, resumeNow, forget,
   agentForApp, recordWithoutHook, refreshPid,
 } from "./resume.js";
-import { codexSessions, matchCodex } from "./codex.js";
+import { codexSessions, matchCodex, sameFolder } from "./codex.js";
 import { Panel } from "./panel.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
@@ -40,6 +40,17 @@ const EXIT_MS = 10000;
 // An agent with no labels for this long has no hook: record it without a session id.
 const NO_HOOK_MS = 10000;
 
+// May the mod resume this terminal on its own? Not when a limiting flag is missing. With no session
+// id, the "last" command opens the last session of the folder: with 2 agents of the same kind in a
+// folder, or a session from elsewhere, that is the wrong one. Then only a person resumes it (the panel).
+export function autoResume(t, list, c) {
+  const l = t.labels;
+  if (!c.enabled || l["resume.hold"]) return false;
+  if (l["resume.session"]) return true;
+  if (!c.autoLast) return false;
+  return list.filter((o) => o.labels["resume.agent"] === l["resume.agent"] && sameFolder(o.cwd, t.cwd)).length === 1;
+}
+
 export default class AgentResume extends View {
   init(_p, cx) {
     // An overlay gets its props from props(), not from the init argument.
@@ -54,6 +65,7 @@ export default class AgentResume extends View {
     this.agentSince = {}; // address -> time the agent started (0: it ran before the mod started)
     this.scans = 0;
     this.busy = false;
+    this.waiting = 0; // sessions that wait for a person in the panel
     this.lastCount = 0; // sessions resumed in the last scan that resumed any
     cx.timer.every(SCAN_MS, (cx) => kitOff() || this.scan(cx));
     this.scan(cx);
@@ -71,6 +83,7 @@ export default class AgentResume extends View {
     const c = config();
     const now = Date.now();
     const toResume = [];
+    let waiting = 0; // sessions that wait for a person
     const toCheckExit = [];
     const toRefresh = [];
     const toForget = [];
@@ -101,8 +114,8 @@ export default class AgentResume extends View {
         if (now - this.quietSince[t.address] >= EXIT_MS) toCheckExit.push(t);
         continue;
       }
-      // A flag that limits the agent is missing: only a person resumes it (the panel).
-      if (c.enabled && !t.labels["resume.hold"]) toResume.push(t);
+      if (autoResume(t, list, c)) toResume.push(t);
+      else if (t.pid && sessionState(t) === "waiting") waiting++;
     }
     const toRecord = this.unlabeledAgents(now, c.noHook);
     const codexTerms = list.filter((t) => t.status && t.labels["resume.agent"] === "codex");
@@ -115,6 +128,7 @@ export default class AgentResume extends View {
       return named && current && named !== current && t.labels["herdr.tab"];
     });
     this.scans++;
+    if (waiting !== this.waiting) { this.waiting = waiting; cx.notify(); }
 
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -123,7 +137,7 @@ export default class AgentResume extends View {
         for (const t of toForget) await forget(t.address);
         for (const t of toCheckExit) await this.checkExit(t);
         for (const t of toRefresh) await refreshPid(t.address);
-        for (const a of toRecord) await recordWithoutHook(a.address, a.agent);
+        for (const a of toRecord) await recordWithoutHook(a.address, a.agent, a.since);
         if (codexTerms.length > 0) await this.matchCodex(codexTerms, list);
         for (const t of toUnname) {
           run("tab.rename", { id: t.labels["herdr.tab"], name: "" });
@@ -158,6 +172,7 @@ export default class AgentResume extends View {
       cwd: t.cwd,
       session: t.labels["resume.session"] ?? "",
       since: this.agentSince[t.address] ?? 0,
+      created: t.created_ms ?? 0,
     }));
     const taken = list
       .filter((t) => t.labels["resume.agent"] === "codex" && !codexTerms.includes(t))
@@ -186,7 +201,7 @@ export default class AgentResume extends View {
       const wait = agent === "codex" ? 0 : NO_HOOK_MS;
       if (now - (this.unlabeledSince[a.address] || now - NO_HOOK_MS) >= wait) {
         this.agentSince[a.address] = this.unlabeledSince[a.address];
-        found.push({ address: a.address, agent });
+        found.push({ address: a.address, agent, since: this.unlabeledSince[a.address] });
       }
     }
     for (const address of Object.keys(this.unlabeledSince)) {
@@ -236,7 +251,7 @@ export default class AgentResume extends View {
     const on = config().enabled;
     const count = labeled().length;
     const text = on
-      ? `Resume on · ${count} ${count === 1 ? "session" : "sessions"}`
+      ? `Resume on · ${this.waiting ? `${this.waiting} waiting` : `${count} ${count === 1 ? "session" : "sessions"}`}`
       : "Resume off";
     return h_flex()
       .id("agent-resume")
@@ -254,7 +269,7 @@ export default class AgentResume extends View {
       .hover((s) => s.text_color(t.foreground))
       .tooltip(this.tooltip(on))
       .on_click(() => this.openPanel())
-      .child(div().flex_none().size(7).rounded(4).bg(on ? t.ansi2 : t.dim))
+      .child(div().flex_none().size(7).rounded(4).bg(!on ? t.dim : this.waiting ? t.blocked : t.ansi2))
       .child(div().truncate().child(text));
   }
 
@@ -262,7 +277,8 @@ export default class AgentResume extends View {
     const last = this.lastCount > 0
       ? ` Last resume: ${this.lastCount} ${this.lastCount === 1 ? "session" : "sessions"}.`
       : "";
+    const wait = on && this.waiting > 0 ? ` ${this.waiting} without a known session: resume them in the panel.` : "";
     return (on ? "Agent Resume monitors your agent sessions." : "Agent Resume is off.")
-      + last + " Click to open the panel.";
+      + wait + last + " Click to open the panel.";
   }
 }

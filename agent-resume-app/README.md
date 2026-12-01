@@ -33,7 +33,12 @@ types the resume command of the agent in each of these shells (for example
     the mod types in it.
   - **Toast**: on or off. The notification after a resume.
   - **Agents without a hook**: on or off (default on). The mod also records
-    agents that have no hook, and resumes the last session of their folder.
+    agents that have no hook. It takes the session from the command of the
+    terminal (for example `agy --conversation <id>`) when it can. With no known
+    session, the terminal waits in the panel: **Resume** opens the last session
+    of the folder. The indicator then shows their count: `Resume on · 2 waiting`.
+  - **Auto resume the last session**: on or off (default off). On: the mod types
+    that command on its own, only when the folder has one agent of that kind.
   - **Keep permission flags**: on or off (default off). Off leaves out the
     flags that give the agent more permissions: `--dangerously-skip-permissions`,
     `--allowedTools`, `--auto`, and a `--permission-mode` or `--mode` other than
@@ -274,8 +279,11 @@ record the session id.
   the session is newer than the one the terminal has.
 - **Codex flags** are not recorded. Put them in `~/.codex/config.toml` (for
   example the sandbox and the approval policy) or in a shell function.
-- **The mode without a hook** resumes the last session of the folder. With 2
-  agents of the same kind in one folder, both can open the same session.
+- **The mode without a hook** does not know the session, unless the command of
+  the terminal names it. **Resume** then opens the last session of the folder,
+  which can be a session from elsewhere.
+- **Codex that ran before the mod** gets a session only when the folder has one
+  such terminal and one session that started after the terminal was made.
 - **Remote machines.** The Codex session files are read on this computer
   only. The hooks work on any machine where herdr-core runs.
 - **Windows paths with spaces** do not work in the agy hook.

@@ -72,9 +72,10 @@ export async function codexSessions() {
   return out.sort((a, b) => b.startMs - a.startMs);
 }
 
-// Chooses a session for each Codex terminal. terms: [{ address, cwd, session, since }]
+// Chooses a session for each Codex terminal. terms: [{ address, cwd, session, since, created }]
 //   session: its recorded session id (or "")
 //   since: the time the mod saw its agent start (0 if the agent ran before the mod)
+//   created: the time the terminal was made (0: not known)
 // Returns [{ address, id }] for the terminals whose session must change.
 export function matchCodex(terms, sessions, takenElsewhere) {
   const taken = new Set(takenElsewhere);
@@ -88,8 +89,16 @@ export function matchCodex(terms, sessions, takenElsewhere) {
     if (candidates.length === 0) continue;
     const newest = candidates[0];
     if (!t.session) {
-      // A new agent: only a session that started after the agent (when the mod saw it start).
+      // A new agent: only a session that started after the agent.
       if (t.since && newest.startMs < t.since - 5000) continue;
+      // The agent ran before the mod: its session can be any session of the folder. Take one only
+      // when there is no choice: one such terminal in the folder, and one session that started
+      // after the terminal was made. Otherwise leave it empty: a wrong session is worse than none.
+      if (!t.since) {
+        const unknown = sameCwd.filter((o) => !o.session && !o.since);
+        const possible = t.created ? candidates.filter((s) => s.startMs >= t.created) : [];
+        if (unknown.length !== 1 || possible.length !== 1) continue;
+      }
     } else {
       // A new session in the same agent (/new): only if this is the one Codex terminal of the
       // folder, and the session started after the mod saw the agent start. It must also be newer
