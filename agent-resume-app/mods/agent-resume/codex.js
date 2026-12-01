@@ -92,8 +92,13 @@ export function matchCodex(terms, sessions, takenElsewhere) {
       if (t.since && newest.startMs < t.since - 5000) continue;
     } else {
       // A new session in the same agent (/new): only if this is the one Codex terminal of the
-      // folder, and the session started after the mod saw the agent start.
+      // folder, and the session started after the mod saw the agent start. It must also be newer
+      // than the session of the terminal: after /new the old session has no terminal, so it is a
+      // candidate again, and without this test the terminal goes back and forth between the two.
+      // (A session that is not in the list is older than DAYS days: every candidate is newer.)
       if (sameCwd.length !== 1 || !t.since || newest.startMs < t.since) continue;
+      const current = sessions.find((s) => s.id === t.session);
+      if (current && newest.startMs <= current.startMs) continue;
     }
     taken.add(newest.id);
     changes.push({ address: t.address, id: newest.id });
