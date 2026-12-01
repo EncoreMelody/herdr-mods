@@ -101,7 +101,8 @@ export default class AgentResume extends View {
         if (now - this.quietSince[t.address] >= EXIT_MS) toCheckExit.push(t);
         continue;
       }
-      if (c.enabled) toResume.push(t);
+      // A flag that limits the agent is missing: only a person resumes it (the panel).
+      if (c.enabled && !t.labels["resume.hold"]) toResume.push(t);
     }
     const toRecord = this.unlabeledAgents(now, c.noHook);
     const codexTerms = list.filter((t) => t.status && t.labels["resume.agent"] === "codex");

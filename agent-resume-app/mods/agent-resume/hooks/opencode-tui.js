@@ -85,7 +85,7 @@ function start(currentRoot) {
       const pid = out ? JSON.parse(out).pid : undefined;
       if (pid === undefined) return;
       const ok = await run(["label", terminal, "resume.agent=opencode", `resume.session=${id}`,
-        `resume.pid=${pid}`, `resume.args=${args}`, "resume.tried="]);
+        `resume.pid=${pid}`, `resume.args=${args}`, "resume.hold=", "resume.tried="]);
       if (ok !== null) recorded = id;
     } catch {
       // Try again on the next poll.

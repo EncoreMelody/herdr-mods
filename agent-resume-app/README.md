@@ -34,6 +34,12 @@ types the resume command of the agent in each of these shells (for example
   - **Toast**: on or off. The notification after a resume.
   - **Agents without a hook**: on or off (default on). The mod also records
     agents that have no hook, and resumes the last session of their folder.
+  - **Keep permission flags**: on or off (default off). Off leaves out the
+    flags that give the agent more permissions: `--dangerously-skip-permissions`,
+    `--allowedTools`, `--auto`, and a `--permission-mode` or `--mode` other than
+    `default`, `manual`, `plan` or `dontAsk`. Claude Code then starts with
+    `--permission-mode=default`, because without a mode it goes back to the
+    mode that the session had.
   - **Monitored sessions**: one card for each recorded terminal: its place,
     the agent, its address, the start of the session id (or `last session`),
     the flags and the state: `active` (the agent runs), `waiting for resume`
@@ -57,9 +63,12 @@ types the resume command of the agent in each of these shells (for example
 | Any of them, with no hook | The mod sees the agent status | `claude --continue`, `codex resume --last`, `agy --continue`, `opencode --continue` | None (setting "Agents without a hook") |
 
 `<flags>` are the flags that you used to start the agent (for example
-`--dangerously-skip-permissions`, `--model opus`, `--auto`). The hook keeps
-them, without the session flags and without prompt text. Codex and the mode
-without a hook do not know the flags.
+`--model opus`). The hook keeps the flags that it knows, without the session
+flags and without prompt text. A resume leaves out the flags that give
+permissions, unless **Keep permission flags** is on. When a flag that limits the
+agent cannot be kept (for example `--settings` with a space in the path), the
+mod does not resume that session on its own: use **Resume** in the panel. Codex
+and the mode without a hook do not know the flags.
 
 ## How it works
 
@@ -69,6 +78,8 @@ without a hook do not know the flags.
    - `resume.session`: the session id (empty in the mode without a hook)
    - `resume.pid`: the pid of the shell that runs the agent
    - `resume.args`: the flags
+   - `resume.hold`: a flag that limits the agent and is not in `resume.args`
+     (Windows hook)
    - `resume.tried`: the shell pid of the last resume attempt
 
    herdr-core keeps the labels of a terminal after a reboot.
@@ -248,7 +259,7 @@ record the session id.
 2. Remove the `agent-resume` block from your layout and the
    `~/.config/herdr-app/mods/agent-resume/` folder.
 3. The labels stay on the open terminals until they close. To remove them now:
-   `hc label <t> resume.agent= resume.session= resume.pid= resume.args= resume.tried=`.
+   `hc label <t> resume.agent= resume.session= resume.pid= resume.args= resume.hold= resume.tried=`.
 
 ## Limits
 

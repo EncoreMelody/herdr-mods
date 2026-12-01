@@ -43,6 +43,15 @@
       "default": true,
       "label": "Agents without a hook",
       "hint": "Record them too, and resume the last session in the folder."
+    },
+    {
+      "id": "permissions",
+      "type": "bool",
+      "key": "agent-resume.config",
+      "path": "keepPermissions",
+      "default": false,
+      "label": "Keep permission flags",
+      "hint": "Resume with --dangerously-skip-permissions and other flags that give permissions."
     }
   ]
 }

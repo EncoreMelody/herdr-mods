@@ -4,7 +4,9 @@
 #   resume.agent   = the agent: claude or agy
 #   resume.session = the session id
 #   resume.pid     = the pid of the shell that runs the agent now
-#   resume.args    = the flags of the agent command (for example --dangerously-skip-permissions)
+#   resume.args    = the flags of the agent command (for example --model opus)
+#   resume.hold    = a flag that limits the agent and could not be kept: the mod does not
+#                    resume this session on its own (empty: nothing is missing)
 #   resume.tried   = (removed) the mark of an earlier resume attempt
 # After a reboot, herdr-core gives the terminal a new shell with a new pid.
 # The mod sees the different pid and types the resume command of the agent in the shell.
@@ -22,21 +24,32 @@ param([string]$Agent = "", [string]$Action = "")
 # The agents. proc: the process name or the script path of the agent.
 # oneShot: flags or subcommands of a run with no interactive session (never recorded).
 # drop: session flags that the mod adds again (with their value, if they have one).
-# values: flags that take a separate value, kept with that value.
+# Only known flags are kept. A flag that is not in flags, values or lists is left out.
+# flags: flags with no value. values: flags with 1 value. lists: flags with 1 or more values.
+# skip: flags with a value that is not kept (the value can look like a flag).
+# limits: flags that limit the agent. If one is given and cannot be kept, resume.hold names it.
 $Agents = @{
     claude = @{
         proc    = '^claude(\.exe)?$'
         script  = '[\\/]@anthropic-ai[\\/]claude-code[\\/]'
         oneShot = @('-p', '--print')
         drop    = @('--resume', '-r', '--continue', '-c', '--session-id', '--fork-session', '--from-pr')
-        values  = @('--model', '--permission-mode', '--effort', '--agent', '--settings', '--add-dir', '--mcp-config', '--fallback-model')
+        flags   = @('--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--strict-mcp-config', '--safe-mode', '--restricted', '--bare', '--disable-slash-commands', '--verbose', '--ide', '--chrome', '--no-chrome', '--brief', '--ax-screen-reader')
+        values  = @('--model', '--permission-mode', '--effort', '--agent', '--settings', '--fallback-model', '--setting-sources', '--plugin-dir', '--autocompact')
+        lists   = @('--add-dir', '--mcp-config', '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--tools', '--betas')
+        skip    = @('-n', '--name', '--append-system-prompt', '--system-prompt', '--agents', '--json-schema', '--debug-file', '--plugin-url', '--file', '--environment', '--max-budget-usd')
+        limits  = @('--settings', '--setting-sources', '--disallowedTools', '--disallowed-tools', '--tools', '--strict-mcp-config', '--safe-mode', '--restricted', '--bare', '--disable-slash-commands', '--permission-mode')
     }
     agy = @{
         proc    = '^agy(\.exe)?$'
         script  = $null
         oneShot = @('-p', '--print', '--prompt')
-        drop    = @('-c', '--continue', '--conversation')
+        drop    = @('-c', '--continue', '--conversation', '-r', '--resume')
+        flags   = @('--dangerously-skip-permissions', '--sandbox')
         values  = @('--model', '--mode', '--effort', '--agent', '--project', '--settings', '--add-dir', '--log-file')
+        lists   = @()
+        skip    = @('-i', '--prompt-interactive', '--json-schema', '--input-format', '--output-format', '--print-timeout')
+        limits  = @('--settings', '--sandbox', '--mode')
     }
 }
 
@@ -86,11 +99,55 @@ function Get-AgentCommandLine {
     return $null
 }
 
+# The words of a Windows command line, by the rules of CommandLineToArgvW: in a quoted word
+# \" is a quote of the text, not the end of the word. The text of a prompt stays 1 word.
+function Split-CommandLine([string]$line) {
+    $words = New-Object System.Collections.Generic.List[string]
+    $i = 0
+    $first = $true
+    while ($i -lt $line.Length) {
+        while ($i -lt $line.Length -and " `t".IndexOf($line[$i]) -ge 0) { $i++ }
+        if ($i -ge $line.Length) { break }
+        $word = New-Object System.Text.StringBuilder
+        $quoted = $false
+        while ($i -lt $line.Length) {
+            $c = $line[$i]
+            if (-not $quoted -and " `t".IndexOf($c) -ge 0) { break }
+            if ($c -eq '\' -and -not $first) {
+                $n = 0
+                while ($i -lt $line.Length -and $line[$i] -eq '\') { $n++; $i++ }
+                if ($i -lt $line.Length -and $line[$i] -eq '"') {
+                    [void]$word.Append('\', [Math]::Floor($n / 2))
+                    if ($n % 2 -eq 1) { [void]$word.Append('"'); $i++ }
+                } else {
+                    [void]$word.Append('\', $n)
+                }
+                continue
+            }
+            if ($c -eq '"') {
+                if ($quoted -and -not $first -and $i + 1 -lt $line.Length -and $line[$i + 1] -eq '"') {
+                    [void]$word.Append('"')
+                    $i += 2
+                    continue
+                }
+                $quoted = -not $quoted
+                $i++
+                continue
+            }
+            [void]$word.Append($c)
+            $i++
+        }
+        $words.Add($word.ToString())
+        $first = $false
+    }
+    return , $words.ToArray()
+}
+
 # The arguments after the agent program (skips "node" and the script path of a node install).
 function Get-AgentArguments([string]$commandLine) {
-    $tokens = @([regex]::Matches($commandLine, '"[^"]*"|\S+') | ForEach-Object { $_.Value.Trim('"') })
+    $tokens = Split-CommandLine $commandLine
     for ($i = 0; $i -lt $tokens.Count; $i++) {
-        $leaf = Split-Path $tokens[$i] -Leaf
+        $leaf = ($tokens[$i] -split '[\\/]')[-1]
         if ($leaf -match $def.proc -or ($def.script -and $tokens[$i] -match $def.script)) {
             return @($tokens | Select-Object -Skip ($i + 1))
         }
@@ -98,26 +155,49 @@ function Get-AgentArguments([string]$commandLine) {
     return @($tokens | Select-Object -Skip 1)
 }
 
-# Keep the flags that change how the agent runs. Drop the session flags and any prompt text.
+# Keep the known flags that change how the agent runs. Drop the session flags, every other flag
+# and any prompt text. Returns @{ args; hold }: the flags to type again, and the first flag that
+# limits the agent and could not be kept (its value has a space or another unsafe character).
 function Get-ResumeArgs([string[]]$tokens) {
     $keep = New-Object System.Collections.Generic.List[string]
+    $hold = ''
+    # ASCII only: the mod types these words in a shell without quotes.
+    $safe = '^[A-Za-z0-9_.:/\\=][A-Za-z0-9_.:/\\=-]*$'
     for ($i = 0; $i -lt $tokens.Count; $i++) {
         $tok = $tokens[$i]
-        $name = ($tok -split '=', 2)[0]
+        if ($tok -eq '--') { break }
+        if ($tok -notmatch '^-') { continue }
+        $name, $inline = $tok -split '=', 2
+        # agy takes a long flag with 1 dash too (-model).
+        if ($Agent -eq 'agy' -and $name -match '^-[^-]{2}') { $name = "-$name" }
         $next = if ($i + 1 -lt $tokens.Count) { $tokens[$i + 1] } else { $null }
-        if ($def.drop -contains $name) {
+        if ($def.drop -ccontains $name) {
             # Skip the value of a session flag (for example --resume <id>).
-            if ($tok -notmatch '=' -and $null -ne $next -and $next -notmatch '^-') { $i++ }
+            if ($null -eq $inline -and $null -ne $next -and $next -notmatch '^-') { $i++ }
             continue
         }
-        if ($def.values -contains $tok -and $null -ne $next) {
-            if ($next -match '^[\w.:/\\=-]+$') { $keep.Add($tok); $keep.Add($next) }
-            $i++
+        if ($def.skip -ccontains $name) {
+            if ($null -eq $inline) { $i++ }
             continue
         }
-        if ($tok -match '^--?[A-Za-z][\w-]*(=[\w.:/\\-]+)?$') { $keep.Add($tok) }
+        $ok = $false
+        if ($def.flags -ccontains $name) {
+            if ($null -eq $inline) { $keep.Add($name); $ok = $true }
+            elseif ($inline -match '^(true|false)$') { $keep.Add("$name=$inline"); $ok = $true }
+        } elseif ($def.values -ccontains $name -or ($def.lists -ccontains $name -and $null -ne $inline)) {
+            $value = if ($null -ne $inline) { $inline } else { $i++; $next }
+            if ("$value" -match $safe) { $keep.Add("$name=$value"); $ok = $true }
+        } elseif ($def.lists -ccontains $name) {
+            $list = New-Object System.Collections.Generic.List[string]
+            while ($i + 1 -lt $tokens.Count -and $tokens[$i + 1] -notmatch '^-') { $i++; $list.Add($tokens[$i]) }
+            if ($list.Count -gt 0 -and @($list | Where-Object { $_ -notmatch $safe }).Count -eq 0) {
+                foreach ($value in $list) { $keep.Add("$name=$value") }
+                $ok = $true
+            }
+        } else { continue }
+        if (-not $ok -and -not $hold -and $def.limits -ccontains $name) { $hold = $name }
     }
-    return ($keep -join ' ')
+    return @{ args = ($keep -join ' '); hold = $hold }
 }
 
 try {
@@ -137,15 +217,16 @@ if ($Action -eq "start") {
     for ($i = 0; $i -lt $tokens.Count; $i++) {
         $tok = $tokens[$i]
         if ($tok -match '^-') {
-            if ($def.oneShot -contains (($tok -split '=', 2)[0])) { exit 0 }
-            if ($def.values -contains $tok) { $i++ }
+            if ($tok -eq '--') { break }
+            if ($def.oneShot -ccontains (($tok -split '=', 2)[0])) { exit 0 }
+            if (($def.values + $def.skip) -ccontains $tok) { $i++ }
             continue
         }
         if ($null -eq $firstWord) { $firstWord = $tok }
     }
     if ($null -ne $firstWord -and $def.oneShot -contains $firstWord) { exit 0 }
-    $resumeArgs = Get-ResumeArgs $tokens
-    & $hc label $terminal "resume.agent=$Agent" "resume.session=$sessionId" "resume.pid=$($info.pid)" "resume.args=$resumeArgs" "resume.tried=" 2>$null | Out-Null
+    $kept = Get-ResumeArgs $tokens
+    & $hc label $terminal "resume.agent=$Agent" "resume.session=$sessionId" "resume.pid=$($info.pid)" "resume.args=$($kept.args)" "resume.hold=$($kept.hold)" "resume.tried=" 2>$null | Out-Null
     exit 0
 }
 
@@ -156,6 +237,6 @@ if ($Action -eq "end") {
     $reason = "$($payload.reason)"
     if ($reason -ne "prompt_input_exit" -and $reason -ne "logout") { exit 0 }
     if ($info.labels.'resume.session' -ne $sessionId) { exit 0 }
-    & $hc label $terminal "resume.agent=" "resume.session=" "resume.pid=" "resume.args=" "resume.tried=" 2>$null | Out-Null
+    & $hc label $terminal "resume.agent=" "resume.session=" "resume.pid=" "resume.args=" "resume.hold=" "resume.tried=" 2>$null | Out-Null
     exit 0
 }
