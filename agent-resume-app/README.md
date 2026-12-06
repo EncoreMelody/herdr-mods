@@ -259,7 +259,8 @@ record the session id.
   shell has no status, so the resume works.)
 - **Codex in the same folder.** With 2 or more Codex terminals in one folder,
   the mod gives the newest session to the agent that started last. A
-  `/new` session is followed only when one Codex terminal uses the folder.
+  `/new` session is followed only when one Codex terminal uses the folder and
+  the session is newer than the one the terminal has.
 - **Codex flags** are not recorded. Put them in `~/.codex/config.toml` (for
   example the sandbox and the approval policy) or in a shell function.
 - **The mode without a hook** resumes the last session of the folder. With 2
