@@ -56,8 +56,9 @@ export function agentForApp(app) {
 export const CONFIG_KEY = "agent-resume.config";
 // enabled: auto resume. settleMs: the shell wait. toast: a notification after a resume.
 // noHook: record agents that have no hook, and resume their last session in the folder.
+// autoLast: with no session id, type the "last" command on its own too (one agent in a folder).
 // keepPermissions: type the flags that give permissions again (see PERMISSION_FLAGS).
-const DEFAULTS = { enabled: true, settleMs: 4000, toast: true, noHook: true, keepPermissions: true };
+const DEFAULTS = { enabled: true, settleMs: 4000, toast: true, noHook: true, autoLast: true, keepPermissions: true };
 export const SETTLE_MIN_MS = 1000;
 export const SETTLE_MAX_MS = 30000;
 
@@ -102,6 +103,33 @@ export function sessionState(info) {
   if (info && l["resume.tried"] && l["resume.tried"] === String(info.pid)) return "failed";
   if (info && String(info.pid) !== l["resume.pid"]) return "waiting";
   return "stopped";
+}
+
+// How each agent names a session on its command line.
+const ID_FLAGS = {
+  claude: ["--resume", "-r"], codex: ["resume"], agy: ["--conversation", "--resume", "-r"], opencode: ["--session", "-s"],
+};
+// A terminal that shows its agent this soon after it was made was made for that agent.
+const FRESH_MS = 60000;
+
+// The words of a terminal command. Herdr on Windows runs one as: pwsh -NoExit -Command "& 'agy' 'arg'".
+function commandWords(argv) {
+  const line = argv[argv.length - 1] ?? "";
+  if (!argv.includes("-Command") || !line.startsWith("& '")) return { words: argv, shell: false };
+  return { words: [...line.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replace(/''/g, "'")), shell: true };
+}
+
+// The session id in the command of a terminal, or "". info: the full terminal record.
+// since: the time the mod first saw the agent (0: not known). A shell stays after its first agent
+// ends, and then its command says nothing about the next one: it counts only for a fresh terminal.
+export function sessionFromCommand(agentId, info, since) {
+  const { words, shell } = commandWords((info?.argv ?? []).map(String));
+  const program = (words[0] ?? "").split(/[\\/]/).pop().replace(/\.(exe|cmd)$/i, "").toLowerCase();
+  if (program !== agentId) return "";
+  if (shell && !(since && info.created_ms && since - info.created_ms <= FRESH_MS)) return "";
+  const i = words.findIndex((w, n) => n > 0 && ID_FLAGS[agentId]?.includes(w));
+  const id = i > 0 ? words[i + 1] ?? "" : "";
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{7,}$/.test(id) ? id : "";
 }
 
 // The command to type, or null if a label has unsafe characters.
@@ -155,10 +183,11 @@ export async function refreshPid(address) {
   return r.code === 0;
 }
 
-// Records an agent that has no hook: no session id, so the resume uses the "last" command.
-export async function recordWithoutHook(address, agentId) {
+// Records an agent that has no hook. With no id in the command of its terminal either, the
+// resume uses the "last" command, and waits for a person (see autoResume in main.js).
+export async function recordWithoutHook(address, agentId, since = 0) {
   const info = await inspect(address);
   if (!info || !info.status || info.labels?.["resume.agent"]) return false;
-  const r = await hc(["label", address, `resume.agent=${agentId}`, "resume.session=", `resume.pid=${info.pid}`, "resume.args=", "resume.hold=", "resume.tried="]);
+  const r = await hc(["label", address, `resume.agent=${agentId}`, `resume.session=${sessionFromCommand(agentId, info, since)}`, `resume.pid=${info.pid}`, "resume.args=", "resume.hold=", "resume.tried="]);
   return r.code === 0;
 }

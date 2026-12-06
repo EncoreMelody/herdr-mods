@@ -87,7 +87,7 @@ lost terminal, and shows a toast.
   `agent-resume.panel` (from `nextCommand()`) opens it as a dialog.
 - The panel runs `hc get` for each recorded terminal every 2 s while it is
   open. A switch or the stepper writes `shared("agent-resume.config")`
-  (`{enabled, settleMs, toast, noHook, keepPermissions}`), and every copy renders again.
+  (`{enabled, settleMs, toast, noHook, autoLast, keepPermissions}`), and every copy renders again.
   "Resume" types the resume command now, only into a live shell with no
   status. "Forget" removes the 5 labels.
 - **Tab Namer names.** Each scan finds the labeled terminals with a
