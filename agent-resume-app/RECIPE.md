@@ -87,7 +87,7 @@ lost terminal, and shows a toast.
   `agent-resume.panel` (from `nextCommand()`) opens it as a dialog.
 - The panel runs `hc get` for each recorded terminal every 2 s while it is
   open. A switch or the stepper writes `shared("agent-resume.config")`
-  (`{enabled, settleMs, toast, noHook}`), and every copy renders again.
+  (`{enabled, settleMs, toast, noHook, keepPermissions}`), and every copy renders again.
   "Resume" types the resume command now, only into a live shell with no
   status. "Forget" removes the 5 labels.
 - **Tab Namer names.** Each scan finds the labeled terminals with a
@@ -130,16 +130,21 @@ lost terminal, and shows a toast.
      (agy).
   5. Keep the flags: drop the session flags (Claude: `--resume`, `-r`,
      `--continue`, `-c`, `--session-id`, `--fork-session`, `--from-pr`; agy:
-     `-c`, `--continue`, `--conversation`) with their value, keep the flags
+     `-c`, `--continue`, `--conversation`, `-r`, `--resume`) with their value, keep the flags
      that take a value with that value (Claude: `--model`, `--permission-mode`,
      `--effort`, `--agent`, `--settings`, `--add-dir`, `--mcp-config`,
      `--fallback-model`; agy: `--model`, `--mode`, `--effort`, `--agent`,
      `--project`, `--settings`, `--add-dir`, `--log-file`), drop words that are
      not flags and anything with characters outside `[\w.:/\\=-]`.
+     The Windows hook splits the command line by the rules of
+     `CommandLineToArgvW`, keeps only the flags of its tables (`flags`,
+     `values`, `lists`), writes a value as `--flag=value` (once for each value
+     of a list), and writes `resume.hold=<flag>` when a flag of `limits` could
+     not be kept.
   6. `hc get $HC_TERMINAL_ID --json` for the pid, then
-     `hc label <t> resume.agent=<agent> resume.session=<id> resume.pid=<pid> resume.args=<flags> resume.tried=`.
+     `hc label <t> resume.agent=<agent> resume.session=<id> resume.pid=<pid> resume.args=<flags> resume.hold=<flag> resume.tried=`.
 - **The hook** (`end`, Claude only): only for reason `prompt_input_exit` or
-  `logout`, and only when `resume.session` is the same session: remove the 5
+  `logout`, and only when `resume.session` is the same session: remove the 6
   labels.
 - **The OpenCode plugin**: a default export `{ id, setup, tui }`. `setup(api)`
   (OpenCode 2) reads `api.ui.router.current()` (`type === "session"`,

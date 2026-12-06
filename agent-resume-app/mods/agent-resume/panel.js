@@ -80,6 +80,8 @@ export class Panel {
         this.toggle(t, "set-toast", c.toast, () => setConfig({ toast: !c.toast }))))
       .child(this.settingRow(t, "Agents without a hook", "Record them too, and resume the last session in the folder.",
         this.toggle(t, "set-nohook", c.noHook, () => setConfig({ noHook: !c.noHook }))))
+      .child(this.settingRow(t, "Keep permission flags", "Resume with --dangerously-skip-permissions and other flags that give permissions.",
+        this.toggle(t, "set-permissions", c.keepPermissions, () => setConfig({ keepPermissions: !c.keepPermissions }))))
       .child(this.section(t, `Monitored sessions (${rows.length})`))
       .child(
         v_flex()
@@ -181,7 +183,10 @@ export class Panel {
             .child(div().truncate().font_semibold().child(l.where ?? address)))
           .child(div().truncate().text_size(11.5).text_color(t.muted).child(`${agent} · ${address}`))
           .child(div().truncate().text_size(11.5).text_color(t.dim).child(`${sid}${flags}`))
-          .child(div().text_size(11.5).text_color(color).child(STATE_TEXT[state])),
+          .child(div().text_size(11.5).text_color(color).child(STATE_TEXT[state]))
+          .when(Boolean(l["resume.hold"]), (el) => el.child(
+            div().text_size(11.5).text_color(t.blocked).child(`no auto resume: ${l["resume.hold"]} could not be kept`),
+          )),
       )
       .child(
         h_flex().flex_none().gap(6)
