@@ -132,9 +132,10 @@ export class Panel {
     return h_flex()
       .px(14).py(5).gap(12).items_center().justify_between()
       .child(
-        v_flex().flex_1().gap(1)
-          .child(div().child(title))
-          .child(div().text_size(11.5).text_color(t.dim).child(hint)),
+        // min_w_0: without it the text keeps its full width and pushes the control out of a narrow panel.
+        v_flex().flex_1().min_w_0().gap(1)
+          .child(div().whitespace_normal().child(title))
+          .child(div().whitespace_normal().text_size(11.5).text_color(t.dim).child(hint)),
       )
       .child(control);
   }
