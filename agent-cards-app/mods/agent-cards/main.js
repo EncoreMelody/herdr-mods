@@ -12,6 +12,7 @@ import { WaitingTracker } from "./waiting.js";
 import { subagents } from "./tree.js";
 import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
 import { syncStyleSounds } from "./sounds.js";
+import { RepoTracker } from "./repo.js";
 import {
   reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
   formatRemaining, formatOverdue, fallbackTickReminders,
@@ -145,6 +146,8 @@ const KEY_DISMISSED = "kanban.waiting.dismissed"; // { "<terminal>": turn }: age
 const waitingOn = () => shared(KEY_WAITING) !== "off";
 
 const RANK = { blocked: 4, done: 3, working: 2, waiting: 1.5, idle: 1 };
+// The frames of the working spinner, as terminal agents draw it.
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const LABEL = { working: "Working", idle: "Sleeping", blocked: "Needs you", done: "Done", waiting: "Waiting" };
 
 // What a waiting agent waits for: "2 subagents · 1 command", or the description of the only job.
@@ -243,8 +246,13 @@ export default class AgentCards extends View {
     };
     syncSounds(cx);
     cx.timer.every(1500, (cx) => syncSounds(cx));
+    // The repository of each agent's folder, for the repo tag next to the status pill.
+    this.repos = new RepoTracker({ exec });
+    this.repoSig = null;
+    this.repoBusy = false;
     cx.timer.every(30000, (cx) => {
       if (window()?.visible === false) return;
+      this.syncRepos(cx, true);
       if (!checking() && contextUsageOn() && (this.hasMissingContextAgent() || this.hasWorkingContextAgent())) this.syncContext(cx, true);
       cx.notify();
     });
@@ -349,6 +357,32 @@ export default class AgentCards extends View {
     });
   }
 
+  /** Finds the repository of each agent's folder (repo.js), off the render: when a folder or its
+   *  branch changes. `again` (the 30-second timer): also try the folders whose check failed. */
+  syncRepos(cx, again = false) {
+    if (checking() || this.demo || modOff("agent-cards")) { this.repoSig = null; return; }
+    const termMap = new Map(terminals().map((x) => [x.address, x]));
+    const paneMap = new Map(panes().map((p) => [p.pane, p]));
+    // The live folder is the one of the pane (what its header shows), with the branch there. The
+    // terminal's folder can stay where its shell started (`hc` gives D:\x\repo for an agent in D:\x).
+    const items = agents().map((a) => {
+      const pane = paneMap.get(a.pane);
+      return { machine: machineOf(a), cwd: pane?.cwd ?? termMap.get(a.address)?.cwd ?? null, branch: pane?.branch ?? null };
+    });
+    const sig = items.map((x) => `${x.machine ?? ""}|${x.cwd ?? ""}|${x.branch ?? ""}`).join("\n");
+    if (sig === this.repoSig && !again) return;
+    if (this.repoBusy) { this.repoSig = null; return; } // look again when this read ends
+    this.repoSig = sig;
+    this.repoBusy = true;
+    cx.spawn(async (cx) => {
+      let changed = false;
+      try { changed = await this.repos.refresh(items); } catch {}
+      this.repoBusy = false;
+      if (changed) cx.notify();
+      if (this.repoSig === null) this.syncRepos(cx);
+    });
+  }
+
   supportedContextAgents() {
     const includeRemote = contextRemoteOn();
     return agents().filter((a) => agentKind(a.app) && (includeRemote || !machineOf(a)));
@@ -400,13 +434,14 @@ export default class AgentCards extends View {
       { address: "demo-3", agent: "claude", model: "claude-opus-5-5", modelLabel: "claude-opus-5-5", usedTokens: 510000, maxTokens: 1000000, percentage: 51.0, updatedAt: now },
       null,
     ];
+    // The last card works in a folder outside a repository: it has no repo tag.
     return [
-      ["blocked", "api-server", "Approve: run migrations?", 3],
-      ["done", "web-app", "Fix the login redirect", 12],
-      ["working", "herdr-mods", "Agent cards POC", 1],
-      ["waiting", "herdr-mods", "Review the kit", 6],
-      ["idle", "docs", "Release notes", 95],
-    ].map(([status, space, tab, m], i) => {
+      ["blocked", "api-server", "Approve: run migrations?", 3, "api-server"],
+      ["done", "web-app", "Fix the login redirect", 12, "web-app"],
+      ["working", "herdr-mods", "Agent cards POC", 1, "herdr-mods"],
+      ["waiting", "herdr-mods", "Review the kit", 6, "herdr-mods"],
+      ["idle", "docs", "Release notes", 95, null],
+    ].map(([status, space, tab, m, repoName], i) => {
       const address = `demo-${i}`;
       const wait = status === WAITING ? { turn: 0, count: 2, items: [{ kind: "agent", description: "review: check the diff" }, { kind: "shell", description: "npm test" }] } : undefined;
       const a = { address, status, wait, ctx: demoCtx[i], space_name: space, focused: i === 2, program: null, demo: true, pinned: this.demoPins.has(address), machine: i === 0 ? "build-box" : null };
@@ -415,7 +450,8 @@ export default class AgentCards extends View {
       const subs = i === 2
         ? [kid(1, "explore: find the panel", "working", 0, false), kid(2, "review: check the diff", "blocked", 0, false), kid(3, "test: run the check", "idle", 1, true), kid(4, "docs: notes", "working", 0, true)]
         : [];
-      return { a, info: { name: tab, detail: space }, subs };
+      const repo = repoName ? { name: repoName, top: `D:\\MyProjects\\${repoName}` } : null;
+      return { a, info: { name: tab, detail: space, repo }, subs };
     }).sort((x, y) => (y.a.pinned ? 1 : 0) - (x.a.pinned ? 1 : 0));
   }
 
@@ -567,6 +603,25 @@ export default class AgentCards extends View {
       .child(div().truncate().text_size(10.5).font_semibold().text_color(color).child(machine));
   }
 
+  // The git repository of the agent's folder, next to the status pill. A worktree shows the name of
+  // its main repository; the tooltip has the folder.
+  repoTag(t, repo, key) {
+    return h_flex()
+      .id(`ac-repo-${key}`)
+      .flex_shrink(1)
+      .min_w(0)
+      .max_w(150)
+      .h(18)
+      .px(6)
+      .gap(4)
+      .rounded(9)
+      .items_center()
+      .bg(t.hover)
+      .tooltip(`Repository ${repo.name} · ${repo.top}`)
+      .child(svg("mods/agent-cards/repo.svg").size(11).flex_none().text_color(t.dim))
+      .child(div().min_w(0).truncate().text_size(10.5).font_medium().text_color(t.muted).child(repo.name));
+  }
+
   pill(t, status) {
     const color = t[status] ?? t.dim;
     const text = div().text_size(10.5).font_semibold().text_color(color);
@@ -577,9 +632,11 @@ export default class AgentCards extends View {
       .rounded(9)
       .items_center()
       .bg(color + "22")
-      .child(status === "working"
-        ? text.frames(["Working", "Working.", "Working..", "Working..."], 400).child("Working")
-        : text.child(LABEL[status] ?? status));
+      // Working: a braille spinner in a box of fixed width before the word, so the pill keeps its
+      // width and the repo tag next to it does not move.
+      .when(status === "working", (el) => el.gap(3).child(div().w(10).flex_none().text_size(14).text_color(color)
+        .frames(SPINNER, 90).child(SPINNER[0])))
+      .child(text.child(LABEL[status] ?? status));
   }
 
   /** Compact micro-bar + percentage badge for context window occupancy. */
@@ -1216,6 +1273,7 @@ export default class AgentCards extends View {
             .when(Boolean(machine), (row) => row.child(this.machineChip(t, machine, a.address)))))
           .child(h_flex().gap(6).items_center()
             .child(this.pill(t, a.status))
+            .when(Boolean(info.repo), (el) => el.child(this.repoTag(t, info.repo, a.address)))
             // A waiting agent tells what it waits for, next to the pill.
             .when(Boolean(a.wait), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(waitText(a.wait))))
             .when(Boolean(ctx), (el) => el.when(!a.wait, (e) => e.child(div().flex_1())).child(this.contextBadge(t, ctx, a.address))))))
@@ -1263,6 +1321,7 @@ export default class AgentCards extends View {
     const ctxForce = Boolean(this.ctxDue && window()?.visible !== false);
     if (ctxForce) this.ctxDue = false;
     this.syncContext(cx, ctxForce);
+    this.syncRepos(cx);
     const allAgents = this.withWaiting([...agents()]);
     this.track(allAgents, now);
     const all = terminals();
@@ -1277,13 +1336,18 @@ export default class AgentCards extends View {
 
     // Each card reads its tab (or the agent's title) as the name and its space as the detail.
     // A tab with only a number reads the agent's program name.
-    const leads = leadPanes(panes());
+    const paneList = panes();
+    const leads = leadPanes(paneList);
     const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tab) => [tab.id, tabTitle(tab, leads.get(tab.id))]));
+    // The repo tag: the repository of the agent's live folder, when syncRepos found one.
+    const paneCwd = new Map(paneList.map((p) => [p.pane, p.cwd]));
+    const termCwd = new Map(all.map((x) => [x.address, x.cwd]));
+    const repoOf = (a) => this.repos.get(machineOf(a), paneCwd.get(a.pane) ?? termCwd.get(a.address) ?? null);
     const infoOf = (a) => {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
       const title = /^\d+$/.test(tab) ? a.program?.name || tab : tab;
       const name = title || a.space_name || a.address;
-      return { name, detail: a.space_name || null };
+      return { name, detail: a.space_name || null, repo: repoOf(a) };
     };
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
