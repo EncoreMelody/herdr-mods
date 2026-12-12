@@ -1,6 +1,6 @@
 {
   "app": "agent-cards-app",
-  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with a real-time context window usage meter for Claude Code, Codex and Antigravity, timed agent reminders with notes and snooze, sub-agents, a pin button, a duplicate button, temporary hide/restore via a dedicated Hidden tab synced with kanban, a machine filter for agents and terminals, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
+  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with a tag with the git repository of each agent, a real-time context window usage meter for Claude Code, Codex and Antigravity, timed agent reminders with notes and snooze, sub-agents, a pin button, a duplicate button, temporary hide/restore via a dedicated Hidden tab synced with kanban, a machine filter for agents and terminals, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-cards-app",
   "settings": [
     {
