@@ -16,7 +16,7 @@ The [Dock](../dock-app) layout (`main-dock`) shows it in its `agents` block. Ins
 
 | Status | The robot | The pill |
 | ------ | --------- | -------- |
-| Working | Types on a laptop: the hands move, the head bobs and a gear turns. | `Working...` |
+| Working | Types on a laptop: the hands move, the head bobs and a gear turns. | `⠋ Working` (a braille spinner) |
 | Idle | Sleeps: the eyes are closed and "z" letters rise. | `Sleeping` |
 | Blocked | Waves an arm, shakes, and shows a `!` bubble. The card border is red. | `Needs you` |
 | Done | Jumps with happy eyes and confetti. | `Done` |

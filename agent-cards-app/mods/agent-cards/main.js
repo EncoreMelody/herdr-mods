@@ -146,6 +146,8 @@ const KEY_DISMISSED = "kanban.waiting.dismissed"; // { "<terminal>": turn }: age
 const waitingOn = () => shared(KEY_WAITING) !== "off";
 
 const RANK = { blocked: 4, done: 3, working: 2, waiting: 1.5, idle: 1 };
+// The frames of the working spinner, as terminal agents draw it.
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const LABEL = { working: "Working", idle: "Sleeping", blocked: "Needs you", done: "Done", waiting: "Waiting" };
 
 // What a waiting agent waits for: "2 subagents · 1 command", or the description of the only job.
@@ -361,9 +363,11 @@ export default class AgentCards extends View {
     if (checking() || this.demo || modOff("agent-cards")) { this.repoSig = null; return; }
     const termMap = new Map(terminals().map((x) => [x.address, x]));
     const paneMap = new Map(panes().map((p) => [p.pane, p]));
+    // The live folder is the one of the pane (what its header shows), with the branch there. The
+    // terminal's folder can stay where its shell started (`hc` gives D:\x\repo for an agent in D:\x).
     const items = agents().map((a) => {
       const pane = paneMap.get(a.pane);
-      return { machine: machineOf(a), cwd: termMap.get(a.address)?.cwd ?? pane?.cwd ?? null, branch: pane?.branch ?? null };
+      return { machine: machineOf(a), cwd: pane?.cwd ?? termMap.get(a.address)?.cwd ?? null, branch: pane?.branch ?? null };
     });
     const sig = items.map((x) => `${x.machine ?? ""}|${x.cwd ?? ""}|${x.branch ?? ""}`).join("\n");
     if (sig === this.repoSig && !again) return;
@@ -628,9 +632,11 @@ export default class AgentCards extends View {
       .rounded(9)
       .items_center()
       .bg(color + "22")
-      .child(status === "working"
-        ? text.frames(["Working", "Working.", "Working..", "Working..."], 400).child("Working")
-        : text.child(LABEL[status] ?? status));
+      // Working: a braille spinner in a box of fixed width before the word, so the pill keeps its
+      // width and the repo tag next to it does not move.
+      .when(status === "working", (el) => el.gap(3).child(div().w(10).flex_none().text_size(14).text_color(color)
+        .frames(SPINNER, 90).child(SPINNER[0])))
+      .child(text.child(LABEL[status] ?? status));
   }
 
   /** Compact micro-bar + percentage badge for context window occupancy. */
@@ -1336,7 +1342,7 @@ export default class AgentCards extends View {
     // The repo tag: the repository of the agent's live folder, when syncRepos found one.
     const paneCwd = new Map(paneList.map((p) => [p.pane, p.cwd]));
     const termCwd = new Map(all.map((x) => [x.address, x.cwd]));
-    const repoOf = (a) => this.repos.get(machineOf(a), termCwd.get(a.address) ?? paneCwd.get(a.pane) ?? null);
+    const repoOf = (a) => this.repos.get(machineOf(a), paneCwd.get(a.pane) ?? termCwd.get(a.address) ?? null);
     const infoOf = (a) => {
       const tab = tabs.get(a.tab) ?? (a.title || a.program?.name || "");
       const title = /^\d+$/.test(tab) ? a.program?.name || tab : tab;
