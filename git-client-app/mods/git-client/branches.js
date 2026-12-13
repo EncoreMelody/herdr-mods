@@ -7,6 +7,7 @@ import { READ, menuFor, menuHeight } from "./git.js";
 import { refsArgs, mergedRefsArgs, defaultBranchTarget, computeMergedMap, parseRefs, parseRemotes, parseWorktrees, samePath, ago } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
+import { sectionTitle } from "./ui.js";
 import {
   emptyBranchSelection,
   isBranchPicked,
@@ -230,7 +231,7 @@ export class Branches {
       .hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => { this.open = { ...this.open, [s.id]: !open }; cx.notify(); })
       .child(div().w(10).flex_none().child(open ? "▾" : "▸"))
-      .child(div().font_semibold().child(s.title.toUpperCase())).child(div().child(String(count))).child(div().flex_1())
+      .children(sectionTitle(t, s.title, count)).child(div().flex_1())
       .children(actions);
   }
 

@@ -6,6 +6,7 @@ import { spaces, panes, focused, exec, theme, settings, props, shared, setShared
 import { READ, menuFor, menuHeight } from "./git.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
+import { countBadge } from "./ui.js";
 import { History } from "./history.js";
 import { Changes } from "./changes.js";
 import { Branches } from "./branches.js";
@@ -50,7 +51,7 @@ const repoOf = (root, commonDir) => {
 // The repository chip: a folder icon and the name in large bold text, so the person sees at once which repository
 // shows. In a linked worktree, a small "worktree" tag follows the name of the main repository.
 const repoChip = (t, id, repo, tip, maxW, onClick = null) => h_flex().id(id).h(26).px(9).gap(6).flex_none().max_w(maxW).items_center().rounded(6)
-  .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground).tooltip(tip)
+  .text_color(t.foreground).tooltip(tip)
   .when(Boolean(onClick), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => onClick(cx)))
   .child(svg(icon("folder")).size(14).flex_none().text_color(t.accent))
@@ -75,7 +76,7 @@ const TABS = [
 // Preferences of the Settings tab of PowerMods.
 const pullMode = () => (["config", "ff-only", "rebase", "merge"].includes(shared("git-client.pull")) ? shared("git-client.pull") : "config");
 const prune = () => shared("git-client.prune") !== false;
-const NARROW = 420, WIDE = 820;
+const NARROW = 380, WIDE = 820;
 const KEY_SIDEBAR_W = "git-client.sidebarWidth";
 const KEY_CHANGES_H = "git-client.changesHeight";
 const KEY_INSP_LEFT_W = "git-client.inspectorLeftWidth";
@@ -392,27 +393,32 @@ export class Client {
 
   iconButton(id, glyph, text, tip, enabled, action, t) {
     return h_flex().id(id).h(26).px(text ? 7 : 5).gap(5).flex_none().items_center().rounded(6).text_size(11.5)
-      .text_color(enabled ? t.muted : t.dim).tooltip(tip)
+      .when(Boolean(text), (e) => e.bg(t.background).border_1().border_color(t.border))
+      .text_color(enabled ? t.foreground : t.dim).tooltip(tip)
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { if (enabled) action(cx); })
-      .child(svg(icon(glyph)).size(14).flex_none()).when(Boolean(text), (e) => e.child(text));
+      .child(svg(icon(glyph)).size(14).flex_none().when(enabled && Boolean(text), (e) => e.text_color(t.accent))).when(Boolean(text), (e) => e.child(text));
   }
 
   tabBar(t) {
-    const narrow = this.width < NARROW, files = this.history.files?.length ?? 0;
+    const files = this.history.files?.length ?? 0;
     const counts = { changes: files, stash: this.stash.list.length };
-    return h_flex().h(40).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border)
+    // Reserve space for both counters before choosing labels, icons, or both.
+    const badges = Object.values(counts).reduce((px, n) => px + (n ? 16 + 7 * String(n).length : 0), 0);
+    const available = this.width - badges - (ownDialog() ? 26 : 0);
+    const narrow = available < NARROW, labelsOnly = !narrow && available < 510;
+    return h_flex().h(40).flex_none().bg(t.chrome).px(8).gap(2).items_center().border_b(1).border_color(t.border)
       .children(TABS.map((tab) => {
         const on = this.tab === tab.id, n = counts[tab.id];
-        return h_flex().id(`gc-tab-${tab.id}`).h(30).px(narrow ? 8 : 10).gap(6).flex_none().items_center().rounded(7).cursor_pointer()
-          .text_size(12.5).text_color(on ? t.foreground : t.muted).when(on, (e) => e.bg(t.selected).font_semibold())
+        return h_flex().id(`gc-tab-${tab.id}`).h(30).px(labelsOnly ? 5 : narrow ? 8 : 10).gap(6).flex_none().items_center().rounded(7).cursor_pointer()
+          .text_size(12.5).text_color(on ? t.accent : t.muted).when(on, (e) => e.bg(t.accent + "20").font_semibold())
           .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .when(narrow, (e) => e.tooltip(tab.label))
           .on_click((_e, cx) => this.setTab(tab.id, cx))
-          .child(svg(icon(tab.icon)).size(14).flex_none())
+          .when(!labelsOnly, (e) => e.child(svg(icon(tab.icon)).size(14).flex_none()))
           .when(!narrow, (e) => e.child(tab.label))
-          .when(Boolean(n), (e) => e.child(div().px(5).rounded(8).bg(on ? t.background : t.raised).text_size(10.5).text_color(t.muted).child(String(n))));
+          .when(Boolean(n), (e) => e.child(countBadge(t, n, on ? t.accent : null)));
       }))
       .child(div().flex_1())
       .child(this.iconButton("gc-refresh", "refresh", null, "Refresh", this.history.state !== "nofolder", (cx) => this.history.refresh(cx), t))

@@ -3,6 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { props, theme, closeOverlay, setShared } from "herdr";
 import { Client } from "./client.js";
 import { Menu, icon } from "./menu.js";
+import { segment } from "./ui.js";
 import { Dialog } from "./dialog.js";
 import { ErrorDialog } from "./error-dialog.js";
 import { WorktreeDialog } from "./worktree-dialog.js";
@@ -30,9 +31,7 @@ class DiffDialog {
 
   render() {
     const t = theme(), p = props(), view = currentView();
-    const seg = (v, label) => div().id(`gcw-view-${v}`).h_full().px(8).flex().items_center().rounded(4).text_size(11.5)
-      .text_color(view === v ? t.foreground : t.muted).when(view === v, (e) => e.bg(t.selected))
-      .when(view !== v, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click(() => setShared(VIEW_KEY, v)).child(label);
+    const seg = (v, label) => segment(t, `gcw-view-${v}`, view === v, true).on_click(() => setShared(VIEW_KEY, v)).child(label);
     return v_flex().id("git-client-diff").track_focus(this.handle).size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .child(h_flex().h(42).flex_none().px(14).gap(10).items_center().border_b(1).border_color(t.border)

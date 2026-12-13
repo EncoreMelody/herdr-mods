@@ -55,7 +55,7 @@ export class DiffView {
   }
 
   hunkRow(row, t, label) {
-    return h_flex().w_full().h(ROW).flex_none().px(12).gap(8).items_center().bg(t.raised).text_color(t.dim)
+    return h_flex().w_full().h(ROW).flex_none().px(12).gap(8).items_center().bg(t.accent + "14").text_color(t.accent)
       .when(Boolean(label), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).truncate().child(row.text))
       .when(Boolean(label), (e) => e.child(div().flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(label)));
@@ -63,7 +63,7 @@ export class DiffView {
 
   line({ kind, number, text }, t) {
     return h_flex().w_full().h(ROW).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+      .child(div().w(30).flex_none().text_right().text_color(t.muted).child(number === undefined ? "" : String(number)))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
@@ -71,7 +71,7 @@ export class DiffView {
     return h_flex().flex_1().min_w(0).h_full().items_start().gap(10)
       .when(!cell, (e) => e.bg(t.foreground + "08"))
       .when(cell?.kind === "+", (e) => e.bg(t.ansi2 + "18")).when(cell?.kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(h_flex().w(30).h(ROW).flex_none().justify_end().text_color(t.dim).child(cell ? String(cell.number) : ""))
+      .child(h_flex().w(30).h(ROW).flex_none().justify_end().text_color(t.muted).child(cell ? String(cell.number) : ""))
       .child(v_flex().flex_1().min_w(0).children(pieces.map((piece) => h_flex().h(ROW).flex_none().min_w(0).child(div().flex_1().min_w(0).truncate().child(piece)))));
   }
 
@@ -99,7 +99,7 @@ export class DiffView {
     }
     return h_flex().h(26).flex_none().px(8).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(renderSide(sides.left, "removed"))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child("→"))
+      .child(div().flex_none().text_size(11).text_color(t.muted).child("→"))
       .child(renderSide(sides.right, "added"));
   }
 
@@ -124,7 +124,7 @@ export class DiffView {
         const zoom = Number(settings()?.zoom) > 0 ? Number(settings().zoom) : 1, width = Math.round(size.width / zoom);
         if (width !== this.area) { this.area = width; if (currentView() === "split") cx.notify(); }
       })
-      .when(!this.rows.length && Boolean(empty), (e) => e.child(div().absolute().top(6).px(12).text_color(t.dim).child(empty)))
+      .when(!this.rows.length && Boolean(empty), (e) => e.child(div().absolute().top(6).px(12).text_color(t.muted).child(empty)))
       .when(this.rows.length > 0, (e) => e
         .child(div().id(`${this.id}-x`).size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(split ? 0 : this.width).h_full().child(v_virtual_list(this.id, items.length, split ? layout.sizes : ROW, (i) => String(i),

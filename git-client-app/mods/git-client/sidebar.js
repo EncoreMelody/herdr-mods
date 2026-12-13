@@ -8,6 +8,7 @@ import { splitUpstream } from "./git.js";
 import { ago, samePath, submoduleBranchState } from "./refs.js";
 import { perform, openDialog } from "./act.js";
 import { icon } from "./menu.js";
+import { sectionTitle } from "./ui.js";
 import { isBranchPicked, selectedBranches } from "./selection.js";
 
 const ROW = 26, SUB_ROW = 40, TITLE = 28, SHOWN = 200;
@@ -66,13 +67,13 @@ export class Sidebar {
       .when(files.length === 0, (e) => e.child(this.pill("Clean", t.ansi2, t.ansi2 + "22")))
       .when(conflicts > 0, (e) => e.child(this.pill(`${conflicts}!`, t.ansi1, t.ansi1 + "22", `${conflicts} conflict${conflicts === 1 ? "" : "s"}`)))
       .when(staged > 0, (e) => e.child(this.pill(`+${staged}`, t.ansi2, t.ansi2 + "22", `${staged} staged`)))
-      .when(unstaged > 0, (e) => e.child(this.pill(`${unstaged}`, t.blocked, t.blocked + "22", `${unstaged} unstaged`)));
+      .when(unstaged > 0, (e) => e.child(this.pill(`${unstaged}`, t.accent, t.accent + "22", `${unstaged} unstaged`)));
   }
 
   sectionHeader(id, title, count, t, summary = null, actions = [], onToggle = null) {
     const open = Boolean(this.open[id]);
     return h_flex().id(`gsb-h-${id}`).h(TITLE).flex_none().pl(8).pr(6).gap(5).items_center().cursor_pointer()
-      .text_size(11).text_color(t.dim).hover((s) => s.bg(t.hover))
+      .rounded(5).text_size(11).text_color(open ? t.accent : t.muted).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
         const next = !open;
         this.open = { ...this.open, [id]: next };
@@ -80,8 +81,7 @@ export class Sidebar {
         cx.notify();
       })
       .child(div().w(10).flex_none().child(open ? "▾" : "▸"))
-      .child(div().font_semibold().child(title.toUpperCase()))
-      .child(div().flex_none().child(String(count)))
+      .children(sectionTitle(t, title, count))
       .when(Boolean(summary), (e) => e.child(summary))
       .child(div().flex_1())
       .children(actions);
@@ -122,6 +122,7 @@ export class Sidebar {
     const tip = [b.name, b.upstream ? `→ ${b.upstream}` : "local only (no upstream)", b.gone ? "upstream gone" : null].filter(Boolean).join(" · ");
 
     return h_flex().id(`gsb-l-${i}`).h(ROW).flex_none().pl(8).pr(6).gap(5).items_center().rounded(6).cursor_pointer()
+      .when(b.current && !highlighted, (e) => e.bg(t.accent + "18"))
       .when(checked, (e) => e.bg(t.accent + "22"))
       .when(!checked && highlighted, (e) => e.bg(t.selected))
       .hover((s) => s.bg(t.hover))
@@ -285,7 +286,7 @@ export class Sidebar {
     return v_flex().id("gc-sidebar").size_full().min_h(0).bg(t.chrome).border_r(1).border_color(t.border)
       // Filter input
       .child(h_flex().h(36).flex_none().px(8).gap(6).items_center().border_b(1).border_color(t.border)
-        .child(h_flex().id("gsb-search").flex_1().min_w(0).h(25).px(8).gap(6).items_center().rounded(6).border_1()
+        .child(h_flex().id("gsb-search").flex_1().min_w(0).h(26).px(8).gap(6).items_center().rounded(6).border_1()
           .border_color(this.typing ? t.accent : t.border).bg(t.background).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(svg(icon("search")).size(12).flex_none().text_color(t.dim))
@@ -321,7 +322,7 @@ export class Sidebar {
         .child(this.sectionHeader("stash", "Stash", stashes.length, t, null,
           (h.files?.length ?? 0) > 0 ? [this.smallButton("gsb-new-stash", "plus", "New stash…", (cx) => stash.run({ type: "stash" }, cx), t)] : []))
         .when(this.open.stash, (el) => el
-          .when(stashes.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.dim).child("No stashes")))
+          .when(stashes.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No stashes")))
           .children(stashes.map((s) => {
             const on = this.host.inspector === "stash" && stash.sel?.hash === s.hash;
             return h_flex().id(`gsb-st-${s.hash}`).h(ROW).flex_none().pl(14).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
@@ -343,7 +344,7 @@ export class Sidebar {
         .when(this.open.submodules, (el) => el
           .when(!subs.list && !subs.error, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading…")))
           .when(Boolean(subs.error), (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(subs.error)))
-          .when(subs.list && subList.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.dim).child("No submodules")))
+          .when(subs.list && subList.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No submodules")))
           .children(subList.map((s, i) => this.submoduleRow(s, i, t, subs))))
         // Tags (collapsed by default)
         .child(this.sectionHeader("tags", "Tags", tags.length, t, null, [

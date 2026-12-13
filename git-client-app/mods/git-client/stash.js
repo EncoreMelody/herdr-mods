@@ -7,6 +7,7 @@ import { READ, menuFor, menuHeight, patchRows } from "./git.js";
 import { stashListArgs, parseStashes, stashShowArgs, splitFiles, ago } from "./refs.js";
 import { perform, openDialog, atEvent, applyStashFiles } from "./act.js";
 import { icon } from "./menu.js";
+import { segment } from "./ui.js";
 import { DiffView, VIEW_KEY, currentView } from "./diffview.js";
 
 const ROW = 30, FILE = 24;
@@ -190,9 +191,7 @@ export class Stash {
     const s = this.sel;
     if (!s) return v_flex().flex_1().items_center().justify_center().text_color(t.dim).child("Select a stash in the sidebar to inspect its changes.");
     const view = currentView();
-    const seg = (v, label) => div().id(`gs-view-${v}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(view === v ? t.foreground : t.muted).when(view === v, (e) => e.bg(t.selected))
-      .when(view !== v, (e) => e.cursor_pointer().hover((st) => st.bg(t.hover))).on_click(() => setShared(VIEW_KEY, v)).child(label);
+    const seg = (v, label) => segment(t, `gs-view-${v}`, view === v).on_click(() => setShared(VIEW_KEY, v)).child(label);
     const left = v_flex().id("gc-stash-left").size_full().min_h(0).border_r(1).border_color(t.border)
       .child(v_flex().flex_none().px(10).py(8).gap(6).border_b(1).border_color(t.border)
         .child(h_flex().gap(6).items_center()

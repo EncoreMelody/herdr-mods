@@ -13,6 +13,7 @@ import { READ, STATUS, UNCOMMITTED, LABEL, logArgs, commitArgs, parseFilter, par
 import { classifyRefresh, samePath } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
+import { segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { clickCommit, orderCommits, stepIndex, visualReviewSelection } from "./selection.js";
 
@@ -738,8 +739,7 @@ export class History {
 
   row(i, t, colors, mono, width) {
     const commit = this.commits[i], row = this.rows[i], color = colors[row.lane % colors.length];
-    // Merge commits are muted, as Git Graph does by default.
-    const fg = commit.uncommitted ? t.muted : commit.parents.length > 1 ? t.dim : t.foreground;
+    const fg = !commit.head && (commit.uncommitted || commit.parents.length > 1) ? t.muted : t.foreground;
     const isBase = this.compare?.base === commit.hash, isTarget = this.compare?.target === commit.hash;
     const isSelected = this.selected === commit.hash || isBase || isTarget;
     const isHighlighted = !isSelected && this.highlightHash === commit.hash;
@@ -761,20 +761,20 @@ export class History {
             .text_size(10).font_semibold().text_color(badgeColor)
             .child(isBase ? "From" : "To"));
         }))
-      .child(div().w(this.cols.date).flex_none().text_right().truncate().text_color(t.dim).child(commit.uncommitted ? "*" : ago(commit.time)))
+      .child(div().w(this.cols.date).flex_none().text_right().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : ago(commit.time)))
       .when(this.wide, (e) => e
         .child(div().w(this.cols.author).flex_none().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : commit.author))
-        .child(div().w(this.cols.hash).flex_none().font_family(mono).text_size(11).text_color(t.dim).child(commit.uncommitted ? "*" : commit.hash.slice(0, 8))));
+        .child(div().w(this.cols.hash).flex_none().font_family(mono).text_size(11).text_color(t.muted).child(commit.uncommitted ? "*" : commit.hash.slice(0, 8))));
   }
 
   toolbar(t) {
-    const segment = (id, text, on, action) => div().id(id).h(22).px(9).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
-      .bg(on ? t.raised : t.background).text_color(on ? t.foreground : t.muted).when(on, (e) => e.border_1().border_color(t.border))
+    const scope = (id, text, on, action) => div().id(id).h(22).px(9).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
+      .bg(on ? t.accent + "20" : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_semibold())
       .hover((s) => s.text_color(t.foreground)).on_click(action).child(text);
     return h_flex().h(34).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border)
       .child(h_flex().p(2).gap(2).rounded(7).bg(t.background).border_1().border_color(t.border)
-        .child(segment("gc-all", "All branches", this.all, (_e, cx) => this.setScope(true, cx)))
-        .child(segment("gc-current", "Current", !this.all, (_e, cx) => this.setScope(false, cx))))
+        .child(scope("gc-all", "All branches", this.all, (_e, cx) => this.setScope(true, cx)))
+        .child(scope("gc-current", "Current", !this.all, (_e, cx) => this.setScope(false, cx))))
       .child(h_flex().id("gc-remotes").h(24).px(6).gap(6).items_center().rounded(6).cursor_pointer().text_size(11.5).text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.setRemotes(cx))
         .child(div().size(13).rounded(3).border_1().border_color(this.remotes ? t.accent : t.input).when(this.remotes, (e) => e.bg(t.accent)).flex().items_center().justify_center()
@@ -808,7 +808,7 @@ export class History {
   }
 
   searchBar(t) {
-    return h_flex().h(36).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border)
+    return h_flex().bg(t.chrome).h(36).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border)
       .child(h_flex().id("gc-search").flex_1().min_w(0).h(26).px(8).gap(6).items_center().rounded(7).border_1()
         .border_color(this.typing ? t.accent : t.border).bg(t.background).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -829,7 +829,7 @@ export class History {
       .on_mouse_down("left", (e, cx) => this.startDrag(key, e, cx))
       .child(div().w(1).h_full().when(this.drag?.key === key, (e) => e.bg(t.accent)))
       .hover((s) => s.bg(t.border));
-    return h_flex().h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).text_size(11).text_color(t.dim)
+    return h_flex().h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).font_semibold().text_color(t.muted)
       .child(head(this.filter ? "" : "Graph", width).pl(PAD)).when(!this.filter, (e) => e.child(handle("graph"))).child(div().flex_1().min_w(0).child("Description"))
       .children(this.trailing().flatMap((k) => [handle(k), head(titles[k], this.cols[k]).when(k === "date", (e) => e.text_right())]));
   }
@@ -1076,9 +1076,7 @@ export class History {
       return v_flex().flex_1().min_h(0).items_center().justify_center().text_color(t.dim).child("Select a commit in the graph to inspect its changes.");
     }
     const view = currentView();
-    const seg = (v, label) => div().id(`gcw-cd-view-${v}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(view === v ? t.foreground : t.muted).when(view === v, (e) => e.bg(t.selected))
-      .when(view !== v, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click(() => setShared(VIEW_KEY, v)).child(label);
+    const seg = (v, label) => segment(t, `gcw-cd-view-${v}`, view === v).on_click(() => setShared(VIEW_KEY, v)).child(label);
     const meta = (k, v, color) => h_flex().gap(8).text_size(11.5)
       .child(div().w(62).flex_none().text_color(t.dim).child(k))
       .child(div().min_w(0).truncate().text_color(color ?? t.muted).child(v));

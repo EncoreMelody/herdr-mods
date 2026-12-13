@@ -7,6 +7,7 @@ import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, me
 import { perform, openDialog, openErrorDialog, atEvent, openMergeTool } from "./act.js";
 import { describeError } from "./errors.js";
 import { icon } from "./menu.js";
+import { sectionTitle, segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { ImageDiffView, sweepStagedImages } from "./imageview.js";
 import { generateMessage } from "./ai.js";
@@ -532,7 +533,7 @@ export class Changes {
     const checked = isPicked(this.picked, side, f.path);
     const stat = side === "staged" ? this.staged.get(f.path) : side === "unstaged" ? this.unstaged.get(f.path) : null;
     const letter = side === "conflict" ? "U" : f.untracked ? "U" : side === "staged" ? f.x : f.y;
-    const color = side === "conflict" ? t.ansi1 : f.untracked || letter === "A" ? t.ansi2 : letter === "D" ? t.ansi1 : t.blocked;
+    const color = side === "conflict" ? t.ansi1 : f.untracked || letter === "A" ? t.ansi2 : letter === "D" ? t.ansi1 : t.ansi3;
     const hovered = this.hover === key;
     return h_flex().id(`gc-f-${key}`).h(ROW).flex_none().pl(8).pr(6).gap(6).items_center().rounded(6).cursor_pointer()
       .when(checked, (e) => e.bg(t.accent + "22"))
@@ -547,9 +548,9 @@ export class Changes {
           .when(checked, (e) => e.bg(t.accent))
           .flex().items_center().justify_center()
           .when(checked, (e) => e.child(svg(icon("check")).size(9).text_color(t.accent_foreground)))))
-      .child(div().w(12).flex_none().text_size(11).text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
+      .child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).font_semibold().bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
       .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
-        .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/"))))
+        .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(parts.join("/"))))
       .when(!hovered && Boolean(stat), (e) => e
         .when(stat.add > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${stat.add}`)))
         .when(stat.del > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${stat.del}`))))
@@ -600,8 +601,9 @@ export class Changes {
   listEntries(t, actionsBySide) {
     const out = [];
     for (const { title, files, side } of this.sectionSpecs()) {
-      out.push(h_flex().h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
-        .child(div().font_semibold().child(title.toUpperCase())).child(div().child(String(files.length))).child(div().flex_1())
+      const color = side === "conflict" ? t.ansi1 : side === "staged" ? t.ansi2 : t.accent;
+      out.push(h_flex().bg(t.chrome).rounded(5).h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
+        .children(sectionTitle(t, title, files.length, color)).child(div().flex_1())
         .children(actionsBySide[side] ?? []));
       for (const f of files.slice(0, SHOWN)) out.push(this.fileRow(f, side, t));
       if (files.length > SHOWN) {
@@ -641,7 +643,7 @@ export class Changes {
 
   commitBox(t) {
     const enabled = this.canCommit(), typing = this.host.typing;
-    return v_flex().flex_none().p(8).gap(6).border_t(1).border_color(t.border)
+    return v_flex().flex_none().bg(t.chrome).p(8).gap(6).border_t(1).border_color(t.border)
       .child(div().id("gc-message").w_full().px(8).py(6).rounded(8).border_1().border_color(typing ? t.accent : t.border).bg(t.background).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
@@ -656,7 +658,7 @@ export class Changes {
           .on_click((_e, cx) => this.generate(cx))
           .child(svg(icon("sparkles")).size(13).text_color(t.accent)).child(this.generating ? "Writing…" : "AI"))
         .child(h_flex().id("gc-commit").h(28).px(12).flex_none().items_center().rounded(7).text_size(12)
-          .bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim)
+          .font_semibold().bg(enabled ? t.accent : t.raised).text_color(enabled ? t.accent_foreground : t.muted)
           .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88))).on_click((_e, cx) => this.commit(cx))
           .child(this.commitLabel())));
   }
@@ -732,14 +734,10 @@ export class Changes {
 
   diffBar(t) {
     const sel = this.sel, view = currentView(), showImg = this.showingImage(), isSvg = Boolean(sel && isSvgPath(sel.path));
-    const seg = (v, label) => div().id(`gc-view-${v}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(view === v ? t.foreground : t.muted).when(view === v, (e) => e.bg(t.selected))
-      .when(view !== v, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click(() => setShared(VIEW_KEY, v)).child(label);
-    const modeSeg = (asText, label) => div().id(`gc-svg-${asText ? "diff" : "img"}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(this.imageAsText === asText ? t.foreground : t.muted).when(this.imageAsText === asText, (e) => e.bg(t.selected))
-      .when(this.imageAsText !== asText, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click((_e, cx) => this.setImageAsText(asText, cx)).child(label);
+    const seg = (v, label) => segment(t, `gc-view-${v}`, view === v).on_click(() => setShared(VIEW_KEY, v)).child(label);
+    const modeSeg = (asText, label) => segment(t, `gc-svg-${asText ? "diff" : "img"}`, this.imageAsText === asText).on_click((_e, cx) => this.setImageAsText(asText, cx)).child(label);
     const parts = sel ? sel.path.split("/") : [], name = parts.pop();
-    return h_flex().h(32).flex_none().px(10).gap(8).items_center().border_t(1).border_b(1).border_color(t.border)
+    return h_flex().bg(t.chrome).h(32).flex_none().px(10).gap(8).items_center().border_t(1).border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(sel ? t.foreground : t.dim).child(sel ? name : "No file"))
       .when(Boolean(sel), (e) => e.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted)
         .child(sel.side === "staged" ? "staged" : sel.side === "conflict" ? "conflict" : "unstaged")))
