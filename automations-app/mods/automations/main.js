@@ -179,14 +179,18 @@ export default class Automations extends View {
     }
   }
 
-  async change(cx, fn) {
-    try {
-      this.defs = await S.updateDefs(fn);
+  change(cx, fn, onSaved) {
+    cx.spawn(async (cx) => {
+      try {
+        this.defs = await S.updateDefs(fn);
+      } catch (e) {
+        notify({ title: "Automations", body: `Cannot save: ${e?.message ?? e}`, level: "error", timeout: 8000 });
+        return;
+      }
       this.loadedRev = shared(KEY.rev);
-    } catch (e) {
-      notify({ title: "Automations", body: `Cannot save: ${e?.message ?? e}`, level: "error", timeout: 8000 });
-    }
-    cx.notify();
+      onSaved?.();
+      cx.notify();
+    });
   }
 
   runNow(cx, a) {
@@ -284,7 +288,7 @@ export default class Automations extends View {
     return d;
   }
 
-  async save(cx) {
+  save(cx) {
     const d = this.collect();
     const errs = formErrors(d);
     if (Object.keys(errs).length) {
@@ -295,10 +299,14 @@ export default class Automations extends View {
       return;
     }
     d.updatedAt = Date.now();
-    await this.change(cx, (list) => (list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d]));
-    this.view = "list";
-    this.draft = null;
-    cx.notify();
+    const draft = this.draft;
+    this.change(cx, (list) => list.some((x) => x.id === d.id)
+      ? list.map((x) => (x.id === d.id ? d : x))
+      : [...list, d], () => {
+      if (this.draft !== draft || this.view !== "edit") return;
+      this.view = "list";
+      this.draft = null;
+    });
   }
 
   set(cx, fn) { fn(this.draft); cx.notify(); }
@@ -363,7 +371,7 @@ export default class Automations extends View {
     else body = this.listView(t);
     return v_flex().id("automations").size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .track_focus(this.handle)
-      .on_mouse_down("left", () => { if (dialogId()) this.handle.focus(); })
+      .on_mouse_down("left", () => { if (dialogId() && this.view !== "edit") this.handle.focus(); })
       .on_mouse_down("back", (_e, cx) => {
         if (this.view === "list") return;
         this.view = "list";
