@@ -257,7 +257,14 @@ export default class SpaceIssues extends View {
       if (this.stale || contextKey(this.space()) !== this.context) this.refresh(cx);
     });
     // Key commands from keys.json ("issues.down"), also reachable with `herdr-app do`.
-    cx.spawn(async (cx) => { try { for (;;) this.command(await nextCommand(), cx); } catch { /* the copy is closing */ } });
+    cx.spawn(async (cx) => {
+      try {
+        for (;;) {
+          const name = await nextCommand();
+          try { this.command(name, cx); } catch (e) { notify({ title: `Issues command "${name}" failed`, body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 5000 }); }
+        }
+      } catch { /* the copy is closing */ }
+    });
   }
 
   scheduleScrollCheck(cx) {
@@ -301,7 +308,21 @@ export default class SpaceIssues extends View {
     const list = this.items().items.filter((x) => !x.group).map((x) => byKey.get(x.data.key)).filter(Boolean);
     const kids = {};
     for (const x of this.issues) if (x.fields.parent) (kids[x.fields.parent.key] ??= []).push({ key: x.key, summary: x.fields.summary, done: false });
-    openPageDialog("issues", { key: i.key, list: list.length ? list : [i], repo: this.repo, github: this.github, kids, page: this.pages.get(pageKey(i)) ?? null });
+    const base = { key: i.key, list: list.length ? list : [i], repo: this.repo, github: this.github, kids };
+    const cached = this.pages.get(pageKey(i)) ?? null;
+    try {
+      openPageDialog("issues", { ...base, page: cached });
+    } catch {
+      try {
+        openPageDialog("issues", { ...base, page: null });
+      } catch (e) {
+        try {
+          openPageDialog("issues", { key: i.key, list: [i], repo: this.repo, github: this.github, kids: {}, page: null });
+        } catch (e2) {
+          notify({ title: `Could not open ${i.key}`, body: String(e2?.message ?? e?.message ?? e2).slice(0, 300), level: "error", timeout: 6000 });
+        }
+      }
+    }
   }
 
   command(name, cx) {
@@ -580,7 +601,9 @@ export default class SpaceIssues extends View {
     // Converted once here, not on every render (Herdr renders on any live change): the
     // description, then comments and events in time order.
     const comments = page.fields.comment?.comments ?? [];
-    page.md = { description: short(text(page.fields.description)), descLong: longText(text(page.fields.description)), count: comments.length };
+    const desc = text(page.fields.description);
+    page.fields.description = desc;
+    page.md = { description: short(desc), descLong: longText(desc), count: comments.length };
     // A reply (Jira's parentId) goes under the first comment of its thread, in time order.
     // A reply whose thread starts before the shown comments stands alone.
     const shown = comments.slice(-COMMENTS).map((c) => {
