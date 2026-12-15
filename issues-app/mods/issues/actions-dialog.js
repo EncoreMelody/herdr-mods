@@ -101,11 +101,33 @@ export class ActionsConfigDialog extends View {
     try {
       this.personal = await savePersonalConfig(next);
       this.merged = mergeConfigs(this.personal, this.repoCfg);
+      return true;
     } catch (e) {
       this.error = String(e?.message ?? e);
+    } finally {
+      this.saving = false;
+      cx.notify();
     }
-    this.saving = false;
-    cx.notify();
+    return false;
+  }
+
+  done(cx) {
+    if (this.saving) return;
+    if (this.editingAction) return this.saveActionEditor(cx, true);
+    if (this.editingSeq) return this.saveSeqEditor(cx, true);
+    this.close();
+  }
+
+  saveEditor(next, cx, closeAfterSave) {
+    if (this.saving) return;
+    this.saving = true;
+    cx.spawn(async (cx) => {
+      if (!await this.persistPersonal(next, cx)) return;
+      this.editingAction = null;
+      this.editingSeq = null;
+      if (closeAfterSave) this.close();
+      else cx.notify();
+    });
   }
 
   // ---- Action editor -------------------------------------------------------------------------------
@@ -150,7 +172,7 @@ export class ActionsConfigDialog extends View {
     cx.notify();
   }
 
-  saveActionEditor(cx) {
+  saveActionEditor(cx, closeAfterSave = false) {
     const f = this.editingAction;
     if (!f) return;
     const name = f.name.value().trim();
@@ -196,8 +218,7 @@ export class ActionsConfigDialog extends View {
     const idx = next.actions.findIndex((x) => x.id === matchId);
     if (idx >= 0) next.actions[idx] = built;
     else next.actions.push(built);
-    this.editingAction = null;
-    cx.spawn(async (cx) => { await this.persistPersonal(next, cx); });
+    this.saveEditor(next, cx, closeAfterSave);
   }
 
   deletePersonalAction(id, cx) {
@@ -224,7 +245,7 @@ export class ActionsConfigDialog extends View {
     cx.notify();
   }
 
-  saveSeqEditor(cx) {
+  saveSeqEditor(cx, closeAfterSave = false) {
     const f = this.editingSeq;
     if (!f) return;
     const name = f.name.value().trim();
@@ -236,8 +257,7 @@ export class ActionsConfigDialog extends View {
     const idx = next.sequences.findIndex((x) => x.id === (f.originalId ?? id));
     if (idx >= 0) next.sequences[idx] = built;
     else next.sequences.push(built);
-    this.editingSeq = null;
-    cx.spawn(async (cx) => { await this.persistPersonal(next, cx); });
+    this.saveEditor(next, cx, closeAfterSave);
   }
 
   deletePersonalSeq(id, cx) {
@@ -500,7 +520,7 @@ export class ActionsConfigDialog extends View {
         .when(Boolean(this.error), (e) => e.child(div().text_size(fs.meta).text_color(t.ansi1).child(this.error))))
       .child(h_flex().flex_none().px(16).py(10).gap(8).items_center().border_t_1().border_color(t.border).bg(t.surface)
         .child(div().flex_1().text_size(fs.tiny).text_color(t.dim).child("Saved in data/issues-app/actions.json · Esc closes"))
-        .child(button(t, "cfg-done", "Done", () => this.close(), { kind: "primary" })));
+        .child(button(t, "cfg-done", "Done", (cx) => this.done(cx), { kind: "primary", disabled: this.saving })));
   }
 }
 
