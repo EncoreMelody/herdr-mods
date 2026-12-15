@@ -974,7 +974,7 @@ export default class Kanban extends View {
     if (!node) return;
     // The native stack header sends layout.select to the main layout. Compose the
     // dialog with its own tab bar and mount only the selected mod.
-    const git = isGitStack(node) ? { ...node, active: gitTab ?? node.active } : null;
+    const git = isGitStack(node) ? { ...node, active: gitTab ?? GIT_TABS.changes } : null;
     const rawContent = git ? (git.children.find((child) => child.id === git.active) ?? git.children[0]).content : node.content;
     const isGit = id === "changes" || rawContent?.mod === "git-client";
     const content = rawContent?.mod === "git-client" ? { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } } : rawContent;
