@@ -1148,7 +1148,7 @@ export default class SpaceIssues extends View {
         // Fetches this issue again: fields, comments, pull requests.
         iconButton(t, "issue-refresh", "refresh", (cx) => this.load(i, cx), { spin: Boolean(this.pageLoading), tooltip: "Refresh this issue" }),
         // Jira only: the moves of its workflow (the one write of this mod).
-        ...(!gh ? [k.button("issue-move", `Move · ${f.status?.name ?? "?"}`, () => this.openMove(i, f.status?.name ?? ""), { icon: "pending" })] : []),
+        ...(!gh ? [this.moveButton(t, i, f.status?.name)] : []),
         ...(actButton ? [actButton] : []),
         k.button("issue-open", `Open in ${home(i)}`, () => openUrl(browse(i))),
         ...(lead ? [
@@ -1553,9 +1553,17 @@ export default class SpaceIssues extends View {
     });
   }
 
-  // The Move menu of a Jira issue: a popup of this mod (transition.js) under the pointer.
-  openMove(i, status) {
-    openOverlay({ mod: "issues", kind: "popup", width: 300, props: { dialog: "transition", site: i.site, key: i.key, status } });
+  moveButton(t, i, status) {
+    // Clicks lack coordinates, and the layout's pointer can be stale inside a dialog.
+    const open = () => openOverlay({
+      mod: "issues", kind: "popup", width: 300, at: this.moveAt ?? "pointer",
+      props: { dialog: "transition", site: i.site, key: i.key, status: status ?? "" },
+    });
+    return button(t, "issue-move", `Move · ${status ?? "?"}`, open, { icon: "pending" })
+      .on_mouse_down("left", ({ bounds, position }, cx) => {
+        cx.stop_propagation();
+        this.moveAt = bounds ? { x: bounds.x, y: bounds.y + bounds.height + 4 } : position;
+      });
   }
 
   // The Fix versions or Components menu of a Jira issue: a popup of this mod (field-menu.js).
