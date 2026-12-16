@@ -178,11 +178,12 @@ export function describeError(action, raw, values = {}) {
 
   // 7. Merge / rebase / cherry-pick / revert / stash conflicts
   if (/CONFLICT \(|Automatic merge failed|Merge conflict in|could not apply |Resolve all conflicts/i.test(cleaned)) {
-    return make(
+    const conflict = make(
       "Stopped on merge conflicts",
       "Git could not combine the changes automatically because the same lines changed on both sides.",
       "Open the Changes tab to resolve the conflicted files (manually or with an agent), then continue or abort.",
     );
+    return { ...conflict, conflict: true };
   }
 
   // 8. Unmerged branch on delete

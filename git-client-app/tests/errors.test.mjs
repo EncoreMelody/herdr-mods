@@ -68,6 +68,8 @@ import { gitError } from "../mods/git-client/git.js";
 {
   const err = describeError({ type: "merge", ref: "main" }, "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nAutomatic merge failed; fix conflicts and then commit the result.");
   assert.equal(err.title, "Stopped on merge conflicts");
+  assert.equal(err.conflict, true);
+  assert.ok(!describeError({ type: "merge" }, "fatal: refusing to merge unrelated histories").conflict);
   assert.match(err.hint ?? "", /Changes tab/);
 }
 

@@ -3,10 +3,10 @@
 // confirm dialogs. Git's error stays in the dialog so the person can fix it.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { props, closeOverlay, exec, theme } from "herdr";
+import { props, closeOverlay, exec, theme, openOverlay, notify } from "herdr";
 import { READ, dialogFor, initialValues, validate } from "./git.js";
 import { describeError } from "./errors.js";
-import { perform, openErrorDialog, openWorktree } from "./act.js";
+import { perform, openErrorDialog, openWorktree, showTab } from "./act.js";
 import { listSubmoduleBranches } from "./execute.js";
 import { icon } from "./menu.js";
 
@@ -71,9 +71,39 @@ export class Dialog {
     }
   }
 
+  get mergeConflict() {
+    return this.action.type === "merge" && this.error?.conflict;
+  }
+
+  resolveWithAgent(cx) {
+    if (this.busy) return;
+    const { ctx, overlay } = props();
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const result = await exec("git", [...READ, "diff", "--name-only", "--diff-filter=U", "-z"], { cwd: ctx.root, on: ctx.on }).catch(() => null);
+      const files = result?.code === 0 ? result.stdout.split("\0").filter(Boolean) : [];
+      this.busy = false;
+      if (!files.length) {
+        notify({ title: result?.code === 0 ? "No unresolved conflicts left" : "Could not read conflicts", level: "warning" });
+        cx.notify();
+        return;
+      }
+      showTab("changes");
+      openOverlay({ mod: "git-client", kind: "dialog", width: 640, height: 560,
+        props: { role: "agent", ctx, op: "merge", files, theirs: this.action.ref } });
+      closeOverlay(overlay);
+    });
+  }
+
   confirm(cx) {
     if (this.busy || this.loading || this.spec.choice?.options.length === 0) return;
     const { ctx, overlay } = props();
+    if (this.mergeConflict) {
+      showTab("changes");
+      closeOverlay(overlay);
+      return;
+    }
     const action = this.action;
     const problem = validate(action, this.values, ctx);
     if (problem) { this.error = { title: "Check the fields", summary: problem, hint: null, detail: "", worktree: null }; cx.notify(); return; }
@@ -93,7 +123,12 @@ export class Dialog {
   }
 
   render() {
-    const t = theme(), s = this.spec, danger = this.danger();
+    const t = theme(), danger = this.danger();
+    const s = this.mergeConflict ? {
+      title: "Merge paused",
+      detail: "Review the files in Changes or choose an agent to resolve the conflicts.",
+      confirm: "Open Changes",
+    } : this.spec;
     const label = (text) => div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child(text);
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? (danger ? t.ansi1 : t.solid) : t.input).bg(primary ? (danger ? t.ansi1 : t.solid) : t.raised)
@@ -138,16 +173,21 @@ export class Dialog {
         .children((s.checks ?? []).map((c) => {
           const on = Boolean(this.values[c.id]);
           return h_flex().id(`gd-check-${c.id}`).pt(12).gap(9).items_center().cursor_pointer()
-            .on_click((_e, cx) => { this.values[c.id] = !on; cx.notify(); })
+            .on_click((_e, cx) => { if (!this.busy) { this.values[c.id] = !on; cx.notify(); } })
             .child(div().size(15).flex_none().rounded(4).border_1().border_color(on ? t.accent : t.input).when(on, (e) => e.bg(t.accent)).flex().items_center().justify_center()
               .when(on, (e) => e.child(svg(icon("check")).size(11).text_color(t.accent_foreground))))
             .child(div().text_color(t.foreground).child(c.label));
         }))
         .when(Boolean(this.error), (el) => {
-          const err = this.error;
+          const err = this.mergeConflict ? {
+            ...this.error,
+            summary: `Git found conflicts while merging ${this.action.what ?? this.action.ref}.`,
+            hint: "Closing this dialog leaves the conflicts unresolved.",
+          } : this.error;
+          const color = this.mergeConflict ? t.ansi3 : t.ansi1;
           return el.child(v_flex().id("gd-error").w_full().min_w(0).mt(12).p(10).gap(4).rounded(8)
-            .bg(t.ansi1 + "14").border_1().border_color(t.ansi1 + "44")
-            .child(div().w_full().min_w(0).text_size(12).text_color(t.ansi1).child(err.summary))
+            .bg(color + "14").border_1().border_color(color + "44")
+            .child(div().w_full().min_w(0).text_size(12).text_color(color).child(err.summary))
             .when(Boolean(err.hint), (box) => box.child(div().w_full().min_w(0).text_size(11.5).text_color(t.muted).child(err.hint)))
             .when(Boolean(err.detail || err.worktree), (box) => box.child(h_flex().pt(4).gap(12).items_center()
               .when(Boolean(err.detail), (row) => row.child(div().id("gd-error-more").text_size(11.5).font_medium().text_color(t.accent).cursor_pointer()
@@ -156,7 +196,8 @@ export class Dialog {
                 .hover((st) => st.opacity(0.85)).on_click(() => { openWorktree(err.worktree, props().ctx?.on); closeOverlay(props().overlay); }).child("Open worktree"))))));
         }))
       .child(h_flex().flex_none().pt(16).gap(8).justify_end()
-        .child(button("gd-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
-        .when(s.choice?.options.length !== 0, (el) => el.child(button("gd-ok", this.busy ? "Working…" : s.confirm, true, (_e, cx) => this.confirm(cx)))));
+        .child(button("gd-cancel", this.mergeConflict ? "Close" : "Cancel", false, () => closeOverlay(props().overlay)))
+        .when(this.mergeConflict, (el) => el.child(button("gd-agent", this.busy ? "Reading files…" : "Resolve with agent", false, (_e, cx) => this.resolveWithAgent(cx))))
+        .when(s.choice?.options.length !== 0, (el) => el.child(button("gd-ok", this.busy && !this.mergeConflict ? "Working…" : s.confirm, true, (_e, cx) => this.confirm(cx)))));
   }
 }
