@@ -4,7 +4,7 @@ Shared services for the mods of this kit. The first service makes the git worktr
 
 - 1 folder for all new worktrees: `<worktree folder>/<repository>/<branch>`.
 - 1 setup for each new worktree: files to copy, then commands to run (for example `npm install`, or `npx` to install plugins).
-- 1 place that creates and removes worktrees, used by **Issues**, **PRs**, **Spec Board**, the **Git** panel and **Git Dash**.
+- 1 place that creates and removes worktrees, used by **Issues**, **PRs**, **Spec Board**, the **Git** panel and **Cleanup Dash**.
 
 It also keeps, for [Daily Log](../daily-log-app), the link between each agent session and the Herdr tab where it runs (see "What it runs").
 

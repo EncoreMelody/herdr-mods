@@ -1,4 +1,4 @@
-<!-- herdr-mods-setup-version: 214 -->
+<!-- herdr-mods-setup-version: 215 -->
 # Set up or update my Herdr mods
 
 The first line of this file holds the version of the prompt. The `mods-hub`
@@ -64,7 +64,7 @@ The items marked **Required** in "The items" are always installed: do not ask ab
 
 - `kanban-app`: the Kanban layout, every agent as a card in a column by status.
 - `ci-dash-app`: CI Dash, GitHub Actions runs, dispatch and artifacts in a panel (runs `gh`).
-- `git-dash-app`: Git Dash, the repositories under a base folder with pending work (runs `git`).
+- `git-dash-app`: Cleanup Dash, the repositories under a base folder with pending work (runs `git`).
 - `agent-resume-app`: Agent Resume, starts the agent sessions again after a reboot (adds hooks to the agents).
 - `repo-launcher-app`: Repo Launcher, `Ctrl+P` to open a repository in a terminal or an agent.
 - `github-clone-app`: GitHub Clone, `Alt+G` to list the GitHub repositories of the `gh` account of a machine, or search all of GitHub, and clone one in a terminal of a new space (runs `gh`, PowerShell or `sh`, `hc`).
@@ -200,7 +200,7 @@ Create the `dock` folder if it does not exist. The base folder of my repositorie
 {
   "panels": [
     { "id": "ci", "label": "CI", "icon": "mods/tabs-dock/ci.svg", "mod": "ci-dash" },
-    { "id": "repos", "label": "Dashboard", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "props": { "root": "[BASE FOLDER OF MY REPOSITORIES]" }, "group": "git" },
+    { "id": "repos", "label": "Cleanup Dash", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "props": { "root": "[BASE FOLDER OF MY REPOSITORIES]" }, "group": "git" },
     { "id": "specs", "label": "Specs", "icon": "mods/spec-board/specs.svg", "mod": "spec-board" },
     { "id": "insights", "label": "Insights", "icon": "mods/insights/insights.svg", "mod": "insights", "opens": "tab", "name": "Insights" },
     { "id": "kanban", "label": "Kanban", "icon": "mods/kanban/board.svg", "opens": "command", "run": "layout.switch", "args": { "name": "kanban" } },
@@ -216,7 +216,7 @@ Create the `dock` folder if it does not exist. The base folder of my repositorie
 }
 ```
 
-Match the entries by `id`. Before you add one, check that its `icon` file exists. If a third-party mod is missing (for example `insights`), leave out only its entry. On an update, add an entry only if its mod was installed in this run, so you do not bring back an entry that I removed on purpose. Never change or reorder the existing entries except as described here. The Dock and Kanban bars use `"group": "git"` on the `repos` and `prs` panel entries to show them as the Dashboard and Pull requests tabs of the Git panel. Keep their existing props. Set this group on those entries if it is absent. Remove the `graph` entry (item 5: the Git panel has the graph now). If the `repos` entry has `"label": "Repos"` or `"label": "Pending"`, change the label to `"Dashboard"`. If the `prs` entry has `"label": "PRs"`, change the label to `"Pull requests"`. Keep any other label. Entries of mods that are new in this repository (item 21) go in only if I chose to install the mod. The `quota` entry goes in only when the `tokenhound` mod is installed, the `specs` entry only when the `spec-board` mod is installed, and the `skills` entry only when the `skill-bundles` mod is installed, and the `automations` entry only when the `automations` mod is installed. The `issues` and `prs` entries go in only when the `issues-app` mods are installed. The `github-clone` entry goes in only when the `github-clone` mod is installed, the `quick-actions` entry only when the `quick-actions` mod is installed, and the `daily-log` entry only when the `daily-log` mod is installed. Never add, change, reorder or remove an entry whose `id` starts with `qa-`: the `quick-actions` mod writes them (1 for each action that I pinned to the bar).
+Match the entries by `id`. Before you add one, check that its `icon` file exists. If a third-party mod is missing (for example `insights`), leave out only its entry. On an update, add an entry only if its mod was installed in this run, so you do not bring back an entry that I removed on purpose. Never change or reorder the existing entries except as described here. The Dock and Kanban bars use `"group": "git"` on the `repos` and `prs` panel entries to show them as the Cleanup Dash and Pull requests tabs of the Git panel. Keep their existing props. Set this group on those entries if it is absent. Remove the `graph` entry (item 5: the Git panel has the graph now). If the `repos` entry has `"label": "Repos"`, `"label": "Pending"`, or `"label": "Dashboard"`, change the label to `"Cleanup Dash"`. If the `prs` entry has `"label": "PRs"`, change the label to `"Pull requests"`. Keep any other label. Entries of mods that are new in this repository (item 21) go in only if I chose to install the mod. The `quota` entry goes in only when the `tokenhound` mod is installed, the `specs` entry only when the `spec-board` mod is installed, and the `skills` entry only when the `skill-bundles` mod is installed, and the `automations` entry only when the `automations` mod is installed. The `issues` and `prs` entries go in only when the `issues-app` mods are installed. The `github-clone` entry goes in only when the `github-clone` mod is installed, the `quick-actions` entry only when the `quick-actions` mod is installed, and the `daily-log` entry only when the `daily-log` mod is installed. Never add, change, reorder or remove an entry whose `id` starts with `qa-`: the `quick-actions` mod writes them (1 for each action that I pinned to the bar).
 
 ### The places of `tokenhound`
 

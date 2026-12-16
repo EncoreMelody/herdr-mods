@@ -8,7 +8,7 @@
       "type": "folder-list",
       "key": "git-dash.roots",
       "label": "Repository folders",
-      "hint": "Git Dash looks for Git repositories in each folder. Every Git Dash panel uses this list."
+      "hint": "Cleanup Dash looks for Git repositories in each folder. Every Cleanup Dash panel uses this list."
     },
     {
       "id": "autoRefresh",

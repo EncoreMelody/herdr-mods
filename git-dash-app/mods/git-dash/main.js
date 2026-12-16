@@ -1,4 +1,4 @@
-// Git Dash for the Herdr app: the pending work of every Git repository under
+// Cleanup Dash for the Herdr app: the pending work of every Git repository under
 // one or more base folders. Port of git-pendencias.py.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -61,12 +61,12 @@ const MAX_FILES = 12;
 
 const STR = {
   en: {
-    title: "Git Dash", choose: "Choose folder", refresh: "Refresh",
+    title: "Cleanup Dash", choose: "Choose folder", refresh: "Refresh",
     pickTitle: "Choose a folder with your repositories",
-    pickHint: "Git Dash looks for Git repositories inside it, up to {depth} levels deep, and shows what is pending in each one.",
+    pickHint: "Cleanup Dash looks for Git repositories inside it, up to {depth} levels deep, and shows what is pending in each one.",
     pickPrompt: "Use this folder",
     folders: "Folders", nFolders: "{n} folders", foldersTitle: "Repository folders",
-    foldersHint: "Git Dash looks for Git repositories in each folder, up to {depth} levels deep.",
+    foldersHint: "Cleanup Dash looks for Git repositories in each folder, up to {depth} levels deep.",
     addFolder: "Add folder…", removeFolder: "Remove this folder", back: "Back to the list",
     reposN: "{n} repos", notFound: "not found", missing: "{n} folder(s) not found",
     alreadyThere: "This folder is in the list already.",
@@ -125,12 +125,12 @@ const STR = {
     ignoreAdded: "Added {line} to {file}.", ignoreExists: "{line} is already in {file}.",
   },
   pt: {
-    title: "Git Dash", choose: "Escolher pasta", refresh: "Atualizar",
+    title: "Cleanup Dash", choose: "Escolher pasta", refresh: "Atualizar",
     pickTitle: "Escolha a pasta dos seus repositórios",
-    pickHint: "O Git Dash procura repositórios Git dentro dela, até {depth} níveis, e mostra as pendências de cada um.",
+    pickHint: "O Cleanup Dash procura repositórios Git dentro dela, até {depth} níveis, e mostra as pendências de cada um.",
     pickPrompt: "Usar esta pasta",
     folders: "Pastas", nFolders: "{n} pastas", foldersTitle: "Pastas de repositórios",
-    foldersHint: "O Git Dash procura repositórios Git em cada pasta, até {depth} níveis.",
+    foldersHint: "O Cleanup Dash procura repositórios Git em cada pasta, até {depth} níveis.",
     addFolder: "Adicionar pasta…", removeFolder: "Remover esta pasta", back: "Voltar para a lista",
     reposN: "{n} repos", notFound: "não encontrada", missing: "{n} pasta(s) não encontrada(s)",
     alreadyThere: "Esta pasta já está na lista.",

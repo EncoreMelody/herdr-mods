@@ -1,4 +1,4 @@
-# Git Dash for the Herdr app
+# Cleanup Dash for the Herdr app
 
 A Herdr app mod that shows the pending work of every Git repository under one or more base folders. It is a port of a `git-pendencias.py` report into a panel.
 
@@ -36,11 +36,11 @@ The mod has `"place": "none"`: it adds no panel by itself. Pick one way to show 
 With the [`dock-app`](../dock-app/README.md) layout, add one entry to `~/.config/herdr-app/dock/panels.json`:
 
 ```json
-{ "id": "repos", "label": "Dashboard", "icon": "mods/git-dash/repos.svg", "mod": "git-dash",
+{ "id": "repos", "label": "Cleanup Dash", "icon": "mods/git-dash/repos.svg", "mod": "git-dash",
   "props": { "root": "D:/Projetos" } }
 ```
 
-The **Dashboard** button shows in the **Git** menu of the tab bar, next to **Changes**. A click shows the panel and a second click hides it.
+The **Cleanup Dash** button shows in the **Git** menu of the tab bar, next to **Changes**. A click shows the panel and a second click hides it.
 
 ### A tab
 
@@ -52,7 +52,7 @@ herdr-app do tab.new --name Pending --mod git-dash --props '{"root":"D:/Projetos
 
 | Control | What it does |
 | ------- | ------------ |
-| Folder button | Shows the list of base folders: 1 row per folder, with its repository count (or `not found`) and a trash button, then **Add folder…**. A second click goes back to the list of repositories. The list is saved and every Git Dash panel uses it. |
+| Folder button | Shows the list of base folders: 1 row per folder, with its repository count (or `not found`) and a trash button, then **Add folder…**. A second click goes back to the list of repositories. The list is saved and every Cleanup Dash panel uses it. |
 | Refresh button | Reads all repositories again. It spins while it works. Both tabs show a Refresh button in the middle before their first load. Turn on **Automatic refresh** in PowerMods to load and refresh the visible tab automatically when its data is 5 minutes old. |
 | Download button | Fetch on refresh. When it is on, `git fetch --all --prune` runs in each repository, so the *behind* count is current. It is off by default. |
 | Chips | **Pending**, **Clean**, **Errors** and **All**. |
@@ -130,7 +130,7 @@ With 2 or more base folders, each card shows the name of its base folder before 
 
 The **Repositories** and **Worktrees** tabs show under the header. **Worktrees** lists every linked worktree (made with `git worktree add`) of these repositories:
 
-- The repositories of the folders of Git Dash.
+- The repositories of the folders of Cleanup Dash.
 - The repositories of the folders of [Repo Launcher](../repo-launcher-app/README.md), on this computer. Repo Launcher keeps this list: scan its folders again in Repo Launcher to find a new repository.
 
 The worktree folder can be anywhere, for example `~/.herdr/worktrees`. The panel opens on the last tab that you used. The Worktrees tab looks for repositories in the folders and reads their worktrees. It shows its last saved list when it opens. Use **Refresh** to load a current list.
@@ -184,7 +184,7 @@ Bind a key, or run `herdr-app do git-dash.<command>`:
 | `fetch` | `true` starts with fetch on. A click on the Download button (or the mods-hub setting) wins over it. |
 | `lang` | `"en"` (default) or `"pt"`. With the `mods-hub` mod, its **Language** setting (`shared("herdr-mods.lang")`) wins over the prop. |
 
-With the `mods-hub` mod, its **Settings** tab shows the repository folders, **Automatic refresh** and **Fetch on refresh** for Git Dash. Both switches are off by default. **Parallel repository checks** sets the maximum number of repositories analyzed at once in each tab (1–12, default 12). Automatic Worktrees scans can reuse repository paths found in the last five minutes. Refresh searches the folders again.
+With the `mods-hub` mod, its **Settings** tab shows the repository folders, **Automatic refresh** and **Fetch on refresh** for Cleanup Dash. Both switches are off by default. **Parallel repository checks** sets the maximum number of repositories analyzed at once in each tab (1–12, default 12). Automatic Worktrees scans can reuse repository paths found in the last five minutes. Refresh searches the folders again.
 
 ## What it runs, and its limits
 

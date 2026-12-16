@@ -74,7 +74,7 @@ The settings of the kit mods in one place. At the left: **Kit** (the settings of
 
 The filter field above the rows searches the settings of all mods. Type 1 or more words: each word must be in the name of the setting, its hint, its options or the name of its mod. The left column then shows only the mods with matches, with the number of matches. The right column shows all matches, under the name of their mod. Click a mod at the left to clear the filter and show all its settings. Click × to clear the filter.
 
-- **Kit:** the language of the Kanban, Dock and Git Dash bars (or **Each layout decides**: the `lang` prop of each layout), and the shortcut of PowerMods.
+- **Kit:** the language of the Kanban, Dock and Cleanup Dash bars (or **Each layout decides**: the `lang` prop of each layout), and the shortcut of PowerMods.
 - **agent-resume:** Auto resume, Shell wait, Toast, Agents without a hook.
 - **git-client:** the diff view (Unified or Split) and the AI commit message (program, model, format, extra instructions).
 - **git-dash:** the repository folders and Fetch on refresh.

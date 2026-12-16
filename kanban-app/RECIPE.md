@@ -84,4 +84,4 @@ Left to right, top to bottom (zoom 1):
 - Clicking a column chip hides and shows that column, and the choice stays after a restart.
 - Clicking a card shows its terminal in the right panel.
 - The Board / Terminals switch changes the view and the tab pills work.
-- With `"group": "git"` on Dashboard and Pull requests in `dock/panels.json`, `herdr-app do kanban.group-git` toggles a single Git panel. Verify all three tabs in the side panel and its dialog.
+- With `"group": "git"` on Cleanup Dash and Pull requests in `dock/panels.json`, `herdr-app do kanban.group-git` toggles a single Git panel. Verify all three tabs in the side panel and its dialog.

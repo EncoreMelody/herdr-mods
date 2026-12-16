@@ -71,7 +71,7 @@ The **Agents** list of the sidebar is the [Agent Cards](../agent-cards-app) mod 
 ```json
 {
   "panels": [
-    { "id": "repos", "label": "Dashboard", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
+    { "id": "repos", "label": "Cleanup Dash", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
     { "id": "insights", "label": "Insights", "icon": "mods/insights/insights.svg", "mod": "insights", "opens": "tab", "name": "Insights" }
   ]
 }
@@ -90,7 +90,7 @@ The **Agents** list of the sidebar is the [Agent Cards](../agent-cards-app) mod 
 | `group` | Optional. The entries with the same group share one button. `"git"` places the `repos` and `prs` panel entries in the **Git** panel. A group of 1 command entry is a plain button. |
 | `section` | Optional. In the menu of a group, a line comes before the first entry of another section ([Quick Actions](../quick-actions-app) puts its pinned actions in the section `pinned`, after **Actions**). |
 
-**Git.** The Git button opens a panel with **Repository**, **Dashboard**, and **Pull requests** in the dock or in a dialog. Dashboard and Pull requests use the `repos` and `prs` entries with `"group": "git"`. Dashboard loads when you select it. Other groups still use a menu.
+**Git.** The Git button opens a panel with **Repository**, **Cleanup Dash**, and **Pull requests** in the dock or in a dialog. Cleanup Dash and Pull requests use the `repos` and `prs` entries with `"group": "git"`. Cleanup Dash loads when you select it. Other groups still use a menu.
 
 The bar has its own icons for the panels, from [Lucide](https://lucide.dev) (ISC license): `mods/tabs-dock/files.svg`, `changes.svg`, `git.svg`, `graph.svg`, `repos.svg` and `ci.svg`. Use them in `panels.json` for a set of icons that match.
 

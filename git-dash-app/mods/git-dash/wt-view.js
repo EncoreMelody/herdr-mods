@@ -1,4 +1,4 @@
-// The Worktrees tab of Git Dash: its state, its data runs and its views.
+// The Worktrees tab of Cleanup Dash: its state, its data runs and its views.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { run, panes, spaces, shared, setShared } from "herdr";
@@ -15,7 +15,7 @@ export const WT_STR = {
     tabRepos: "Repositories", tabWorktrees: "Worktrees",
     wtScanning: "Looking for worktrees… {done}/{total}", wtReading: "Reading worktrees…",
     wtSummary: "{n} worktrees in {r} repositories", wtNone: "No worktree found.",
-    wtNoneHint: "Git Dash looks in the repositories of its folders and of Repo Launcher.",
+    wtNoneHint: "Cleanup Dash looks in the repositories of its folders and of Repo Launcher.",
     wtNoFolders: "No repository folders.", wtNoFoldersHint: "Add folders here (folder button) or in Repo Launcher.",
     wtFilterPh: "Filter worktrees…",
     wf_all: "All", wf_merged: "Merged", wf_changes: "Changes", wf_old: "Old", wf_missing: "Missing",
@@ -43,7 +43,7 @@ export const WT_STR = {
     tabRepos: "Repositórios", tabWorktrees: "Worktrees",
     wtScanning: "Procurando worktrees… {done}/{total}", wtReading: "Lendo worktrees…",
     wtSummary: "{n} worktrees em {r} repositórios", wtNone: "Nenhum worktree encontrado.",
-    wtNoneHint: "O Git Dash procura nos repositórios das pastas dele e do Repo Launcher.",
+    wtNoneHint: "O Cleanup Dash procura nos repositórios das pastas dele e do Repo Launcher.",
     wtNoFolders: "Nenhuma pasta de repositórios.", wtNoFoldersHint: "Adicione pastas aqui (botão de pasta) ou no Repo Launcher.",
     wtFilterPh: "Filtrar worktrees…",
     wf_all: "Todos", wf_merged: "Mergeados", wf_changes: "Com mudanças", wf_old: "Antigos", wf_missing: "Sem pasta",
@@ -104,13 +104,13 @@ export class WtTab {
     setShared(KEY_CACHE, { updated: this.updated, groups: [...this.groups.values()] });
   }
 
-  /** The folders to look in, without a search: Repo Launcher's repositories and the cards of Git Dash. */
+  /** The folders to look in, without a search: Repo Launcher's repositories and the cards of Cleanup Dash. */
   paths() {
     return candidates([...this.host.repos.values()].map((r) => r.worktree?.main ?? r.path));
   }
 
   /**
-   * The folders to look in: Repo Launcher's repositories and the repositories in the folders of Git Dash.
+   * The folders to look in: Repo Launcher's repositories and the repositories in the folders of Cleanup Dash.
    * Only the folder search (findRepos) runs, not the analysis of the Repositories tab.
    */
   async search(maxAge) {

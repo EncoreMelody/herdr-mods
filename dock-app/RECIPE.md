@@ -44,7 +44,7 @@ The `agents` block of the sidebar shows the `agent-cards` mod ([`agent-cards-app
 ```json
 {
   "panels": [
-    { "id": "repos", "label": "Dashboard", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
+    { "id": "repos", "label": "Cleanup Dash", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
     { "id": "ci", "label": "CI", "icon": "mods/tabs-dock/ci.svg", "mod": "ci-dash", "props": { "repo": "owner/name" } },
     { "id": "insights", "label": "Insights", "icon": "mods/insights/insights.svg", "mod": "insights", "opens": "tab", "name": "Insights" }
   ]
@@ -97,4 +97,4 @@ The `agents` block of the sidebar shows the `agent-cards` mod ([`agent-cards-app
 - An entry with `"opens": "tab"` focuses its tab on the second click, and does not make a second tab.
 - Open CI in space A and close the panel in space B: switching between the spaces restores each choice.
 - `herdr-app do tabs-dock.agent-cards` changes the `agents` block of `layouts/main-dock.json` to `"mod": "agents"`, and the next run changes it back to `"mod": "agent-cards"`. The block's size stays.
-- With `"group": "git"` on Dashboard and Pull requests in `dock/panels.json`, `herdr-app do tabs-dock.group-git` toggles a single Git panel. Verify all three tabs in the side panel and its dialog.
+- With `"group": "git"` on Cleanup Dash and Pull requests in `dock/panels.json`, `herdr-app do tabs-dock.group-git` toggles a single Git panel. Verify all three tabs in the side panel and its dialog.
