@@ -569,12 +569,16 @@ export default class Kanban extends View {
     this.hoverCard = null;
   }
 
-  /** Drops terminated agents from shared hidden state while keeping agents on offline remote machines. */
+  // After a reboot Herdr restores the terminal at the same address before the agent reports in.
   pruneHiddenAgents(cx, allAgents) {
     if (spaces().length === 0) return;
     const raw = this.hiddenAgentList();
     if (raw.length === 0) { this.pruneSig = null; return; }
     const live = new Set(allAgents.map((a) => a.address));
+    for (const p of panes()) if (p.terminal) live.add(p.terminal);
+    for (const t of terminals()) {
+      if (t.state === "live" || t.state === "lost") live.add(t.address);
+    }
     const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
     const pruned = raw.filter((addr) => live.has(addr) || (addr.includes("/") && offlineSet.has(addr.split("/")[0])));
     if (pruned.length === raw.length) { this.pruneSig = null; return; }
@@ -582,6 +586,8 @@ export default class Kanban extends View {
     if (sig === this.pruneSig) return;
     this.pruneSig = sig;
     cx.timer.after(0, () => {
+      // Another view or a reminder may have changed visibility since render.
+      if (this.pruneSig !== sig || this.hiddenAgentList().join(",") !== raw.join(",")) return;
       setShared(KEY_HIDDEN_AGENTS, pruned);
       if (pruned.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
     });

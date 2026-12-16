@@ -923,19 +923,26 @@ export default class AgentCards extends View {
     this.hovered = null;
   }
 
-  /** Drops addresses of terminated agents from shared hidden state, while keeping agents on
-   *  temporarily offline remote machines. Scheduled off-render to avoid mutating shared state mid-draw. */
-  syncHiddenAgents(cx, allAgents, offlineSet) {
+  // After a reboot Herdr restores the terminal at the same address before the agent reports in.
+  syncHiddenAgents(cx, allAgents, allTerminals, paneList, offlineSet) {
     if (this.demo || spaces().length === 0) return;
     const raw = hiddenAgentList();
     if (raw.length === 0) { this.pruneSig = null; return; }
     const live = new Set(allAgents.map((a) => a.address));
+    for (const p of paneList) if (p.terminal) live.add(p.terminal);
+    for (const t of allTerminals) {
+      if (t.state === "live" || t.state === "lost") live.add(t.address);
+    }
     const pruned = raw.filter((addr) => live.has(addr) || (addr.includes("/") && offlineSet.has(addr.split("/")[0])));
     if (pruned.length === raw.length) { this.pruneSig = null; return; }
     const sig = `${raw.join(",")}->${pruned.join(",")}`;
     if (sig === this.pruneSig) return;
     this.pruneSig = sig;
-    cx.timer.after(0, () => setShared(KEY_HIDDEN_AGENTS, pruned));
+    cx.timer.after(0, () => {
+      // Another view or a reminder may have changed visibility since render.
+      if (this.pruneSig !== sig || hiddenAgentList().join(",") !== raw.join(",")) return;
+      setShared(KEY_HIDDEN_AGENTS, pruned);
+    });
   }
 
   // The close button: shown while the pointer is on the card. It closes the pane of the agent, as the
@@ -1352,7 +1359,7 @@ export default class AgentCards extends View {
     const allCards = this.demo ? this.demoCards(now) : allAgents.map((a) => ({ a, info: infoOf(a), subs: subsOf.get(a.address) }));
     const allTerms = this.demo ? this.demoTerminals() : this.openTerminals(allAgents);
     const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
-    this.syncHiddenAgents(cx, allAgents, offlineSet);
+    this.syncHiddenAgents(cx, allAgents, all, paneList, offlineSet);
     const hiddenSet = this.demo ? this.demoHidden : hiddenAgentSet();
     const allActiveCards = allCards.filter((c) => !hiddenSet.has(c.a.address));
     const allHiddenCards = allCards.filter((c) => hiddenSet.has(c.a.address));
