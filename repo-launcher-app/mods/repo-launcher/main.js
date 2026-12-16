@@ -804,6 +804,12 @@ export default class RepoLauncher extends View {
     }
 
     // The list view.
+    if ((ctrl && m.alt && k === "h") || (ctrl && m.shift && k === "enter")) {
+      cx.stop_propagation();
+      const localHome = { name: "Home", path: normalize(home()), machine: null, pick: "new" };
+      if (k === "enter") return this.quickTerminal(localHome, cx);
+      return this.choose(localHome, cx);
+    }
     const list = this.selectable();
     if (k === "escape") return this.close();
     if (k === "down" || k === "up") {
