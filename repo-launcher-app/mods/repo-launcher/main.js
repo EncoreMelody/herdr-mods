@@ -1081,7 +1081,7 @@ export default class RepoLauncher extends View {
         })
         .child(r.key !== "terminal"
           ? h_flex().size(32).flex_none().rounded(9).items_center().justify_center().bg(t.raised).border_1().border_color(t.border)
-            .child(svg(icon(r.key === "home" ? "folder" : "plus")).size(16).text_color(t.foreground))
+            .child(svg(icon(r.key === "home" ? "home" : "plus")).size(16).text_color(t.foreground))
           : programTile(t, { icon: "icons/shell.svg", tint: true, color: t.foreground, tile: t.raised }, 32))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(highlighted(r.title, r.match?.name, { color: t.foreground, hit: t.accent, size: 13.5, bold: true }))
@@ -1139,7 +1139,8 @@ export default class RepoLauncher extends View {
     const actions = this.actions();
     if (this.actionAt >= actions.length) this.actionAt = 0;
     const free = Boolean(repo.free);
-    const open = free ? [] : spacesFor(repo.path, repo.machine ?? null, undefined, undefined, { exact: isHomeRepo(repo), name: repo.name });
+    const atHome = !free && isHomeRepo(repo);
+    const open = free ? [] : spacesFor(repo.path, repo.machine ?? null, undefined, undefined, { exact: atHome, name: repo.name });
     const targets = this.targets();
     const picked = targets.find((x) => x.value === this.target(targets));
     const target = picked?.space ?? null;
@@ -1151,7 +1152,9 @@ export default class RepoLauncher extends View {
         : repo.machine ? placeLabel(repoId(repo)) : displayPath(repo.path), {
       leading: h_flex().gap(8).items_center()
         .child(iconButton(t, "rl-back", "back", (cx) => this.back(cx), { tooltip: "Back (Esc)" }))
-        .child(free ? programTile(t, { icon: "icons/shell.svg", tint: true, color: t.foreground, tile: t.raised }, 34) : letterTile(repo.name, color, 34)),
+        .child(free ? programTile(t, { icon: "icons/shell.svg", tint: true, color: t.foreground, tile: t.raised }, 34)
+          : atHome ? programTile(t, { icon: icon("home"), tint: true, tile: color }, 34)
+          : letterTile(repo.name, color, 34)),
       trailing: free ? [] : [
         iconButton(t, "rl-fav", fav ? "star-fill" : "star", (cx) => { toggleFavorite(repoId(repo)); cx.notify(); },
           { tooltip: fav ? "Remove from favorites (Ctrl+S)" : "Add to favorites (Ctrl+S)", color: fav ? GOLD : null }),
