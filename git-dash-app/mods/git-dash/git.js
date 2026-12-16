@@ -343,7 +343,10 @@ export async function analyze({ path: repo, operations }, root, { fetch = false 
         if (xy[1] !== ".") r.modified += 1;
         let path = after(line, kind === "1" ? 8 : 9);
         if (kind === "2") path = path.split("\t")[0];
-        r.files.push({ state: xy.replace(/\./g, " "), path, submodule });
+        // Only ordinary gitlink modifications can be restored to HEAD.
+        const pointer = kind === "1" && submodule && /^(M[.M]|[.]M)$/.test(xy)
+          && line.startsWith("160000 160000 160000 ", 10);
+        r.files.push({ pointer, state: xy.replace(/\./g, " "), path, submodule });
       } else if (kind === "u") {
         r.conflicts += 1;
         r.files.push({ state: "UU", path: after(line, 10), submodule: false });
@@ -467,6 +470,22 @@ export function fixes(r, inUse = () => false) {
 export function commitSteps(mode, message) {
   const add = mode === "all" ? [["add", "-A"]] : mode === "tracked" ? [["add", "-u"]] : [];
   return [...add, ["commit", "-m", message]];
+}
+
+export function pointersOnly(r) {
+  return !r.error && !r.behind && !r.ahead && !r.notes.length
+    && r.files.length > 0 && r.files.every((f) => f.pointer)
+    && !pending({ ...r, staged: 0, modified: 0 });
+}
+
+export function resetPointerSteps(files) {
+  const pointers = files.filter((f) => f.pointer);
+  if (!pointers.length) return [];
+  const staged = pointers.filter((f) => f.state[0] === "M").map((f) => f.path);
+  return [
+    ...(staged.length ? [["--literal-pathspecs", "restore", "--staged", "--", ...staged]] : []),
+    ["--literal-pathspecs", "submodule", "update", "--checkout", "--", ...pointers.map((f) => f.path)],
+  ];
 }
 
 /** Git steps for a submodule pointer: "remote" updates to its remote branch, "reset" returns to the recorded commit. */

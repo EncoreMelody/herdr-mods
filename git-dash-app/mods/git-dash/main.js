@@ -4,7 +4,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, openOverlay, notify, home, nextCommand, closeOverlay, window } from "herdr";
 import { Discovery, progressUpdates } from "./refresh.js";
-import { findRepos, analyze, mapLimit, pending, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
+import { findRepos, analyze, mapLimit, pending, pointersOnly, resetPointerSteps, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
 import { icon, mono, pill, searchBox, busy, filterChip, iconButton, button, smallButton, tint, dialogKeys } from "./ui.js";
 import { WtTab, WT_STR } from "./wt-view.js";
 
@@ -112,6 +112,8 @@ const STR = {
     removed: "Worktree removed", removedFailed: "Worktree removed, but a later step failed",
     refreshRepo: "Refresh this repository",
     fix_subLatest: "Update submodule", subLatestTip: "Update submodule pointer to the latest commit of its remote branch",
+    hidePointers: "Hide pointer-only repos", resetPointers: "Reset pointers ({n})",
+    resetPointersTip: "Immediately restore all changed submodule pointers to HEAD, including staged changes",
     fix_subReset: "Reset submodule", subResetTip: "Discard pointer change (reset submodule to the recorded commit)",
     fix_discard: "Discard", discardTip: "Discard changes to this file",
     fix_deleteFile: "Delete", deleteFileTip: "Delete this untracked file",
@@ -263,7 +265,7 @@ export default class GitDash extends View {
     return typeof v === "boolean" ? v : this.props.fetch === true;
   }
 
-  s(key, vars) { return fill(STR[this.lang][key] ?? key, vars); }
+  s(key, vars) { return fill(STR[this.lang][key] ?? STR.en[key] ?? key, vars); }
 
   gitOff() { return gitOff(); }
 
@@ -860,6 +862,7 @@ export default class GitDash extends View {
 
   repoCard(r, t) {
     const open = this.open.has(r.path);
+    const pointers = r.error ? [] : r.files.filter((f) => f.pointer);
     const fx = fixes(r, (dir) => this.inUse(dir));
     const expandable = Boolean(r.error) || r.files.length > 0 || fx.auto.length > 0 || pending(r) || this.result.has(r.path);
     const notes = r.notes.map((n) => this.noteText(n));
@@ -871,6 +874,12 @@ export default class GitDash extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(this.sevColor(r, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(this.label(r)))
+        .when(pointers.length > 0, (e) => e.child(smallButton(t, "gd-reset-pointers-" + r.path,
+          this.s("resetPointers", { n: pointers.length }), (cx) => {
+            this.open.add(r.path);
+            this.execute(r.path, resetPointerSteps(pointers), this.s("fix_subReset"), cx);
+          }, { tone: "danger", tooltip: this.s("resetPointersTip"),
+            disabled: this.loading || this.refreshing.has(r.path) || this.running.has(r.path) })))
         .child(iconButton(t, `gd-ref-${r.path}`, "refresh",
           (cx) => { this.result.delete(r.path); this.refreshOne(r.path, cx, { fetch: this.fetch }); },
           { size: 22, iconSize: 13, spin: this.refreshing.has(r.path), disabled: this.refreshing.has(r.path) || this.running.has(r.path), tooltip: this.s("refreshRepo"), stop: true }))
@@ -930,7 +939,10 @@ export default class GitDash extends View {
     }
     if (!this.repos.size) return busy(t, this.s("analyzing", this.progress), where);
 
-    const all = [...this.repos.values()];
+    const hide = shared("git-dash.hidePointers") === true;
+    const repos = [...this.repos.values()];
+    const hidden = repos.filter(pointersOnly);
+    const all = hide ? repos.filter((r) => !pointersOnly(r)) : repos;
     const names = new Map(all.map((r) => [r.path, this.label(r)]));
     const byName = (a, b) => names.get(a.path).localeCompare(names.get(b.path));
     const bad = all.filter((r) => r.error);
@@ -950,9 +962,12 @@ export default class GitDash extends View {
     if (bad.length || this.filter === "errors") chips.push(chip("errors", this.s("errors"), bad.length, t.ansi1));
     chips.push(chip("all", this.s("all"), all.length));
 
+    chips.push(filterChip(t, "gd-hide-pointers", this.s("hidePointers"), hidden.length, hide,
+      (cx) => { setShared("git-dash.hidePointers", !hide); cx.notify(); }, hide ? t.accent : null));
+
     let empty = null;
     if (!shown.length) {
-      empty = q ? this.s("noMatch") : this.filter === "pending" ? this.s("allClean") : this.s("noMatch");
+      empty = q || (hide && hidden.length) ? this.s("noMatch") : this.filter === "pending" ? this.s("allClean") : this.s("noMatch");
     }
 
     return v_flex().flex_1().min_h(0)

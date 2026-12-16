@@ -6,7 +6,11 @@ The panel lists only the repositories that need attention, the most urgent first
 
 The **Worktrees** tab lists every linked worktree of your repositories, also the ones outside the base folders, so you do not forget an open worktree. See [Worktrees tab](#worktrees-tab).
 
-The panel changes a repository only when you click a fix and confirm it. A fix that is not safe has no button: the card tells you what to resolve and opens the repository in a terminal for you.
+**Hide pointer-only repos** hides repositories whose only pending changes are submodule pointers. The number beside the filter counts matching repositories.
+
+**Reset pointers** runs immediately, including on collapsed cards. It restores staged pointers to HEAD and checks out the recorded commits without forcing checkout. Git may detach submodule HEADs. If checkout fails, some pointers may already have changed. Check the refreshed card for details.
+
+Other fixes ask for confirmation. A fix that is not safe has no button: the card tells you what to resolve and opens the repository in a terminal for you.
 
 [`RECIPE.md`](RECIPE.md) describes the mod in full.
 
