@@ -61,6 +61,7 @@ const remoteMachines = () => machines().map((m) => m.name).filter(Boolean);
 // cache() for each repository of another machine made the list too slow to render.
 const infoOf = (machine, known = undefined) => (machine ? (known ?? cache().machines)?.[machine] ?? { windows: false, home: "" } : null);
 const repoId = (repo) => placeId(repo.machine, repo.path);
+const launchMachine = (place, activeMachine) => place === "all" ? activeMachine : place === "local" ? null : place;
 const parentOfRepo = (repo, known = undefined) => (repo.pinned
   ? displayPath(repo.path, infoOf(repo.machine, known))
   : displayPath(repo.path.slice(0, repo.path.length - repo.name.length), infoOf(repo.machine, known)));
@@ -456,9 +457,10 @@ export default class RepoLauncher extends View {
   freeRows(q, place) {
     const active = spaces().find((s) => s.active);
     const activeMachine = active?.machine ?? null;
-    const machine = place === "all" ? activeMachine : place === "local" ? null : place;
+    const machine = launchMachine(place, activeMachine);
     const items = [
       { key: "space", title: "New space", detail: machine ? `A new space on ${machine}` : "A new space with a shell", pick: "new" },
+      { key: "home", title: "Home", detail: `New space in your home folder on ${machine ?? "this computer"}`, pick: "new" },
     ];
     if (machine === activeMachine) {
       items.unshift({ key: "terminal", title: "Terminal", detail: active ? `A new tab in the space ${active.name}` : "A new tab in the shown space", pick: null });
@@ -586,6 +588,7 @@ export default class RepoLauncher extends View {
 
   choose(repo, cx) {
     if (!repo) return;
+    if (repo.free && repo.key === "home") return this.openHome(false, cx);
     this.repo = repo;
     this.pickedTarget = repo.pick ?? null;
     this.checkRemoteAgents(repo.machine, cx);
@@ -710,9 +713,41 @@ export default class RepoLauncher extends View {
   }
 
   quickTerminal(repo, cx) {
+    if (repo.free && repo.key === "home") return this.openHome(true, cx);
     this.repo = repo;
     this.pickedTarget = repo.pick ?? null;
     this.launch(this.actions()[0], cx);
+  }
+
+  openHome(quick, cx) {
+    const selected = () => launchMachine(this.place(), spaces().find((s) => s.active)?.machine ?? null);
+    const machine = selected();
+    const start = (path, cx) => {
+      const repo = { name: "Home", path: normalize(path), machine, pick: "new" };
+      if (quick) this.quickTerminal(repo, cx);
+      else this.choose(repo, cx);
+    };
+    if (!machine) return start(home(), cx);
+    const cached = infoOf(machine);
+    if (cached.home) return start(cached.home, cx);
+
+    // Machines without scanned roots may have no cached home or OS yet.
+    if (this.resolvingHome === machine) return;
+    this.resolvingHome = machine;
+    cx.spawn(async (cx) => {
+      try {
+        const { home: path, windows } = await machineInfo(machine);
+        if (this.resolvingHome !== machine || this.view !== "list" || selected() !== machine) return;
+        if (!path) throw new Error("The remote shell returned an empty home folder.");
+        const c = cache();
+        setCache({ ...c, machines: { ...c.machines, [machine]: { home: path, windows } } });
+        start(path, cx);
+      } catch (e) {
+        notify({ title: `Could not open Home on ${machine}`, body: String(e?.message ?? e), level: "error" });
+      } finally {
+        if (this.resolvingHome === machine) this.resolvingHome = null;
+      }
+    });
   }
 
   async captureKey(e, cx) {
@@ -806,9 +841,7 @@ export default class RepoLauncher extends View {
     // The list view.
     if ((ctrl && m.alt && k === "h") || (ctrl && m.shift && k === "enter")) {
       cx.stop_propagation();
-      const localHome = { name: "Home", path: normalize(home()), machine: null, pick: "new" };
-      if (k === "enter") return this.quickTerminal(localHome, cx);
-      return this.choose(localHome, cx);
+      return this.openHome(k === "enter", cx);
     }
     const list = this.selectable();
     if (k === "escape") return this.close();
@@ -1046,13 +1079,16 @@ export default class RepoLauncher extends View {
           this.at = Math.max(0, this.selectable().findIndex((x) => x.kind === "free" && x.key === r.key));
           this.choose(r.repo, cx);
         })
-        .child(r.key === "space"
+        .child(r.key !== "terminal"
           ? h_flex().size(32).flex_none().rounded(9).items_center().justify_center().bg(t.raised).border_1().border_color(t.border)
-            .child(svg(icon("plus")).size(16).text_color(t.foreground))
+            .child(svg(icon(r.key === "home" ? "folder" : "plus")).size(16).text_color(t.foreground))
           : programTile(t, { icon: "icons/shell.svg", tint: true, color: t.foreground, tile: t.raised }, 32))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(highlighted(r.title, r.match?.name, { color: t.foreground, hit: t.accent, size: 13.5, bold: true }))
           .child(div().text_size(11).text_color(t.dim).truncate().child(r.detail)))
+        .when(r.key === "home", (e) => e
+          .child(hint(t, [prettyKeys("ctrl-alt-h")], "choose"))
+          .child(hint(t, [prettyKeys("ctrl-shift-enter")], "terminal")))
         .when(selected, (e) => e.child(kbd(t, "↵"))));
   }
 

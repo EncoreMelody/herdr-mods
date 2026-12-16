@@ -1,6 +1,6 @@
 {
   "app": "repo-launcher-app",
-  "description": "Open a terminal or agent in a Git repository or your local home folder with the account and arguments you choose. Open a new space on any configured machine, even one with no repositories.",
+  "description": "Open a terminal or agent in a Git repository or your home folder on the selected machine. Open a new space on any configured machine, even one with no repositories.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/repo-launcher-app",
   "settings": [
     {
