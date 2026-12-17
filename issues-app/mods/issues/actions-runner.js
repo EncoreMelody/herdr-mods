@@ -3,7 +3,7 @@
 
 import { appHome, exec, hc, knownAgents, notify, panes, readTextFile, run, setShared, shared, spaces, window as appWindow, writeTextFile } from "herdr";
 import { adfToMarkdown } from "./adf.js";
-import { agentStart } from "./core.js";
+import { agentStart, globalAgentArgs, mergeAgentArgs } from "./core.js";
 import { editMeta, extraFields, issue as fetchJiraIssue, issueFields } from "./jira.js";
 import { extraFieldNames, fill, placeholderOf } from "./prompts.js";
 import { CHANGED } from "./transition.js";
@@ -295,7 +295,8 @@ function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent
   const baseRun = agent?.run?.length ? agent.run : [progKey];
   const flags = INTERACTIVE_OPTS[progKey]?.(agentCfg.model, agentCfg.effort) ?? [];
   const extra = splitArgs(agentCfg.extraArgs);
-  const argv = [...baseRun, ...flags, ...extra];
+  const merged = mergeAgentArgs(globalAgentArgs(progKey), [...flags, ...extra]);
+  const argv = [...baseRun, ...merged];
   const tabName = `${issueKey} · ${actionName}`.slice(0, 60);
   run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...agentStart(argv, prompt) });
 }

@@ -577,6 +577,7 @@ export default class SpaceIssues extends View {
     page.me = me;
     // The story points field of this issue's edit screen (a site can have two; a project uses one).
     page.pointsField = edits ? mf.points.find((id) => edits.has(id)) ?? null : null;
+    page.sprintField = mf.sprint ?? null;
     // What the Details card and the chips under the title show (Jira; GitHub has none of it).
     const pf = page.fields;
     const points = mf.points.map((id) => pf[id]).find((v) => typeof v === "number");
@@ -802,6 +803,13 @@ export default class SpaceIssues extends View {
       };
       const slimIssue = { key: i.key, site: i.site, repo: i.repo ?? "", url: i.url ?? browse(i), fields: slimFields };
       const slimPage = { fields: { ...slimFields, description: descMd }, extra: (page?.extra ?? []).map((x) => ({ name: x.name, ph: x.ph, text: x.text })) };
+      const activeBoards = isGithub(i) ? [] : [...new Set(
+        (this.issues ?? this.only?.list ?? [])
+          .filter((x) => x?.site === i.site && x.sprint?.state === "active" && x.sprint.board != null)
+          .map((x) => x.sprint.board),
+      )];
+      const issueSprint = page?.meta?.sprint ?? i.sprint ?? null;
+      const hintBoard = issueSprint?.board ?? (activeBoards.length === 1 ? activeBoards[0] : null);
       openAgentDialog("issues", {
         kind: "issue", repo: this.repo.main, on: this.repo.on, key: i.key, title, icon: issueKind(f.issuetype?.name, f.labels ?? []),
         jira: isGithub(i) ? null : {
@@ -814,6 +822,10 @@ export default class SpaceIssues extends View {
           assignee: f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null,
           points: page?.meta?.points ?? null,
           pointsField: page?.pointsField ?? null,
+          sprint: issueSprint,
+          sprintField: page?.sprintField ?? null,
+          isSubtask: Boolean(f.issuetype?.subtask),
+          hintBoard,
           components: page?.meta?.components ?? [],
           versions: (page?.meta?.versions ?? []).map((v) => v.name),
           actionContext: { repo: this.repo, space: slimSpace, issue: slimIssue, page: slimPage },

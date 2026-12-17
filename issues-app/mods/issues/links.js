@@ -199,7 +199,7 @@ export function openComponentsDialog(mod, space = activeSpace()) {
 
 // Start agent: `p` is { repo, on, branch, tab, title, prompt } (see agent-dialog.js).
 export function openAgentDialog(mod, p) {
-  openOverlay({ mod, kind: "dialog", width: 660, height: 640, props: { dialog: "agent", mod, ...p } });
+  openOverlay({ mod, kind: "dialog", width: 680, height: 680, props: { dialog: "agent", mod, ...p } });
 }
 // Cog → Prompts…: the person's Start agent templates for this list.
 export function openPromptsDialog(mod) {

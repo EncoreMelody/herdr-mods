@@ -4,6 +4,7 @@
 
 import { shared, setShared, keys, appHome, readTextFile, writeTextFile, window } from "herdr";
 import { normalize, pathKey, placeId } from "./scan.js";
+import { globalAgentSettings, saveGlobalAgentSettings } from "./core.js";
 
 export const MOD = "repo-launcher";
 export const OPEN_ACTION = `mod.open:${MOD}`;
@@ -26,13 +27,27 @@ const DEFAULTS = {
 };
 
 export function settings() {
-  return { ...DEFAULTS, ...(shared(SETTINGS) ?? {}) };
+  const g = globalAgentSettings();
+  return { ...DEFAULTS, ...(shared(SETTINGS) ?? {}), args: g.args, accounts: g.accounts };
 }
 
 export function updateSettings(change) {
-  const next = { ...settings(), ...(typeof change === "function" ? change(settings()) : change) };
-  setShared(SETTINGS, next);
-  return next;
+  const cur = settings();
+  const patch = typeof change === "function" ? change(cur) : change;
+  if (!patch || typeof patch !== "object") return cur;
+  const { args, accounts, ...rest } = patch;
+  if (Object.hasOwn(patch, "args") || Object.hasOwn(patch, "accounts")) {
+    saveGlobalAgentSettings({
+      ...(Object.hasOwn(patch, "args") ? { args } : {}),
+      ...(Object.hasOwn(patch, "accounts") ? { accounts } : {}),
+    });
+  }
+  if (Object.keys(rest).length > 0) {
+    const raw = shared(SETTINGS);
+    const base = raw && typeof raw === "object" ? raw : {};
+    setShared(SETTINGS, { ...DEFAULTS, ...base, ...rest });
+  }
+  return settings();
 }
 
 /**

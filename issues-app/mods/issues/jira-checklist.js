@@ -1,15 +1,16 @@
 // Non-blocking Jira pre-flight checklist shown inside the Start agent dialog (agent-dialog.js).
 // Checks whether the issue is assigned to the signed-in Jira account, has Story points, Components,
-// Fix versions, Refinement (when that field exists on this issue type), and is In Progress.
+// Fix versions, Sprint, Refinement (when that field exists on this issue type), and is In Progress.
 // Every item can be fixed inline without leaving the dialog; Start agent is never blocked.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { notify, setShared } from "herdr";
 import {
-  myAccount, assignToMe, editMeta, issueFields, setNumberField, setTextField,
-  projectComponentList, projectVersions, setIssueIds,
-  transitions, transitionFields, moveIssue, fieldValue, byName,
+  myAccount, assignToMe, editMeta, metaFields, issueFields, sprintOf,
+  setNumberField, setTextField, projectComponentList, projectVersions,
+  projectSprints, setIssueIds, setIssueSprint, transitions, transitionFields,
+  moveIssue, fieldValue, byName,
 } from "./jira.js";
 import { adfToMarkdown } from "./adf.js";
 import { fs, icon, button as kitButton, iconButton, openUrl, tint } from "./links.js";
@@ -21,6 +22,9 @@ import {
 import { startActionRun, resolveCwd } from "./actions-runner.js";
 
 const POINTS_RE = /^story ?points?( estimate)?$|^story point estimate$/i;
+const SPRINT_RE = /^sprint$/i;
+const isSprintField = (f) => f?.schema?.custom === "com.pyxis.greenhopper.jira:gh-sprint"
+  || SPRINT_RE.test(String(f?.name ?? "").trim());
 const REFINEMENT_EXACT = /^refinement$/i;
 const REFINEMENT_ANY = /\b(refinement|refinamento)\b/i;
 
@@ -61,6 +65,12 @@ export class JiraChecklist {
     this.assignee = jira.assignee ?? null; // { accountId, name } | null
     this.points = jira.points ?? null;
     this.pointsField = jira.pointsField ?? null;
+    this.sprint = jira.sprint ?? null; // { id, name, state, board, start } | null
+    this.sprintField = jira.sprintField ?? null;
+    this.canEditSprint = false;
+    this.isSubtask = Boolean(jira.isSubtask);
+    this.hintBoard = jira.hintBoard ?? null;
+    this.sprints = [];
     this.components = (jira.components ?? []).map((name, idx) => ({ id: String(idx), name }));
     this.versions = (jira.versions ?? []).map((name, idx) => ({ id: String(idx), name }));
     this.canComponents = true;
@@ -76,10 +86,10 @@ export class JiraChecklist {
     this.loading = true;
     this.loadError = "";
     this.expanded = true;
-    this.busy = null; // "assign" | "points" | "components" | "versions" | "refinement" | "move" | null
+    this.busy = null; // "assign" | "points" | "components" | "versions" | "sprint" | "refinement" | "move" | null
     this.error = ""; // last action error
 
-    // Active inline editor: null | "points" | "components" | "versions" | "refinement" | "move-form"
+    // Active inline editor: null | "points" | "components" | "versions" | "sprint" | "refinement" | "move-form"
     this.openEditor = null;
 
     // Inline Story points input
@@ -103,10 +113,11 @@ export class JiraChecklist {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const [me, meta, trs] = await Promise.all([
+        const [me, meta, trs, mf] = await Promise.all([
           myAccount(this.site).catch(() => this.me),
           editMeta(this.site, this.key).catch(() => null),
           transitions(this.site, this.key).catch(() => []),
+          metaFields(this.site).catch(() => null),
         ]);
         if (seq !== this.seq) return;
         if (me) this.me = me;
@@ -117,25 +128,45 @@ export class JiraChecklist {
           const entries = Object.entries(meta);
           const pts = entries.find(([, f]) => POINTS_RE.test(String(f?.name ?? "").trim()));
           if (pts) this.pointsField = pts[0];
+          const sp = entries.find(([, f]) => isSprintField(f));
+          if (sp) {
+            this.sprintField = sp[0];
+            this.canEditSprint = true;
+          } else {
+            this.canEditSprint = false;
+            if (mf?.sprint) this.sprintField = mf.sprint;
+          }
           this.canComponents = Object.hasOwn(meta, "components");
           this.canVersions = Object.hasOwn(meta, "fixVersions");
           const ref = entries.find(([, f]) => REFINEMENT_EXACT.test(String(f?.name ?? "").trim()))
             ?? entries.find(([, f]) => REFINEMENT_ANY.test(String(f?.name ?? "").trim()));
           this.refinementField = ref ? { id: ref[0], name: ref[1]?.name ?? "Refinement", rich: isRichSchema(ref[1]?.schema) } : null;
+        } else if (mf?.sprint) {
+          this.sprintField = mf.sprint;
         }
 
-        const want = ["status", "assignee", "components", "fixVersions"];
+        const want = ["status", "assignee", "components", "fixVersions", "issuetype"];
         if (this.pointsField) want.push(this.pointsField);
+        if (this.sprintField) want.push(this.sprintField);
         if (this.refinementField) want.push(this.refinementField.id);
-        const f = await issueFields(this.site, this.key, want);
+        const [f, sprints] = await Promise.all([
+          issueFields(this.site, this.key, want),
+          projectSprints(this.site, this.key, {
+            sprintField: this.sprintField,
+            hintBoard: this.sprint?.board ?? this.hintBoard,
+          }).catch(() => []),
+        ]);
         if (seq !== this.seq) return;
 
+        this.isSubtask = Boolean(f.issuetype?.subtask);
         this.status = f.status?.name ?? this.status;
         this.statusCategory = f.status?.statusCategory?.key ?? this.statusCategory;
         this.assignee = f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null;
         this.components = (f.components ?? []).map((c) => ({ id: String(c.id), name: String(c.name ?? c.id) }));
         this.versions = (f.fixVersions ?? []).map((v) => ({ id: String(v.id), name: String(v.name ?? v.id), released: Boolean(v.released) }));
         if (this.pointsField) this.points = typeof f[this.pointsField] === "number" ? f[this.pointsField] : null;
+        if (this.sprintField) this.sprint = sprintOf(f[this.sprintField]);
+        this.sprints = Array.isArray(sprints) ? sprints : [];
         if (this.refinementField) this.refinementText = fieldText(f[this.refinementField.id]);
 
         if (this.refinementField && this.actionContext?.issue) {
@@ -193,6 +224,27 @@ export class JiraChecklist {
     setShared(CHANGED, { site: this.site, key: this.key, at: Date.now() });
   }
 
+  activeSprints() {
+    return this.sprints.filter((s) => s.state === "active");
+  }
+
+  preferredActiveSprint() {
+    const active = this.activeSprints();
+    if (active.length === 1) return active[0];
+    if (active.length > 1) {
+      const board = this.sprint?.board ?? this.hintBoard;
+      if (board != null) {
+        const match = active.filter((s) => s.board === Number(board));
+        if (match.length === 1) return match[0];
+      }
+    }
+    return null;
+  }
+
+  sprintRowShown() {
+    return !this.isSubtask && (this.canEditSprint || this.sprint != null || this.sprints.length > 0);
+  }
+
   checks() {
     const list = [];
     const isMe = Boolean(this.me?.accountId && this.assignee?.accountId === this.me.accountId);
@@ -229,6 +281,19 @@ export class JiraChecklist {
         ok: this.versions.length > 0,
         detail: this.versions.length ? this.versions.map((v) => v.name).join(", ") : "None",
       });
+    }
+
+    if (this.sprintRowShown()) {
+      const state = this.sprint?.state ?? "";
+      const ok = Boolean(this.sprint?.name) && state !== "closed" && state !== "future";
+      const detail = !this.sprint?.name
+        ? "Not set"
+        : state === "closed"
+          ? `${this.sprint.name} (closed)`
+          : state === "future"
+            ? `${this.sprint.name} (future)`
+            : this.sprint.name;
+      list.push({ id: "sprint", label: "Sprint", ok, detail });
     }
 
     if (this.refinementField) {
@@ -347,7 +412,10 @@ export class JiraChecklist {
 
   togglePickerItem(id, cx) {
     if (!this.picker) return;
-    if (this.picker.chosen.has(id)) this.picker.chosen.delete(id);
+    if (this.picker.kind === "sprint") {
+      this.picker.chosen.clear();
+      this.picker.chosen.add(id);
+    } else if (this.picker.chosen.has(id)) this.picker.chosen.delete(id);
     else this.picker.chosen.add(id);
     this.error = "";
     cx.notify();
@@ -356,6 +424,11 @@ export class JiraChecklist {
   savePicker(cx) {
     const pk = this.picker;
     if (this.busy || !pk?.items) return;
+    if (pk.kind === "sprint") {
+      const sel = pk.items.find((v) => pk.chosen.has(v.id));
+      if (sel) this.applySprint(sel.sprint, cx);
+      return;
+    }
     const picked = pk.items.filter((v) => pk.chosen.has(v.id));
     this.busy = pk.kind; this.error = ""; cx.notify();
     cx.spawn(async (cx) => {
@@ -372,7 +445,95 @@ export class JiraChecklist {
     });
   }
 
+  useCurrentSprint(cx) {
+    this.applySprint(this.preferredActiveSprint(), cx);
+  }
+
+  applySprint(sp, cx) {
+    if (this.busy || !sp) return;
+    this.busy = "sprint"; this.error = ""; cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await setIssueSprint(this.site, this.key, sp.id, this.sprintField);
+        this.sprint = { id: Number(sp.id) || sp.id, name: sp.name, state: sp.state, board: sp.board ?? null, start: sp.start ?? null };
+        this.openEditor = null;
+        this.picker = null;
+        this.markChanged();
+        this.onUpdate({ sprint: this.sprint }, cx);
+        notify({ title: `${this.key} moved to ${sp.name}`, level: "success", timeout: 2500 });
+      } catch (e) { this.error = String(e?.message ?? e); }
+      this.busy = null; cx.notify();
+    });
+  }
+
+  openSprintPicker(initialScope, cx) {
+    const hasActive = this.sprints.some((s) => s.state === "active");
+    const hasFuture = this.sprints.some((s) => s.state === "future");
+    const nextScope = hasActive && hasFuture ? (initialScope ?? "all") : null;
+    if (this.openEditor === "sprint" && this.picker?.scope === nextScope) {
+      this.closeOpen(cx);
+      return;
+    }
+    this.openEditor = "sprint";
+    this.error = "";
+    const multiBoards = new Set(this.sprints.map((s) => s.board).filter((b) => b != null)).size > 1;
+    const items = this.sprints.map((s) => ({
+      id: s.id,
+      name: s.name,
+      state: s.state,
+      note: multiBoards && s.boardName ? `${s.state} · ${s.boardName}` : s.state,
+      sprint: s,
+    }));
+    const search = InputState.new({ placeholder: "Filter sprints" });
+    search.on("change", (_e, cx) => { if (this.picker) this.picker.top = 0; cx.notify(); });
+    const currentId = this.sprint?.id != null && this.sprints.some((s) => s.id === String(this.sprint.id))
+      ? String(this.sprint.id)
+      : null;
+    this.picker = {
+      kind: "sprint",
+      title: "Sprint",
+      items,
+      chosen: new Set(currentId ? [currentId] : []),
+      top: 0,
+      scope: nextScope,
+      search,
+      loading: false,
+    };
+    cx.notify();
+    const focus = () => { try { search.focus(); } catch { /* best effort */ } };
+    try { cx.timer.after(40, focus); } catch { /* best effort */ }
+  }
+
   openRefinement(cx) {
+    if (this.openEditor === "sprint" && this.picker) {
+      const pk = this.picker;
+      const selected = pk.items.find((v) => pk.chosen.has(v.id));
+      return box([
+        !pk.items?.length
+          ? div().text_size(fs.meta).text_color(t.dim).child("No active or future sprints in this project.")
+          : chooseList(t, {
+              id: "chk-sprint",
+              items: pk.items,
+              chosen: pk.chosen,
+              multi: false,
+              top: pk.top,
+              search: pk.search,
+              scope: pk.scope ? {
+                value: pk.scope,
+                options: [["active", "Active"], ["future", "Future"], ["all", "All"]],
+                match: (x, v) => x.state === v,
+                pick: (v, cx) => { pk.scope = v; pk.top = 0; cx.notify(); },
+              } : undefined,
+              toggle: (id, cx) => this.togglePickerItem(id, cx),
+              wheel: (dy, shown, cx) => { pk.top = scrolled(pk.top, dy, shown); cx.notify(); },
+            }),
+        h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(selected ? selected.name : "Select a sprint"))
+          .child(btn("chk-sp-cancel", "Cancel", (cx) => this.closeOpen(cx), { disabled: Boolean(this.busy) }))
+          .child(btn("chk-sp-save", this.busy === "sprint" ? "Saving…" : "Save", (cx) => this.savePicker(cx), { kind: "primary", disabled: Boolean(this.busy) || pk.chosen.size === 0 })),
+      ]);
+    }
+
     if (this.openEditor === "refinement") { this.closeOpen(cx); return; }
     this.openEditor = "refinement"; this.error = "";
     this.refinementInput.set_value(this.refinementText);
@@ -504,6 +665,35 @@ export class JiraChecklist {
       ]);
     }
 
+    if (this.openEditor === "sprint" && this.picker) {
+      const pk = this.picker;
+      const selected = pk.items.find((v) => pk.chosen.has(v.id));
+      return box([
+        !pk.items?.length
+          ? div().text_size(fs.meta).text_color(t.dim).child("No active or future sprints in this project.")
+          : chooseList(t, {
+              id: "chk-sprint",
+              items: pk.items,
+              chosen: pk.chosen,
+              multi: false,
+              top: pk.top,
+              search: pk.search,
+              scope: pk.scope ? {
+                value: pk.scope,
+                options: [["active", "Active"], ["future", "Future"], ["all", "All"]],
+                match: (x, v) => x.state === v,
+                pick: (v, cx) => { pk.scope = v; pk.top = 0; cx.notify(); },
+              } : undefined,
+              toggle: (id, cx) => this.togglePickerItem(id, cx),
+              wheel: (dy, shown, cx) => { pk.top = scrolled(pk.top, dy, shown); cx.notify(); },
+            }),
+        h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(selected ? selected.name : "Select a sprint"))
+          .child(btn("chk-sp-cancel", "Cancel", (cx) => this.closeOpen(cx), { disabled: Boolean(this.busy) }))
+          .child(btn("chk-sp-save", this.busy === "sprint" ? "Saving…" : "Save", (cx) => this.savePicker(cx), { kind: "primary", disabled: Boolean(this.busy) || pk.chosen.size === 0 })),
+      ]);
+    }
+
     if (this.openEditor === "refinement") {
       return box([
         div().h(110).px(8).py(5).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(fs.meta).child(Textarea.new(this.refinementInput)),
@@ -569,6 +759,28 @@ export class JiraChecklist {
         actions.push(btn("chk-comp", this.openEditor === "components" ? "Close" : "Pick…", (cx) => this.openPicker("components", cx)));
       } else if (item.id === "versions" && this.canVersions) {
         actions.push(btn("chk-ver", this.openEditor === "versions" ? "Close" : "Pick…", (cx) => this.openPicker("versions", cx)));
+      } else if (item.id === "sprint") {
+        const cur = this.preferredActiveSprint();
+        const actives = this.activeSprints();
+        if (cur) {
+          actions.push(btn("chk-sprint-cur", this.busy === "sprint" ? "Updating…" : "Use current sprint", (cx) => this.useCurrentSprint(cx), {
+            tooltip: `Move to ${cur.name}`,
+          }));
+          if (this.sprints.length > 1) {
+            actions.push(btn("chk-sprint-pick", this.openEditor === "sprint" ? "Close" : "Pick…", (cx) => this.openSprintPicker("all", cx)));
+          }
+        } else if (actives.length > 1) {
+          const activeOpen = this.openEditor === "sprint" && this.picker?.scope === "active";
+          const allOpen = this.openEditor === "sprint" && this.picker?.scope !== "active";
+          actions.push(btn("chk-sprint-cur", activeOpen ? "Close" : "Current sprint…", (cx) => this.openSprintPicker("active", cx), {
+            tooltip: `Choose from ${actives.length} active sprints`,
+          }));
+          actions.push(btn("chk-sprint-pick", allOpen ? "Close" : "Pick…", (cx) => this.openSprintPicker("all", cx)));
+        } else if (this.sprints.length > 0) {
+          actions.push(btn("chk-sprint-pick", this.openEditor === "sprint" ? "Close" : "Pick…", (cx) => this.openSprintPicker("all", cx)));
+        } else if (!this.loading) {
+          actions.push(btn("chk-sprint-jira", "Open in Jira ↗", () => openUrl(this.url), { kind: "link", disabled: false }));
+        }
       } else if (item.id === "refinement" && this.refinementField) {
         if (this.refinementAction && this.actionContext) {
           const r = getRun(issueRunKey(this.site, "", this.key));
@@ -610,6 +822,7 @@ export class JiraChecklist {
     const showEditor = (item.id === "points" && this.openEditor === "points")
       || (item.id === "components" && this.openEditor === "components")
       || (item.id === "versions" && this.openEditor === "versions")
+      || (item.id === "sprint" && this.openEditor === "sprint")
       || (item.id === "refinement" && this.openEditor === "refinement")
       || (item.id === "status" && this.openEditor === "move-form");
 
@@ -632,7 +845,7 @@ export class JiraChecklist {
       return h_flex().id("jira-checklist").gap(8).items_center().px(10).py(7).rounded(8)
         .border_1().border_color(tint(t.ansi2, "44")).bg(tint(t.ansi2, "10")).text_size(fs.meta)
         .child(icon("check", t.ansi2, 13))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`Jira ready · Assigned to you · ${this.status}`))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`Jira ready · Assigned to you · ${this.sprint?.name ? `${this.sprint.name} · ` : ""}${this.status}`))
         .child(kitButton(t, "chk-expand", "Details", (cx) => { this.expanded = true; cx.notify(); }, { kind: "link", small: true }));
     }
 

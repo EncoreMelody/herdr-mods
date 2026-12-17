@@ -1,6 +1,6 @@
 // Jira Cloud: projects named in a repository, the sign-in, and the REST calls.
-// Read only, with five exceptions that the person makes on an issue page: a comment, a move (transition),
-// Assign to me, a new story points value, and the Fix versions and the components.
+// Read only, with six exceptions that the person makes on an issue page or Start agent checklist:
+// a comment, a move (transition), Assign to me, a new story points value, the Sprint, and the Fix versions and the components.
 
 import { exec, readTextFile } from "herdr";
 import { call, cleanSite, validSite } from "./jira-client.js";
@@ -90,17 +90,102 @@ export async function metaFields(site) {
   const points = all.filter((f) => /^story ?points?( estimate)?$|^story point estimate$/i.test(String(f.name ?? "").trim())).map((f) => f.id);
   return { sprint: sprint?.id ?? null, points };
 }
+function parseSprints(v) {
+  return (Array.isArray(v) ? v : v ? [v] : []).map((s) => {
+    if (s && typeof s === "object") {
+      return {
+        name: String(s.name ?? ""),
+        state: String(s.state ?? "").toLowerCase(),
+        id: s.id ?? null,
+        board: s.boardId ?? s.originBoardId ?? null,
+        start: s.startDate ?? null,
+      };
+    }
+    const part = (name) => { const x = new RegExp(`${name}=([^,\\]]*)`).exec(String(s))?.[1]; return x && x !== "<null>" ? x : null; };
+    const name = part("name");
+    return name ? {
+      name,
+      state: (part("state") ?? "").toLowerCase(),
+      id: Number(part("id")) || null,
+      board: Number(part("rapidViewId")) || null,
+      start: part("startDate"),
+    } : null;
+  }).filter((s) => s?.name);
+}
+
 // The sprint of a Sprint value (a list of sprints; an old site sends strings "…[name=X,state=ACTIVE,…]"):
 // the active one, else the next one, else the last.
 // { name, state: "active" | "future" | "closed", id, board, start } (id, board and start: null when Jira sends none).
 export function sprintOf(v) {
-  const list = (Array.isArray(v) ? v : v ? [v] : []).map((s) => {
-    if (s && typeof s === "object") return { name: String(s.name ?? ""), state: String(s.state ?? "").toLowerCase(), id: s.id ?? null, board: s.boardId ?? null, start: s.startDate ?? null };
-    const part = (name) => { const x = new RegExp(`${name}=([^,\\]]*)`).exec(String(s))?.[1]; return x && x !== "<null>" ? x : null; };
-    const name = part("name");
-    return name ? { name, state: (part("state") ?? "").toLowerCase(), id: Number(part("id")) || null, board: Number(part("rapidViewId")) || null, start: part("startDate") } : null;
-  }).filter((s) => s?.name);
+  const list = parseSprints(v);
   return list.find((s) => s.state === "active") ?? list.find((s) => s.state === "future") ?? list.at(-1) ?? null;
+}
+
+// Active and future sprints for the project of `key`, sorted active-first, hintBoard-first, start date ascending, id ascending.
+export async function projectSprints(site, key, { sprintField = null, hintBoard = null } = {}) {
+  const project = String(key).replace(/-\d+$/, "");
+  const byId = new Map();
+  const addSprint = (s, preferred = false) => {
+    const id = s?.id != null ? String(s.id) : "";
+    const name = String(s?.name ?? "").trim();
+    const state = String(s?.state ?? "").toLowerCase();
+    if (!/^\d+$/.test(id) || !name || (state !== "active" && state !== "future")) return;
+    if (!preferred && byId.has(id)) return;
+    byId.set(id, {
+      id,
+      name,
+      state,
+      board: s.board != null && Number.isFinite(Number(s.board)) ? Number(s.board) : null,
+      boardName: String(s.boardName ?? ""),
+      start: s.start ?? null,
+    });
+  };
+
+  const boardsRes = await call(site, `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(project)}&maxResults=50`).catch(() => null);
+  const boards = (boardsRes?.values ?? [])
+    .filter((b) => b && b.id != null && String(b.type ?? "").toLowerCase() !== "kanban")
+    .sort((a, b) => (hintBoard != null && Number(b.id) === Number(hintBoard) ? 1 : 0) - (hintBoard != null && Number(a.id) === Number(hintBoard) ? 1 : 0))
+    .slice(0, 20);
+
+  if (boards.length) {
+    const pages = await Promise.all(
+      boards.map((b) => call(site, `/rest/agile/1.0/board/${encodeURIComponent(b.id)}/sprint?state=active,future&maxResults=50`).catch(() => null)),
+    );
+    boards.forEach((b, idx) => {
+      for (const s of pages[idx]?.values ?? []) {
+        addSprint({
+          id: s.id,
+          name: s.name,
+          state: String(s.state ?? "").toLowerCase(),
+          board: s.originBoardId ?? b.id ?? null,
+          boardName: b.name ?? "",
+          start: s.startDate ?? null,
+        }, s.originBoardId === b.id);
+      }
+    });
+  }
+
+  if (byId.size === 0) {
+    const sf = sprintField || (await metaFields(site).catch(() => null))?.sprint;
+    if (sf) {
+      const res = await call(site, "/rest/api/3/search/jql", {
+        jql: `project = "${project}" AND (sprint in openSprints() OR sprint in futureSprints()) ORDER BY updated DESC`,
+        fields: [sf],
+        maxResults: 50,
+      }).catch(() => null);
+      for (const it of res?.issues ?? []) {
+        for (const s of parseSprints(it.fields?.[sf])) addSprint(s);
+      }
+    }
+  }
+
+  const hint = hintBoard != null ? Number(hintBoard) : null;
+  const startTime = (s) => { const t = s.start ? Date.parse(s.start) : NaN; return Number.isFinite(t) ? t : Infinity; };
+  return [...byId.values()].sort((a, b) =>
+    (a.state === "active" ? 0 : 1) - (b.state === "active" ? 0 : 1)
+    || (hint != null ? (a.board === hint ? 0 : 1) - (b.board === hint ? 0 : 1) : 0)
+    || (startTime(a) - startTime(b))
+    || (Number(a.id) - Number(b.id)));
 }
 
 // With its sub-tasks and history (status, assignee and priority changes become timeline events).
@@ -226,6 +311,21 @@ export async function setTextField(site, key, id, text, rich = true) {
   const value = String(text ?? "").trim();
   const payload = !value ? null : rich ? textToAdf(value) : value;
   await call(site, `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: { [id]: payload } }, undefined, "PUT");
+}
+// Moves an issue to a sprint (Agile REST API first, falling back to updating the Sprint custom field).
+export async function setIssueSprint(site, key, sprintId, sprintField = null) {
+  if (!/^\d+$/.test(String(sprintId))) throw new Error("That isn't a valid sprint id.");
+  try {
+    await call(site, `/rest/agile/1.0/sprint/${encodeURIComponent(String(sprintId))}/issue`, { issues: [key] });
+  } catch (err) {
+    if (sprintField && /^[A-Za-z0-9_.-]+$/.test(sprintField)) {
+      try {
+        await call(site, `/rest/api/3/issue/${encodeURIComponent(key)}`, { fields: { [sprintField]: Number(sprintId) } }, undefined, "PUT");
+        return;
+      } catch { /* fall through to primary error */ }
+    }
+    throw err;
+  }
 }
 
 // The moves the signed-in account may make on an issue now (its workflow): [{ id, name, to, category }].

@@ -9,6 +9,7 @@ export const KEY = {
   run: "powermods-core.run",
   trusted: "powermods-core.trusted",
   jobs: "powermods-core.jobs",
+  agents: "powermods-core.agents",
 };
 // spec-board had its own setting before the core. A value there is the root until the core has one.
 const OLD_ROOT = "spec-board.worktreeRoot";
@@ -60,9 +61,24 @@ export const rootSetting = () => text(KEY.root) || text(OLD_ROOT) || DEFAULT_ROO
  */
 export function migrateSettings() {
   const old = text(OLD_ROOT);
-  if (!old) return;
-  if (!text(KEY.root)) setShared(KEY.root, old);
-  setShared(OLD_ROOT, null);
+  if (old) {
+    if (!text(KEY.root)) setShared(KEY.root, old);
+    setShared(OLD_ROOT, null);
+  }
+  if (!shared(KEY.agents)) {
+    const rl = shared("repo-launcher.settings");
+    if (rl && typeof rl === "object") {
+      const hasArgs = rl.args && typeof rl.args === "object"
+        && Object.values(rl.args).some((v) => typeof v === "string" && v.trim());
+      const hasAccounts = Array.isArray(rl.accounts) && rl.accounts.length > 0;
+      if (hasArgs || hasAccounts) {
+        setShared(KEY.agents, {
+          args: rl.args && typeof rl.args === "object" && !Array.isArray(rl.args) ? { ...rl.args } : {},
+          accounts: Array.isArray(rl.accounts) ? [...rl.accounts] : [],
+        });
+      }
+    }
+  }
 }
 export const filesSetting = () => text(KEY.files) || DEFAULT_FILES;
 /** The setup commands of the settings: 1 for each line, empty lines and # comments left out. */

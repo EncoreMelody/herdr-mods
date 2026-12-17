@@ -12,7 +12,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { theme, props, shared, setShared, closeOverlay, run, nextCommand, notify } from "herdr";
+import { theme, props, shared, setShared, closeOverlay, openOverlay, run, nextCommand, notify } from "herdr";
 import { register } from "./api.js";
 import { STATE, pump, leave, jobs } from "./worktree.js";
 import { pumpIssueActions, activeIssueActionCount } from "./issue-actions.js";
@@ -21,6 +21,7 @@ import {
   completeReminder, resolveFocusedAgent, focusNextDue, agentLabel,
 } from "./reminders.js";
 import { initReminderDialog, renderReminderDialog } from "./reminder-dialog.js";
+import { initAgentsDialog, renderAgentsDialog } from "./agents-dialog.js";
 import { pumpDailyRecorder } from "./daily-recorder.js";
 import { KEY, rootSetting, filesSetting, globalCommands, migrateSettings } from "./paths.js";
 
@@ -49,7 +50,7 @@ export default class PowerModsCore extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["status", "trust", "reminder"].includes(this.props.part) ? this.props.part : "dialog";
+    this.part = ["status", "trust", "reminder", "agents"].includes(this.props.part) ? this.props.part : "dialog";
     register();
     this.handle = cx.focus_handle();
 
@@ -67,6 +68,7 @@ export default class PowerModsCore extends View {
           const c = await nextCommand();
           if (c === "open") run("mod.open", { name: MOD });
           if (c === "worktrees") openWorktrees();
+          if (c === "agents") openOverlay({ kind: "dialog", mod: MOD, width: 700, height: 640, props: { part: "agents" } });
           if (c === "remind") {
             const target = resolveFocusedAgent();
             if (target) openReminderDialog(target);
@@ -86,6 +88,10 @@ export default class PowerModsCore extends View {
     }
     if (this.part === "reminder") {
       initReminderDialog(this, cx);
+      return;
+    }
+    if (this.part === "agents") {
+      initAgentsDialog(this, cx);
       return;
     }
     if (this.part === "trust") {
@@ -126,6 +132,7 @@ export default class PowerModsCore extends View {
     if (this.part === "status") return this.statusView(t);
     if (this.part === "trust") return this.trustView(t);
     if (this.part === "reminder") return renderReminderDialog(this, t);
+    if (this.part === "agents") return renderAgentsDialog(this, t);
     return this.dialogView(t);
   }
 

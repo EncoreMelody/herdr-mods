@@ -16,6 +16,7 @@ import * as fs from "fs/promises";
 import { matchRepo } from "./fuzzy.js";
 import { findRepos, detectAccounts, accountEmail, displayPath, expandHome, normalize, pathKey, isWindows, powershell, machineInfo, placeId, ACCOUNT_AGENTS } from "./scan.js";
 import { agentArgv, open, openFree, spacesFor } from "./launch.js";
+import { COMMON_AGENT_FLAGS, hasFlag, toggleFlag } from "./core.js";
 import {
   settings, updateSettings, cache, setCache, isFavorite, toggleFavorite, markOpened,
   boundKeys, prettyKeys, chordOf, actionOf, bindShortcut, announceShortcut, agentCache, setAgentCache,
@@ -612,7 +613,7 @@ export default class RepoLauncher extends View {
     this.view = "settings";
     this.capturing = false;
     this.keyError = "";
-    this.ensureArgInputs();
+    this.ensureArgInputs(true);
     this.focusRoot(cx);
     cx.notify();
   }
@@ -650,10 +651,15 @@ export default class RepoLauncher extends View {
    * needs a live host call, so this runs only in `init`, in a handler or in
    * a task, never in `render`.
    */
-  ensureArgInputs() {
+  ensureArgInputs(sync = false) {
+    const savedArgs = settings().args;
     for (const agent of this.agents) {
-      if (this.argInputs[agent.key]) continue;
-      const input = InputState.new({ placeholder: "Extra arguments, e.g. --verbose", value: settings().args[agent.key] ?? "" });
+      const want = savedArgs[agent.key] ?? "";
+      if (this.argInputs[agent.key]) {
+        if (sync && this.argInputs[agent.key].value() !== want) this.argInputs[agent.key].set_value(want);
+        continue;
+      }
+      const input = InputState.new({ placeholder: "Extra arguments, e.g. --verbose", value: want });
       input.on("change", () => updateSettings((s) => ({ args: { ...s.args, [agent.key]: input.value() } })));
       // A click in a field stops a shortcut capture that is in progress.
       input.on("focus", (_e, cx) => {
@@ -1379,15 +1385,42 @@ export default class RepoLauncher extends View {
         .child("Saved in keys.json (global). A Ctrl+letter key also stops reaching the programs in your terminals."));
 
     // Agent arguments.
+    const mono = appSettings().font_family ?? "JetBrains Mono";
+    const savedArgs = settings().args;
     const args = v_flex().gap(8)
-      .children(this.agents.map((agent) => h_flex().gap(10).items_center()
-        .child(programTile(t, agent, 26))
-        .child(div().w(110).flex_none().truncate().text_size(12.5).child(agent.name))
-        .child(h_flex().flex_1().h(32).px(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border)
-          .child(div().flex_none().mr(6).text_size(12).text_color(t.dim).font_family(appSettings().font_family ?? "JetBrains Mono").child((agent.run ?? [agent.key]).join(" ")))
-          .child(this.argInputs[agent.key]
-            ? Input.new(this.argInputs[agent.key]).flex_1().h_full().text_size(12).font_family(appSettings().font_family ?? "JetBrains Mono")
-            : div()))))
+      .children(this.agents.map((agent) => {
+        const input = this.argInputs[agent.key];
+        const currentVal = input ? input.value() : (savedArgs[agent.key] ?? "");
+        const presets = COMMON_AGENT_FLAGS[agent.key] ?? [];
+        return v_flex().gap(5)
+          .child(h_flex().gap(10).items_center()
+            .child(programTile(t, agent, 26))
+            .child(div().w(110).flex_none().truncate().text_size(12.5).child(agent.name))
+            .child(h_flex().flex_1().h(32).px(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border)
+              .child(div().flex_none().mr(6).text_size(12).text_color(t.dim).font_family(mono).child((agent.run ?? [agent.key]).join(" ")))
+              .child(input
+                ? Input.new(input).flex_1().h_full().text_size(12).font_family(mono)
+                : div())))
+          .when(presets.length > 0, (e) => e.child(h_flex().gap(5).flex_wrap().pl(146)
+            .children(presets.map((p, i) => {
+              const active = hasFlag(currentVal, p.flag);
+              return h_flex().id(`rl-flag-${agent.key}-${i}`).h(22).px(8).items_center().rounded(11).border_1().cursor_pointer()
+                .text_size(11).font_family(mono)
+                .border_color(active ? t.accent : t.border)
+                .bg(active ? tint(t.accent, "20") : t.raised)
+                .text_color(active ? t.accent : t.muted)
+                .hover((s) => s.bg(active ? tint(t.accent, "30") : t.hover))
+                .tooltip(p.tip)
+                .on_click((_e, cx) => {
+                  const base = input ? input.value() : (savedArgs[agent.key] ?? "");
+                  const next = toggleFlag(base, p.flag);
+                  if (input) input.set_value(next);
+                  updateSettings((s) => ({ args: { ...s.args, [agent.key]: next } }));
+                  cx.notify();
+                })
+                .child(active ? p.flag : `+ ${p.flag}`);
+            }))));
+      }))
       .when(this.agents.length === 0, (e) => e.child(div().text_size(12).text_color(t.dim)
         .child(memory.checkingAgents ? "Looking for installed agents…" : "No installed agents found.")))
       .child(h_flex().gap(8).pt(2).items_center()
@@ -1430,7 +1463,7 @@ export default class RepoLauncher extends View {
       .child(this.card(t, "Pinned folders", "Folders without a .git directory, such as a bare-repository dotfiles home (~). They appear in search, favorites and recent items.", pinnedCard))
       .child(this.card(t, "Open space", "A repository has an open space when one of the space's terminals works in it.", reuse))
       .child(this.card(t, "Shortcut", "The keys that open this launcher.", shortcut))
-      .child(this.card(t, "Agent arguments", "Added after the command of each agent, for example --dangerously-skip-permissions. The launcher keeps the list of agents. Click Refresh agents after you install or remove an agent.", args))
+      .child(this.card(t, "Agent arguments", "Global startup flags shared across Repo Launcher, Issues, PRs, Git and Spec Board. Click a preset flag to add or remove it.", args))
       .child(this.card(t, "Accounts", "Each account is a configuration folder. The launcher finds ~/.claude, ~/.claude-*, ~/.codex and ~/.codex-* itself.", accounts));
 
     return v_flex().size_full().min_h(0).child(head).child(body)
