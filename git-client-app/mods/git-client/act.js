@@ -80,7 +80,8 @@ export function openDialog(action, ctx) {
   }
   const spec = dialogFor(action, ctx);
   if (!spec) return false;
-  openOverlay({ mod: "git-client", kind: "dialog", width: 420, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
+  const width = action.type === "prMerge" ? 480 : 420;
+  openOverlay({ mod: "git-client", kind: "dialog", width, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
   return true;
 }
 

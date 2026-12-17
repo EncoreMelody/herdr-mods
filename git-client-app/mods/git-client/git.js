@@ -296,22 +296,62 @@ export const LABEL = { CHAR: 6.6, PAD: 5, ICON: 13, GAP: 6, MAX: 22, FONT: 11 };
 const fit = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const partWidth = (part) => Math.ceil(LABEL.PAD * 2 + (part.icon ? LABEL.ICON : 0) + part.text.length * LABEL.CHAR) + 1;
 
-export function labelsOf(commit, remotesShown = true) {
+export function detectRemoteProvider(url) {
+  const s = String(url ?? "").trim().toLowerCase();
+  if (!s) return "cloud";
+  let host = "";
+  const scp = /^[^@]+@([^:/]+):/.exec(s);
+  if (scp) host = scp[1];
+  else {
+    try { host = new URL(s).hostname.toLowerCase(); } catch { host = ""; }
+  }
+  if (!host) return "cloud";
+  if (host === "github.com" || host.endsWith(".github.com")) return "github";
+  if (host === "gitlab.com" || host.startsWith("gitlab.") || host.endsWith(".gitlab.com")) return "gitlab";
+  if (host === "bitbucket.org" || host.endsWith(".bitbucket.org")) return "bitbucket";
+  return "cloud";
+}
+
+export function remoteProvidersMap(remotes) {
+  const map = new Map();
+  for (const r of remotes ?? []) {
+    if (!r?.name) continue;
+    map.set(r.name, detectRemoteProvider(r.url || r.pushUrl));
+  }
+  return map;
+}
+
+const providerForRef = (remoteName, providers) => {
+  if (!providers || !remoteName) return "cloud";
+  const slash = remoteName.indexOf("/");
+  const remote = slash > 0 ? remoteName.slice(0, slash) : remoteName;
+  return providers.get?.(remote) ?? "cloud";
+};
+
+export function labelsOf(commit, remotesShown = true, providers = null) {
   const labels = [], remotes = remotesShown ? commit.refs.filter((r) => r.kind === "remote") : [], paired = new Set();
   for (const ref of commit.refs) {
     if (ref.kind === "detached") labels.push({ kind: "head", head: true, parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
     if (ref.kind !== "branch") continue;
     // A remote branch with the same name rides on its local branch's label, as in Git Graph.
     const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true, head: ref.head }];
+    let remoteProvider = null;
     for (const remote of remotes) {
       const slash = remote.name.indexOf("/");
       if (remote.name.slice(slash + 1) !== ref.name || paired.has(remote.name)) continue;
       paired.add(remote.name);
-      parts.push({ kind: "remote", name: remote.name, text: fit(remote.name.slice(0, slash), 12) });
+      const provider = providerForRef(remote.name, providers);
+      if (!remoteProvider) remoteProvider = provider;
+      parts.push({ kind: "remote", name: remote.name, text: fit(remote.name.slice(0, slash), 12), provider });
     }
-    labels.push({ kind: "branch", head: ref.head, parts });
+    labels.push({ kind: "branch", head: ref.head, remoteProvider, parts });
   }
-  for (const remote of remotes) if (!paired.has(remote.name)) labels.push({ kind: "remote", parts: [{ kind: "remote", name: remote.name, text: fit(remote.name, LABEL.MAX), icon: true }] });
+  for (const remote of remotes) {
+    if (!paired.has(remote.name)) {
+      const provider = providerForRef(remote.name, providers);
+      labels.push({ kind: "remote", remoteProvider: provider, parts: [{ kind: "remote", name: remote.name, text: fit(remote.name, LABEL.MAX), icon: true, provider }] });
+    }
+  }
   for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true }] });
   // What's checked out comes first.
   labels.sort((a, b) => Number(Boolean(b.head)) - Number(Boolean(a.head)));
@@ -320,6 +360,40 @@ export function labelsOf(commit, remotesShown = true) {
     label.width = label.parts.reduce((n, p) => n + p.width, 2); // + a 1 px border each side
   }
   return labels;
+}
+
+export const REFS_COL = { DEFAULT: 148, MIN: 84, MAX: 320, PAD_L: 8, PAD_R: 6, BADGE_GAP: 4, CHAR: 6.8, FONT: 11, ICON: 14 };
+
+// Computes the single-pill + "+N" layout inside the dedicated left-hand Refs Column.
+export function refsColumnLayout(labels, colWidth) {
+  if (!labels?.length) return null;
+  const primary = labels[0], extra = labels.slice(1);
+  const first = primary.parts[0];
+  let icons;
+  if (primary.kind === "head") icons = ["commit"];
+  else if (primary.kind === "tag") icons = ["tag"];
+  else if (primary.kind === "remote") icons = [primary.remoteProvider ?? first.provider ?? "cloud"];
+  else if (primary.remoteProvider) icons = [primary.remoteProvider, primary.head ? "check" : "branch"];
+  else icons = [primary.head ? "check" : "branch"];
+
+  const text = first.name;
+  const badgeText = extra.length ? `+${extra.length}` : null;
+  const badgeW = badgeText ? Math.ceil(12 + badgeText.length * REFS_COL.CHAR) : 0;
+  const avail = Math.max(36, colWidth - REFS_COL.PAD_L - REFS_COL.PAD_R - (badgeW ? badgeW + REFS_COL.BADGE_GAP : 0));
+  const naturalW = Math.ceil(16 + icons.length * REFS_COL.ICON + text.length * REFS_COL.CHAR);
+  const pillW = Math.min(avail, naturalW);
+  const pillX = REFS_COL.PAD_L;
+  const badgeX = badgeW ? pillX + pillW + REFS_COL.BADGE_GAP : null;
+  const connectorStartX = (badgeW ? badgeX + badgeW : pillX + pillW) + 2;
+  return { primary, extra, text, icons, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX };
+}
+
+export function hitRefsColumn(labels, x, colWidth) {
+  const layout = refsColumnLayout(labels, colWidth);
+  if (!layout) return null;
+  if (layout.badgeW && x >= layout.badgeX && x < layout.badgeX + layout.badgeW) return { kind: "overflow", labels };
+  if (x >= layout.pillX && x < layout.pillX + layout.pillW) return { kind: "ref", label: layout.primary, part: layout.primary.parts[0] };
+  return null;
 }
 
 // The label part at `x` in a row whose labels start after a `start`-wide graph
@@ -526,6 +600,29 @@ export function menuFor(target, ctx) {
       section(ctx.remotes.length > 0 && item("Push tag…", "push", { type: "pushTag", name })),
       section(item("Copy tag name", "copy", { type: "copy", text: name })),
     ];
+  } else if (target.kind === "pr") {
+    const pr = target.pr, repo = target.target?.repo, remote = target.target?.remote;
+    const isDraft = Boolean(pr.isDraft);
+    sections = [
+      section(
+        target.hasPrsMod && item("Open PR details", "pr", { type: "openPrDialog", pr, allPrs: target.allPrs, target: target.target, login: target.login }),
+        item("Open in browser", "expand", { type: "openUrl", url: pr.url }),
+      ),
+      section(
+        item("Checkout PR branch", "branch", { type: "prCheckout", number: pr.number, repo, headRefName: pr.headRefName }),
+        item("Filter graph by branch", "search", { type: "filterPrBranch", branch: pr.headRefName, remote }),
+      ),
+      section(
+        isDraft
+          ? item("Mark ready for review", "check", { type: "prReady", number: pr.number, repo, title: pr.title })
+          : item("Accept PR…", "merge", { type: "prMerge", number: pr.number, repo, title: pr.title, headRefName: pr.headRefName, baseRefName: pr.baseRefName, fork: pr.fork }),
+        item("Close PR…", "x", { type: "prClose", number: pr.number, repo, title: pr.title, headRefName: pr.headRefName }),
+      ),
+      section(
+        item("Copy PR URL", "copy", { type: "copy", text: pr.url }),
+        item(`Copy #${pr.number}`, "copy", { type: "copy", text: `#${pr.number}` }),
+      ),
+    ];
   } else {
     const hash = c.hash, short = shortHash(hash), here = hash === ctx.head, merge = c.parents.length > 1;
     const cmp = ctx.compare;
@@ -724,6 +821,29 @@ export function dialogFor(action, ctx) {
       choice: { id: "mode", label: "Mode", value: "mixed", options: [
         { value: "mixed", label: "Mixed", detail: "Unstage everything, keep the changes" },
         { value: "hard", label: "Hard", detail: "Discard every change to tracked files", danger: true }] } };
+    case "prMerge": return {
+      title: `Accept PR #${a.number}`,
+      detail: `${a.title} (${a.headRefName} → ${a.baseRefName})`,
+      choice: {
+        id: "method",
+        label: "Merge method",
+        value: "merge",
+        options: [
+          { value: "merge", label: "Merge commit", detail: "Keep all commits" },
+          { value: "squash", label: "Squash and merge", detail: "Combine into one commit" },
+          { value: "rebase", label: "Rebase and merge", detail: "Replay onto base branch" },
+        ],
+      },
+      checks: [{ id: "deleteBranch", label: "Delete branch after merge", value: true }],
+      confirm: "Accept PR",
+    };
+    case "prClose": return {
+      title: `Close PR #${a.number}`,
+      detail: `Close "${a.title}" without merging?`,
+      checks: [{ id: "deleteBranch", label: "Delete branch", value: false }],
+      confirm: "Close PR",
+      danger: true,
+    };
     default: return null;
   }
 }
@@ -981,6 +1101,10 @@ export function doneText(a, v = {}) {
     case "stash": return "Stashed uncommitted changes";
     case "resetUncommitted": return `Reset uncommitted changes (${v.mode})`;
     case "fetch": return "Fetched";
+    case "prCheckout": return `Checked out PR #${a.number} (${a.headRefName})`;
+    case "prMerge": return `Accepted PR #${a.number} (${v.method === "squash" ? "squashed" : v.method === "rebase" ? "rebased" : "merged"})`;
+    case "prClose": return `Closed PR #${a.number}`;
+    case "prReady": return `Marked PR #${a.number} ready for review`;
     default: return "Done";
   }
 }

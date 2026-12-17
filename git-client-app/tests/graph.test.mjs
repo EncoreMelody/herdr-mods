@@ -342,4 +342,5 @@ await import("./action-context.test.mjs");
 await import("./changes.test.mjs");
 await import("./branches.test.mjs");
 await import("./phase3.test.mjs");
+await import("./graph-v2.test.mjs");
 console.log("all tests passed");

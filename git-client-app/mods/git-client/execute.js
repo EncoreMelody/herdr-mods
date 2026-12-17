@@ -4,6 +4,7 @@
 // and appendLine(file, line), for the ignore files of a local repository.
 import { READ, commandsFor, gitError, ignoreLine, ignoreChoices, parseUnmerged } from "./git.js";
 import { describeError } from "./errors.js";
+import { prCommandsFor, formatGhError } from "./pr-providers.js";
 
 const fail = (action, raw, values) => {
   const error = describeError(action, raw, values);
@@ -24,6 +25,22 @@ export async function executeAction(action, values, ctx, exec, io = null) {
   if (action.type === "submoduleChooseBranch") return updateSubmoduleBranch(action, values, ctx, exec);
   if (action.type === "submodulePull") return pullSubmodule(action, ctx, exec);
   if (action.type === "submoduleFetch") return fetchSubmodules(action, values, ctx, exec);
+  if (["prCheckout", "prMerge", "prClose", "prReady"].includes(action.type)) {
+    const ghCommands = prCommandsFor(action, values);
+    for (const args of ghCommands) {
+      let result;
+      try {
+        result = await exec("gh", args, { cwd: ctx.root, on: ctx.on });
+      } catch (e) {
+        return fail(action, formatGhError(e?.message ?? e), values);
+      }
+      if (result.code !== 0) return fail(action, formatGhError(result.stderr || result.stdout || gitError(result)), values);
+    }
+    if (action.type === "prMerge" || action.type === "prClose") {
+      await git(["fetch", "--all", ...(values.prune === false ? [] : ["--prune"])]).catch(() => null);
+    }
+    return { ok: true };
+  }
   if (HUNK[action.type]) return applyPatch(action.patch, HUNK[action.type], ctx, exec, io);
   if (action.type === "ignore") {
     // Only a line that the dialog offers for this file: a value never names an other path.

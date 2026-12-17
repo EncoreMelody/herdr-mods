@@ -1,0 +1,3 @@
+# Cache author avatars on disk via local `curl`
+
+Author avatars are downloaded in the background on the local machine using `curl` into `data/git-client/avatars/` (GitHub `users.noreply.github.com` PNGs and Gravatar SHA-256 `d=404`), validated by image magic bytes, and paired with an immediate initials fallback and a `git-client.avatars` opt-out setting. GPUI's `image()` primitive only loads paths inside `appHome()`, and `gpui-shell`'s `fetch()` exposes only `.text()`/`.json()` rather than raw binary bytes, making local `curl` staging the reliable path; magic-byte validation prevents HTML error pages from entering the cache, and never passing `{ on }` guarantees avatars cache locally even for remote spaces.

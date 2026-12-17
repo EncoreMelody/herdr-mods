@@ -14,6 +14,7 @@ import { Stash } from "./stash.js";
 import { FileView } from "./fileview.js";
 import { Submodules } from "./submodules.js";
 import { Sidebar } from "./sidebar.js";
+import { PullRequests } from "./prs.js";
 import { samePath } from "./refs.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
@@ -88,6 +89,7 @@ export class Client {
     this.tab = TABS.some((t) => t.id === props()?.tab) ? props().tab : "changes";
     this.isModal = Boolean(props()?.modal || props()?.overlay || shared("kanban.panelDialog")?.panel === "changes");
     this.typing = false; this.width = 400; this.height = 600;
+    this.focusPane = "graph";
     this.refreshing = false;
     this.inspector = null; this.inspectorGen = 0; this.inspectorAutoSet = false; this.pendingSubFocus = null;
     const uid = Math.random().toString(36).slice(2);
@@ -102,13 +104,13 @@ export class Client {
     this.seenShow = shared("git-client.show")?.at;
     this.history = new History(this); this.changes = new Changes(this);
     this.branches = new Branches(this); this.stash = new Stash(this); this.fileView = new FileView(this);
-    this.submodules = new Submodules(this); this.sidebar = new Sidebar(this);
+    this.submodules = new Submodules(this); this.sidebar = new Sidebar(this); this.prs = new PullRequests(this);
     // Submodules opened in the client, the last one shown; Back goes to the one before.
     this.subs = [];
     // Another checkout of the repository shown in place of the terminal's folder ({ cwd, on, base }): the main
     // repository or a worktree. It ends with Back, or when the terminal focus moves (base is the location then).
     this.jump = null;
-    this.changes.init(cx); this.branches.init(cx); this.stash.init(cx); this.submodules.init(cx); this.sidebar.init(cx); this.history.init(cx);
+    this.changes.init(cx); this.branches.init(cx); this.stash.init(cx); this.submodules.init(cx); this.sidebar.init(cx); this.prs.init(cx); this.history.init(cx);
     if (this.isModal) {
       cx.timer.after(50, () => { if (!this.isTyping()) this.handle.focus(); });
     }
@@ -152,10 +154,11 @@ export class Client {
     else setShared("git-client.detailsHeight", Math.round(px));
   }
 
-  openInspector(kind, cx, { notify = true } = {}) {
+  openInspector(kind, cx, { notify = true, focus = null } = {}) {
     const wasOpen = Boolean(this.inspector), wasChanges = this.inspector === "changes", nextChanges = kind === "changes";
     this.inspector = kind;
     this.inspectorAutoSet = true;
+    if (focus) this.focusPane = focus;
     if (!wasOpen || wasChanges !== nextChanges) this.inspectorGen++;
     if (notify) cx.notify();
   }
@@ -163,6 +166,7 @@ export class Client {
   closeInspector(cx) {
     if (!this.inspector) return;
     this.inspector = null;
+    this.focusPane = "graph";
     if (this.history.selected || this.history.compare) this.history.clearSelection();
     cx.notify();
   }
@@ -193,6 +197,10 @@ export class Client {
     if (target === "full" || target === "stash") this.stash.reload(cx);
     if (target === "full") this.branches.reload(cx, this.isWide());
     if (target === "full" || target === "submodules") this.submodules.reload(cx, this.isWide());
+    this.prs.syncTarget();
+    if (target === "full" && (this.prs.isSectionOpen() || this.history.lastActionType?.startsWith?.("pr"))) {
+      this.prs.reload(cx, { force: true });
+    }
     if (this.history.context !== this.lastAutoContext) {
       this.lastAutoContext = this.history.context;
       this.inspectorAutoSet = false;
@@ -216,6 +224,7 @@ export class Client {
   onWideEnter(cx) {
     if (this.branches.dirty) this.branches.reload(cx, true);
     if (this.submodules.dirty) this.submodules.reload(cx, true);
+    if (this.sidebar.open.prs && !this.prs.loaded) this.prs.ensureLoaded(cx);
     const repoReady = this.history.state === "ready" || this.history.state === "empty";
     if (repoReady && !this.inspectorAutoSet) {
       this.inspectorAutoSet = true;
@@ -277,6 +286,7 @@ export class Client {
       this.stash.reload(cx);
       this.submodules.reload(cx, true);
     }
+    if (this.prs.isSectionOpen()) this.prs.reload(cx, { force: true });
     cx.notify();
   }
 
@@ -295,6 +305,7 @@ export class Client {
       return;
     }
     if (tab === "branches" && this.branches.dirty) this.branches.reload(cx, true);
+    if (tab === "branches" && this.branches.open.prs && !this.prs.loaded) this.prs.ensureLoaded(cx);
     if (tab === "stash") this.stash.reload(cx);
     if (tab === "submodules" && this.submodules.dirty) this.submodules.reload(cx, true);
     cx.notify();
@@ -341,6 +352,7 @@ export class Client {
         if (res.ok && hasSubs) {
           await perform({ type: "submoduleFetch" }, { prune: prune() }, ctx, { toast: false, quiet: true });
         }
+        if (res.ok && this.prs.isSectionOpen()) this.prs.reload(cx, { force: true });
       } finally {
         this.busy = null;
         cx.notify();
@@ -544,7 +556,9 @@ export class Client {
               .on_resize((sizes) => this.saveInspectorHeight(sizes?.[1]))
               .child(resizable_panel().size_range(120).child(this.history.renderGraph(cx)))
               .child(resizable_panel().visible(open).size(this.inspectorHeight()).size_range(150)
-                .child(open ? v_flex().size_full().min_h(0).child(this.inspectorHeader(t)).child(body) : div()))))));
+                .child(open ? v_flex().size_full().min_h(0)
+                  .on_mouse_down("left", () => { this.focusPane = "inspector"; })
+                  .child(this.inspectorHeader(t)).child(body) : div()))))));
   }
 
   render(cx) {
@@ -655,9 +669,19 @@ export class Client {
         if ((e.key === "down" || e.key === "up") && !this.isTyping() && !this.fileView.path
             && !e.modifiers?.control && !e.modifiers?.platform && !e.modifiers?.alt && !e.modifiers?.shift) {
           const step = e.key === "down" ? 1 : -1;
-          const handled = wide
-            ? (this.inspector === "commit" ? this.history.moveFile(step, cx) : this.inspector === "changes" ? this.changes.moveFile(step, cx) : false)
-            : (this.tab === "history" && (this.history.selected || this.history.compare) ? this.history.moveFile(step, cx) : this.tab === "changes" ? this.changes.moveFile(step, cx) : false);
+          let handled = false;
+          if (wide) {
+            if (this.focusPane === "graph") handled = this.history.moveCommit(step, cx);
+            else if (this.inspector === "commit") handled = this.history.moveFile(step, cx);
+            else if (this.inspector === "changes") handled = this.changes.moveFile(step, cx);
+            else handled = this.history.moveCommit(step, cx);
+          } else if (this.tab === "history") {
+            handled = this.focusPane === "inspector" && (this.history.selected || this.history.compare)
+              ? this.history.moveFile(step, cx)
+              : this.history.moveCommit(step, cx);
+          } else if (this.tab === "changes") {
+            handled = this.changes.moveFile(step, cx);
+          }
           if (handled) { cx.stop_propagation(); return; }
         }
         if (e.key !== "escape") return;
@@ -711,7 +735,7 @@ export class Client {
         .when(Boolean(this.fileView.path), (el) => el.child(this.fileView.render(t, cx)))
         .when(!this.fileView.path && this.tab === "changes", (el) => el.child(this.changes.render(t)))
         .when(!this.fileView.path && this.tab === "history", (el) => el.child(this.history.render(cx)))
-        .when(!this.fileView.path && this.tab === "branches", (el) => el.child(this.branches.render(t)))
+        .when(!this.fileView.path && this.tab === "branches", (el) => el.child(this.branches.render(t, cx)))
         .when(!this.fileView.path && this.tab === "stash", (el) => el.child(this.stash.render(t)))
         .when(!this.fileView.path && this.tab === "submodules", (el) => el.child(this.submodules.render(t))));
   }

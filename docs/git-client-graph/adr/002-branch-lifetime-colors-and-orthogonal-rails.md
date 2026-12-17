@@ -1,0 +1,3 @@
+# Assign colors per branch lifetime and draw orthogonal rounded-elbow rails
+
+`lanes.js` now tracks a **Branch Color Slot** per active branch lifetime instead of coloring segments by column index, and `full` mode renders lane transitions as 90-degree **Rounded Elbow** paths with a 2 px stroke. Coloring by column index causes unrelated sequential branches that reuse a freed column to share the same color, making branch boundaries harder to scan; tracking color slots in `lanes.js` preserves all existing lane placement and segment continuity invariants while letting both `full` and `compact` renderers reflect true branch identity.

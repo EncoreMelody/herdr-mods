@@ -71,6 +71,10 @@ export function failTitle(action, values = {}) {
     case "renameRemote":
     case "setRemoteUrl":
     case "removeRemote": return "Couldn't update remote";
+    case "prCheckout": return `Couldn't check out PR #${action.number ?? ""}`.trim();
+    case "prMerge": return `Couldn't accept PR #${action.number ?? ""}`.trim();
+    case "prClose": return `Couldn't close PR #${action.number ?? ""}`.trim();
+    case "prReady": return `Couldn't mark PR #${action.number ?? ""} ready`.trim();
     case "aiMessage": return "Couldn't generate a commit message";
     default: return "Git command failed";
   }

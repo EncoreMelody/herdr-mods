@@ -2,12 +2,12 @@
 // opens its menu; left-clicking a selectable branch (or its checkbox) toggles its selection.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, openOverlay } from "herdr";
+import { exec, openOverlay, shared, setShared } from "herdr";
 import { READ, menuFor, menuHeight } from "./git.js";
 import { refsArgs, mergedRefsArgs, defaultBranchTarget, computeMergedMap, parseRefs, parseRemotes, parseWorktrees, samePath, ago } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
-import { sectionTitle } from "./ui.js";
+import { sectionHeader, remoteGroupHeader } from "./ui.js";
 import {
   emptyBranchSelection,
   isBranchPicked,
@@ -17,10 +17,16 @@ import {
   selectedBranches,
 } from "./selection.js";
 
-const ROW = 26, TITLE = 30, SHOWN = 200;
+const ROW = 26, SHOWN = 200;
+const BRANCHES_OPEN_KEY = "git-client.branchesOpen";
+const DEFAULT_OPEN = { local: true, remote: false, prs: false, tags: false, remotes: true, worktrees: true };
 const SECTIONS = [
-  { id: "local", title: "Local" }, { id: "remote", title: "Remote" }, { id: "tags", title: "Tags" },
-  { id: "remotes", title: "Remotes" }, { id: "worktrees", title: "Worktrees" },
+  { id: "local", title: "Local", glyph: "branch" },
+  { id: "remote", title: "Remote", glyph: "cloud" },
+  { id: "prs", title: "Pull Requests", glyph: "pr" },
+  { id: "tags", title: "Tags", glyph: "tag" },
+  { id: "remotes", title: "Remotes", glyph: "cloud" },
+  { id: "worktrees", title: "Worktrees", glyph: "folder" },
 ];
 
 export class Branches {
@@ -29,8 +35,9 @@ export class Branches {
   init() {
     this.data = null; this.error = null; this.dirty = true; this.picked = emptyBranchSelection();
     this.worktreesLoaded = false; this.worktreesLoading = false;
-    this.open = { local: true, remote: false, tags: false, remotes: true, worktrees: true };
-    this.search = InputState.new({ placeholder: "Filter branches and tags" });
+    const saved = shared(BRANCHES_OPEN_KEY);
+    this.open = { ...DEFAULT_OPEN, ...(saved && typeof saved === "object" ? saved : {}) };
+    this.search = InputState.new({ placeholder: "Filter branches, PRs, and tags" });
     this.search.on("change", (_e, cx) => { this.text = this.search.value().trim().toLowerCase(); cx.notify(); });
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
@@ -225,14 +232,24 @@ export class Branches {
       .child(svg(icon(glyph)).size(13));
   }
 
-  header(s, count, t, actions = []) {
-    const open = this.open[s.id];
-    return h_flex().id(`gb-h-${s.id}`).h(TITLE).flex_none().pl(8).pr(6).gap(6).items_center().cursor_pointer().text_size(11).text_color(t.dim)
-      .hover((st) => st.bg(t.hover))
-      .on_click((_e, cx) => { this.open = { ...this.open, [s.id]: !open }; cx.notify(); })
-      .child(div().w(10).flex_none().child(open ? "▾" : "▸"))
-      .children(sectionTitle(t, s.title, count)).child(div().flex_1())
-      .children(actions);
+  header(s, count, t, { actions = [], first = false, onToggle = null } = {}) {
+    const open = Boolean(this.open[s.id]);
+    return sectionHeader(t, {
+      id: `gb-h-${s.id}`,
+      glyph: s.glyph,
+      title: s.title,
+      count,
+      open,
+      actions,
+      first,
+      onToggle: (cx) => {
+        const next = !open;
+        this.open = { ...this.open, [s.id]: next };
+        setShared(BRANCHES_OPEN_KEY, this.open);
+        onToggle?.(next, cx);
+        cx.notify();
+      },
+    });
   }
 
   row(id, glyph, glyphColor, name, detail, right, target, t, extra = null, pick = null) {
@@ -300,9 +317,10 @@ export class Branches {
 
   more(n, t) { return n > SHOWN ? [div().h(ROW).flex_none().pl(24).flex().items_center().text_size(11).text_color(t.dim).child(`and ${n - SHOWN} more: filter to find them`)] : []; }
 
-  render(t) {
-    const h = this.host.history, d = this.data;
+  render(t, cx = null) {
+    const h = this.host.history, d = this.data, prs = this.host.prs;
     if (!h.root) return v_flex().flex_1().child(div().p(12).text_color(t.dim).child(h.state === "norepo" ? "Not a git repository" : "Loading…"));
+    const prTarget = prs?.syncTarget?.() ?? null;
     const match = (s) => !this.text || s.toLowerCase().includes(this.text);
     const local = (d?.local ?? []).filter((b) => match(b.name)), remote = (d?.remote ?? []).filter((b) => match(b.name)), tags = (d?.tags ?? []).filter((b) => match(b.name));
     const remotes = d?.remotes ?? [], worktrees = d?.worktrees ?? [], open = this.open;
@@ -322,47 +340,77 @@ export class Branches {
       .when(Boolean(d) && sel.local.length + sel.remote.length > 0, (e) => e.child(this.selectionBar(t, sel, visLocal, remote)))
       .when(Boolean(d), (e) => e.child(v_flex().id("gb-list").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(4)
         // Local
-        .child(this.header(SECTIONS[0], local.length, t, [this.smallButton("gb-new-branch", "plus", "New branch from HEAD", () => this.dialog({ type: "newBranch", base: "HEAD", what: h.current ?? "HEAD" }), t)]))
-        .when(open.local, (el) => el.children(local.slice(0, SHOWN).map((b, i) => this.row(`gb-l-${i}`, b.current ? "check" : "branch", b.current ? t.accent : t.muted,
-          b.name, b.upstream ? `→ ${b.upstream}` : "", ago(b.time), { kind: "branch", name: b.name, upstream: b.upstream, gone: b.gone }, t,
-          this.badges(b, i, track(b), t), { kind: "local", name: b.name, selectable: !b.current })
-          .when(b.current, (r) => r.font_semibold()))).children(this.more(local.length, t)))
+        .child(this.header(SECTIONS[0], local.length, t, {
+          first: true,
+          actions: [this.smallButton("gb-new-branch", "plus", "New branch from HEAD", () => this.dialog({ type: "newBranch", base: "HEAD", what: h.current ?? "HEAD" }), t)],
+        }))
+        .when(open.local, (el) => el.child(v_flex().w_full().pb(6)
+          .children(local.slice(0, SHOWN).map((b, i) => this.row(`gb-l-${i}`, b.current ? "check" : "branch", b.current ? t.accent : t.muted,
+            b.name, b.upstream ? `→ ${b.upstream}` : "", ago(b.time), { kind: "branch", name: b.name, upstream: b.upstream, gone: b.gone }, t,
+            this.badges(b, i, track(b), t), { kind: "local", name: b.name, selectable: !b.current })
+            .when(b.current, (r) => r.font_semibold())))
+          .children(this.more(local.length, t))))
         // Remote, grouped by remote
         .child(this.header(SECTIONS[1], remote.length, t))
-        .when(open.remote, (el) => el.children(remote.slice(0, SHOWN).flatMap((b, i) => {
-          const rows = [];
-          if (b.remote !== lastRemote) { lastRemote = b.remote; rows.push(div().h(22).flex_none().pl(24).flex().items_center().text_size(10.5).text_color(t.dim).child(b.remote)); }
-          rows.push(this.row(`gb-r-${i}`, "cloud", t.muted, b.branch, "", ago(b.time), { kind: "remote", name: b.name }, t, null, { kind: "remote", name: b.name, selectable: true }));
-          return rows;
-        })).children(this.more(remote.length, t)))
+        .when(open.remote, (el) => el.child(v_flex().w_full().pb(6)
+          .children(remote.slice(0, SHOWN).flatMap((b, i) => {
+            const rows = [];
+            if (b.remote !== lastRemote) {
+              lastRemote = b.remote;
+              rows.push(remoteGroupHeader(t, b.remote, h.remoteProviders?.get?.(b.remote)));
+            }
+            rows.push(this.row(`gb-r-${i}`, "cloud", t.muted, b.branch, "", ago(b.time), { kind: "remote", name: b.name }, t, null, { kind: "remote", name: b.name, selectable: true }));
+            return rows;
+          }))
+          .children(this.more(remote.length, t))))
+        // Pull Requests (shown when repository has a supported PR host)
+        .when(Boolean(prTarget), (el) => el
+          .child(this.header(SECTIONS[2], prs.headerCount(this.text), t, {
+            actions: [
+              this.smallButton("gb-pr-refresh", "refresh", "Refresh pull requests", (cx) => prs.reload(cx, { force: true }), t),
+              this.smallButton("gb-pr-new", "plus", "Create pull request", (cx) => prs.createPr(cx), t),
+            ],
+            onToggle: (next, cx) => { if (next) prs.ensureLoaded(cx); },
+          }))
+          .when(open.prs, (s) => s.child(prs.renderBody(t, this.text, "gb-pr", cx))))
         // Tags
-        .child(this.header(SECTIONS[2], tags.length, t, [this.smallButton("gb-new-tag", "plus", "New tag at HEAD", () => this.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)]))
-        .when(open.tags, (el) => el.children(tags.slice(0, SHOWN).map((b, i) => this.row(`gb-t-${i}`, "tag", t.ansi3, b.name, b.subject, ago(b.time), { kind: "tag", name: b.name }, t)))
-          .children(this.more(tags.length, t)))
+        .child(this.header(SECTIONS[3], tags.length, t, {
+          actions: [this.smallButton("gb-new-tag", "plus", "New tag at HEAD", () => this.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)],
+        }))
+        .when(open.tags, (el) => el.child(v_flex().w_full().pb(6)
+          .children(tags.slice(0, SHOWN).map((b, i) => this.row(`gb-t-${i}`, "tag", t.ansi3, b.name, b.subject, ago(b.time), { kind: "tag", name: b.name }, t)))
+          .children(this.more(tags.length, t))))
         // Remotes
-        .child(this.header(SECTIONS[3], remotes.length, t, [this.smallButton("gb-add-remote", "plus", "Add remote", () => this.dialog({ type: "addRemote" }), t)]))
-        .when(open.remotes, (el) => el.children(remotes.map((r, i) => this.row(`gb-rm-${i}`, "cloud", t.accent, r.name, r.url, "", { kind: "remoteConfig", remote: r }, t))))
+        .child(this.header(SECTIONS[4], remotes.length, t, {
+          actions: [this.smallButton("gb-add-remote", "plus", "Add remote", () => this.dialog({ type: "addRemote" }), t)],
+        }))
+        .when(open.remotes, (el) => el.child(v_flex().w_full().pb(6)
+          .children(remotes.map((r, i) => this.row(`gb-rm-${i}`, "cloud", t.accent, r.name, r.url, "", { kind: "remoteConfig", remote: r }, t)))))
         // Worktrees
-        .child(this.header(SECTIONS[4], worktrees.length, t, [
-          this.smallButton("gb-prune", "x", "Prune: forget the worktrees whose folder is gone", (cx) => this.prune(cx), t),
-          this.smallButton("gb-add-worktree", "plus", "New worktree", () => this.dialog({
-            type: "addWorktree",
-            local: d?.local ?? null,
-            remote: d?.remote ?? null,
-            worktrees: d?.worktrees ?? null,
-          }), t)]))
-        .when(open.worktrees, (el) => el.children(worktrees.map((w, i) => {
-          const here = samePath(w.path, h.root);
-          const badges = h_flex().flex_none().gap(4).items_center().text_size(10.5)
-            .when(w.changes > 0, (e) => e.child(h_flex().gap(3).items_center().text_color(t.blocked).child(div().size(6).rounded(3).bg(t.blocked)).child(String(w.changes))))
-            .when(w.main, (e) => e.child(div().px(4).rounded(4).border_1().border_color(t.border).text_color(t.muted).child("main")))
-            .when(here, (e) => e.child(div().px(4).rounded(4).bg(t.accent + "26").text_color(t.accent).child("here")))
-            .when(w.locked, (e) => e.child(div().px(4).rounded(4).border_1().border_color(t.border).text_color(t.muted).child("locked")))
-            .when(w.prunable, (e) => e.child(div().px(4).rounded(4).text_color(t.ansi1).child("gone")));
-          const target = { kind: "worktree", worktree: w, current: here };
-          // Left click opens the menu too (Open in the client, Open in a space, …), at the spot of the press.
-          return this.row(`gb-w-${i}`, "folder", here ? t.accent : t.muted, w.branch ?? (w.bare ? "bare" : "detached"), w.path, "", target, t, badges)
-            .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.menu(target, e); });
-        })))));
+        .child(this.header(SECTIONS[5], worktrees.length, t, {
+          actions: [
+            this.smallButton("gb-prune", "x", "Prune: forget the worktrees whose folder is gone", (cx) => this.prune(cx), t),
+            this.smallButton("gb-add-worktree", "plus", "New worktree", () => this.dialog({
+              type: "addWorktree",
+              local: d?.local ?? null,
+              remote: d?.remote ?? null,
+              worktrees: d?.worktrees ?? null,
+            }), t),
+          ],
+        }))
+        .when(open.worktrees, (el) => el.child(v_flex().w_full().pb(6)
+          .children(worktrees.map((w, i) => {
+            const here = samePath(w.path, h.root);
+            const badges = h_flex().flex_none().gap(4).items_center().text_size(10.5)
+              .when(w.changes > 0, (e) => e.child(h_flex().gap(3).items_center().text_color(t.blocked).child(div().size(6).rounded(3).bg(t.blocked)).child(String(w.changes))))
+              .when(w.main, (e) => e.child(div().px(4).rounded(4).border_1().border_color(t.border).text_color(t.muted).child("main")))
+              .when(here, (e) => e.child(div().px(4).rounded(4).bg(t.accent + "26").text_color(t.accent).child("here")))
+              .when(w.locked, (e) => e.child(div().px(4).rounded(4).border_1().border_color(t.border).text_color(t.muted).child("locked")))
+              .when(w.prunable, (e) => e.child(div().px(4).rounded(4).text_color(t.ansi1).child("gone")));
+            const target = { kind: "worktree", worktree: w, current: here };
+            // Left click opens the menu too (Open in the client, Open in a space, …), at the spot of the press.
+            return this.row(`gb-w-${i}`, "folder", here ? t.accent : t.muted, w.branch ?? (w.bare ? "bare" : "detached"), w.path, "", target, t, badges)
+              .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.menu(target, e); });
+          }))))));
   }
 }

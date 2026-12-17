@@ -3,25 +3,28 @@
 // Submodules (with inline branch switch & pull actions), and collapsible Tags, Remotes, Worktrees.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec } from "herdr";
+import { shared, setShared } from "herdr";
 import { splitUpstream } from "./git.js";
 import { ago, samePath, submoduleBranchState } from "./refs.js";
 import { perform, openDialog } from "./act.js";
 import { icon } from "./menu.js";
-import { sectionTitle } from "./ui.js";
+import { sectionHeader, remoteGroupHeader } from "./ui.js";
 import { isBranchPicked, selectedBranches } from "./selection.js";
 
-const ROW = 26, SUB_ROW = 40, TITLE = 28, SHOWN = 200;
+const ROW = 26, SUB_ROW = 40, SHOWN = 200;
+const SIDEBAR_OPEN_KEY = "git-client.sidebarOpen";
+const DEFAULT_OPEN = { local: true, remote: true, prs: false, stash: true, submodules: true, tags: false, remotes: false, worktrees: false };
 
 export class Sidebar {
   constructor(host) { this.host = host; }
 
   init() {
-    this.open = { local: true, remote: true, stash: true, submodules: true, tags: false, remotes: false, worktrees: false };
+    const saved = shared(SIDEBAR_OPEN_KEY);
+    this.open = { ...DEFAULT_OPEN, ...(saved && typeof saved === "object" ? saved : {}) };
     this.hover = null;
     this.typing = false;
     this.text = "";
-    this.search = InputState.new({ placeholder: "Filter branches, stashes, submodules…" });
+    this.search = InputState.new({ placeholder: "Filter branches, PRs, stashes, submodules…" });
     this.search.on("change", (_e, cx) => { this.text = this.search.value().trim().toLowerCase(); cx.notify(); });
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
@@ -70,21 +73,25 @@ export class Sidebar {
       .when(unstaged > 0, (e) => e.child(this.pill(`${unstaged}`, t.accent, t.accent + "22", `${unstaged} unstaged`)));
   }
 
-  sectionHeader(id, title, count, t, summary = null, actions = [], onToggle = null) {
+  sectionHeader(id, glyph, title, count, t, { summary = null, actions = [], first = false, onToggle = null } = {}) {
     const open = Boolean(this.open[id]);
-    return h_flex().id(`gsb-h-${id}`).h(TITLE).flex_none().pl(8).pr(6).gap(5).items_center().cursor_pointer()
-      .rounded(5).text_size(11).text_color(open ? t.accent : t.muted).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => {
+    return sectionHeader(t, {
+      id: `gsb-h-${id}`,
+      glyph,
+      title,
+      count,
+      open,
+      summary,
+      actions,
+      first,
+      onToggle: (cx) => {
         const next = !open;
         this.open = { ...this.open, [id]: next };
+        setShared(SIDEBAR_OPEN_KEY, this.open);
         onToggle?.(next, cx);
         cx.notify();
-      })
-      .child(div().w(10).flex_none().child(open ? "▾" : "▸"))
-      .children(sectionTitle(t, title, count))
-      .when(Boolean(summary), (e) => e.child(summary))
-      .child(div().flex_1())
-      .children(actions);
+      },
+    });
   }
 
   localSummary(branches, t) {
@@ -269,8 +276,9 @@ export class Sidebar {
   }
 
   render(t, cx) {
-    const h = this.host.history, branches = this.host.branches, stash = this.host.stash, subs = this.host.submodules;
+    const h = this.host.history, branches = this.host.branches, stash = this.host.stash, subs = this.host.submodules, prs = this.host.prs;
     const ctx = this.host.ctx(), d = branches.data;
+    const prTarget = prs.syncTarget();
     const local = (d?.local ?? []).filter((b) => this.match(b.name));
     const remote = (d?.remote ?? []).filter((b) => this.match(b.name));
     const tags = (d?.tags ?? []).filter((b) => this.match(b.name));
@@ -298,30 +306,45 @@ export class Sidebar {
       // Scrollable accordion sections
       .child(v_flex().id("gsb-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(4).pb(8)
         // Local branches
-        .child(this.sectionHeader("local", "Local", local.length, t, this.localSummary(branches, t), [
-          this.smallButton("gsb-new-branch", "plus", "New branch from HEAD", () => branches.dialog({ type: "newBranch", base: "HEAD", what: h.current ?? "HEAD" }), t),
-        ]))
-        .when(this.open.local, (el) => el
+        .child(this.sectionHeader("local", "branch", "Local", local.length, t, {
+          first: true,
+          summary: this.localSummary(branches, t),
+          actions: [
+            this.smallButton("gsb-new-branch", "plus", "New branch from HEAD", () => branches.dialog({ type: "newBranch", base: "HEAD", what: h.current ?? "HEAD" }), t),
+          ],
+        }))
+        .when(this.open.local, (el) => el.child(v_flex().w_full().pb(6)
           .when(!d && !branches.error, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading…")))
           .children(local.slice(0, SHOWN).map((b, i) => this.localRow(b, i, t, ctx, branches)))
-          .children(branches.more(local.length, t)))
+          .children(branches.more(local.length, t))))
         // Remote branches
-        .child(this.sectionHeader("remote", "Remote", remote.length, t))
-        .when(this.open.remote, (el) => el
+        .child(this.sectionHeader("remote", "cloud", "Remote", remote.length, t))
+        .when(this.open.remote, (el) => el.child(v_flex().w_full().pb(6)
           .children(remote.slice(0, SHOWN).flatMap((b, i) => {
             const rows = [];
             if (b.remote !== lastRemote) {
               lastRemote = b.remote;
-              rows.push(div().h(20).flex_none().pl(22).flex().items_center().text_size(10.5).text_color(t.dim).child(b.remote));
+              rows.push(remoteGroupHeader(t, b.remote, h.remoteProviders?.get?.(b.remote)));
             }
             rows.push(this.remoteRow(b, i, t, ctx, branches));
             return rows;
           }))
-          .children(branches.more(remote.length, t)))
+          .children(branches.more(remote.length, t))))
+        // Pull Requests (shown when repository has a supported PR host)
+        .when(Boolean(prTarget), (el) => el
+          .child(this.sectionHeader("prs", "pr", "Pull Requests", prs.headerCount(this.text), t, {
+            actions: [
+              this.smallButton("gsb-pr-refresh", "refresh", "Refresh pull requests", (cx) => prs.reload(cx, { force: true }), t),
+              this.smallButton("gsb-pr-new", "plus", "Create pull request", (cx) => prs.createPr(cx), t),
+            ],
+            onToggle: (next, cx) => { if (next) prs.ensureLoaded(cx); },
+          }))
+          .when(this.open.prs, (s) => s.child(prs.renderBody(t, this.text, "gsb-pr", cx))))
         // Stashes
-        .child(this.sectionHeader("stash", "Stash", stashes.length, t, null,
-          (h.files?.length ?? 0) > 0 ? [this.smallButton("gsb-new-stash", "plus", "New stash…", (cx) => stash.run({ type: "stash" }, cx), t)] : []))
-        .when(this.open.stash, (el) => el
+        .child(this.sectionHeader("stash", "stash", "Stash", stashes.length, t, {
+          actions: (h.files?.length ?? 0) > 0 ? [this.smallButton("gsb-new-stash", "plus", "New stash…", (cx) => stash.run({ type: "stash" }, cx), t)] : [],
+        }))
+        .when(this.open.stash, (el) => el.child(v_flex().w_full().pb(6)
           .when(stashes.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No stashes")))
           .children(stashes.map((s) => {
             const on = this.host.inspector === "stash" && stash.sel?.hash === s.hash;
@@ -332,25 +355,28 @@ export class Sidebar {
               .child(svg(icon("stash")).size(12).flex_none().text_color(on ? t.accent : t.muted))
               .child(div().flex_1().min_w(0).truncate().text_size(12).child(s.message || "(no message)"))
               .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(s.time)));
-          })))
+          }))))
         // Submodules
-        .child(this.sectionHeader("submodules", "Submodules", subList.length, t, this.submoduleSummary(subs, t), [
-          ...(subList.length > 0 ? [
-            this.smallButton("gsb-sub-fetch", "cloud-down", "Fetch all submodules to check remote branches", (cx) => subs.run({ type: "submoduleFetch" }, cx), t),
-            this.smallButton("gsb-sub-update", "fetch", "Update all submodules", (cx) => subs.run({ type: "submoduleUpdate" }, cx), t),
-          ] : []),
-          this.smallButton("gsb-sub-add", "plus", "Add submodule…", (cx) => subs.run({ type: "submoduleAdd" }, cx), t),
-        ]))
-        .when(this.open.submodules, (el) => el
+        .child(this.sectionHeader("submodules", "package", "Submodules", subList.length, t, {
+          summary: this.submoduleSummary(subs, t),
+          actions: [
+            ...(subList.length > 0 ? [
+              this.smallButton("gsb-sub-fetch", "cloud-down", "Fetch all submodules to check remote branches", (cx) => subs.run({ type: "submoduleFetch" }, cx), t),
+              this.smallButton("gsb-sub-update", "fetch", "Update all submodules", (cx) => subs.run({ type: "submoduleUpdate" }, cx), t),
+            ] : []),
+            this.smallButton("gsb-sub-add", "plus", "Add submodule…", (cx) => subs.run({ type: "submoduleAdd" }, cx), t),
+          ],
+        }))
+        .when(this.open.submodules, (el) => el.child(v_flex().w_full().pb(6)
           .when(!subs.list && !subs.error, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading…")))
           .when(Boolean(subs.error), (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(subs.error)))
           .when(subs.list && subList.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No submodules")))
-          .children(subList.map((s, i) => this.submoduleRow(s, i, t, subs))))
+          .children(subList.map((s, i) => this.submoduleRow(s, i, t, subs)))))
         // Tags (collapsed by default)
-        .child(this.sectionHeader("tags", "Tags", tags.length, t, null, [
-          this.smallButton("gsb-new-tag", "plus", "New tag at HEAD", () => branches.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t),
-        ]))
-        .when(this.open.tags, (el) => el
+        .child(this.sectionHeader("tags", "tag", "Tags", tags.length, t, {
+          actions: [this.smallButton("gsb-new-tag", "plus", "New tag at HEAD", () => branches.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)],
+        }))
+        .when(this.open.tags, (el) => el.child(v_flex().w_full().pb(6)
           .children(tags.slice(0, SHOWN).map((b, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => h.scrollToCommit(b.hash, b.name, cx))
@@ -358,26 +384,29 @@ export class Sidebar {
             .child(svg(icon("tag")).size(12).flex_none().text_color(t.ansi3))
             .child(div().flex_1().min_w(0).truncate().child(b.name))
             .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(b.time)))))
-          .children(branches.more(tags.length, t)))
+          .children(branches.more(tags.length, t))))
         // Remotes (collapsed by default)
-        .child(this.sectionHeader("remotes", "Remotes", remotes.length, t, null, [
-          this.smallButton("gsb-add-remote", "plus", "Add remote", () => branches.dialog({ type: "addRemote" }), t),
-        ]))
-        .when(this.open.remotes, (el) => el
+        .child(this.sectionHeader("remotes", "cloud", "Remotes", remotes.length, t, {
+          actions: [this.smallButton("gsb-add-remote", "plus", "Add remote", () => branches.dialog({ type: "addRemote" }), t)],
+        }))
+        .when(this.open.remotes, (el) => el.child(v_flex().w_full().pb(6)
           .children(remotes.map((r, i) => h_flex().id(`gsb-rm-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "remoteConfig", remote: r }, e); })
             .child(svg(icon("cloud")).size(12).flex_none().text_color(t.accent))
             .child(div().flex_none().child(r.name))
-            .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(r.url)))))
+            .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(r.url))))))
         // Worktrees (collapsed by default; lazy-loaded on expand)
-        .child(this.sectionHeader("worktrees", "Worktrees", branches.worktreesLoaded ? worktrees.length : "·", t, null, [
-          this.smallButton("gsb-prune", "x", "Prune missing worktrees", (cx) => branches.prune(cx), t),
-          this.smallButton("gsb-add-wt", "plus", "New worktree", () => branches.dialog({
-            type: "addWorktree", local: d?.local ?? null, remote: d?.remote ?? null, worktrees: d?.worktrees ?? null,
-          }), t),
-        ], (next, cx) => { if (next) branches.ensureWorktrees(cx); }))
-        .when(this.open.worktrees, (el) => el
+        .child(this.sectionHeader("worktrees", "folder", "Worktrees", branches.worktreesLoaded ? worktrees.length : "·", t, {
+          actions: [
+            this.smallButton("gsb-prune", "x", "Prune missing worktrees", (cx) => branches.prune(cx), t),
+            this.smallButton("gsb-add-wt", "plus", "New worktree", () => branches.dialog({
+              type: "addWorktree", local: d?.local ?? null, remote: d?.remote ?? null, worktrees: d?.worktrees ?? null,
+            }), t),
+          ],
+          onToggle: (next, cx) => { if (next) branches.ensureWorktrees(cx); },
+        }))
+        .when(this.open.worktrees, (el) => el.child(v_flex().w_full().pb(6)
           .when(branches.worktreesLoading, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading worktrees…")))
           .children(worktrees.map((w, i) => {
             const here = samePath(w.path, h.root);
@@ -392,6 +421,6 @@ export class Sidebar {
               .when(w.changes > 0, (r) => r.child(this.pill(String(w.changes), t.blocked, t.blocked + "20")))
               .when(here, (r) => r.child(this.pill("here", t.accent, t.accent + "20")))
               .when(w.prunable, (r) => r.child(this.pill("gone", t.ansi1)));
-          }))));
+          })))));
   }
 }

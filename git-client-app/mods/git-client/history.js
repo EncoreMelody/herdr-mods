@@ -4,20 +4,25 @@
 // refs and status feed the header and the Changes tab (host.onRead).
 //
 // Based on graph.js of Git Graph for Herdr by rabeeh-ta (MIT license).
-import { div, svg, PathBuilder } from "gpui-kit";
+import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle, InputState, Input, v_resizable, h_resizable, resizable_panel } from "gpui-base";
 import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
 import { layoutLanes } from "./lanes.js";
-import { READ, STATUS, UNCOMMITTED, LABEL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
-  menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
-import { classifyRefresh, samePath } from "./refs.js";
+import { READ, STATUS, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
+  remoteProvidersMap, refsColumnLayout, hitRefsColumn, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
+import { classifyRefresh, samePath, parseRemotes } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
 import { segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { clickCommit, orderCommits, stepIndex, visualReviewSelection } from "./selection.js";
+import { ensureAvatars, renderAvatar, sweepAvatars } from "./avatars.js";
+import { refsPopoverHeight } from "./refs-popover.js";
 
-const INITIAL_PAGE = 100, PAGE = 300, ROW = 24, LANE = 12, PAD = 6, DIFF_ROW = 20;
+const INITIAL_PAGE = 100, PAGE = 300, ROW_COMPACT = 24, ROW_FULL = 34, LANE_COMPACT = 12, LANE_FULL = 26, PAD = 6, PAD_FULL = 16, DIFF_ROW = 20;
+const graphStyle = () => (shared("git-client.graphStyle") === "compact" ? "compact" : "full");
+const avatarsEnabled = () => shared("git-client.avatars") !== false;
+const tint = (c, a) => (/^#[0-9a-f]{6}$/i.test(c ?? "") ? `${c}${a}` : c);
 const DETAILS_DEFAULT = 320, DETAILS_MIN = 120, LIST_MIN = 80;
 const savedDetailsHeight = () => {
   const h = Number(shared("git-client.detailsHeight"));
@@ -36,15 +41,16 @@ let zoomedLists;
 const listsZoom = () => zoomedLists ??= (() => { try { const v = updates()?.app?.version; return Boolean(v) && !newer("0.1.12", v); } catch { return false; } })();
 // The graph column's default keeps room for its "Graph" heading (and a lane or two) in narrow repos.
 const GRAPH_MIN = 56;
-// side: which way a drag widens it. Graph's handle is on its right edge, the others' on their left.
-const COLUMNS = { graph: { width: null, min: 24, side: 1 }, date: { width: 62, min: 36, max: 240, side: -1 },
+// side: which way a drag widens it. Refs and Graph handles sit on their right edge, the others' on their left.
+const COLUMNS = { refs: { width: REFS_COL.DEFAULT, min: REFS_COL.MIN, max: REFS_COL.MAX, side: 1 },
+  graph: { width: null, min: 24, side: 1 }, date: { width: 62, min: 36, max: 240, side: -1 },
   author: { width: 120, min: 50, max: 400, side: -1 }, hash: { width: 66, min: 40, max: 200, side: -1 } };
 const withDefaults = (saved) => ({ ...Object.fromEntries(Object.entries(COLUMNS).map(([k, c]) => [k, c.width])), ...saved });
 // The column widths: git-client's own, else what git-graph saved (read once, as a first value).
 const savedColumns = () => shared("git-client.columns") ?? shared("git-graph.columns") ?? null;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad2 = (n) => String(n).padStart(2, "0");
-const laneColors = (t) => [t.ansi4, t.ansi2, t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi12, t.ansi10, t.ansi13, t.ansi11, t.ansi14, t.ansi9];
+const laneColors = (t) => [t.ansi6, t.ansi4, t.ansi5, t.ansi13, t.ansi2, t.ansi3, t.ansi1, t.ansi14, t.ansi12, t.ansi10, t.ansi11, t.ansi9];
 const isRefChange = (p) => /\/(HEAD|packed-refs)$|\/refs\//.test(p);
 const inGitDir = (p) => p.includes("/.git/") || p.endsWith("/.git");
 
@@ -75,7 +81,7 @@ const keep = (map, key, value, max) => { map.delete(key); map.set(key, value); i
 const folderState = () => ({
   state: "loading", root: null, commonDir: null, on: null, cwd: null, error: null,
   base: [], commits: [], rows: [], lanes: 1, labels: new Map(), index: new Map(), hasMore: false, limit: INITIAL_PAGE, files: [], ctx: null,
-  head: null, current: null, branches: [], remoteNames: [], branchInfo: parseBranch(""), signature: null, scope: null, moreAsked: null,
+  head: null, current: null, branches: [], remoteNames: [], parsedRemotes: [], remoteProviders: new Map(), branchInfo: parseBranch(""), signature: null, scope: null, moreAsked: null,
   selected: null, compare: null, compareAnchor: null, details: null, diff: null,
 });
 
@@ -86,11 +92,11 @@ const folderState = () => ({
 // (warm) for its history and refs; its uncommitted row comes when it's shown.
 async function readFolder(cwd, on, { all, remotes, limit, filter = null, branch = null, status: withStatus = true }) {
   const git = (args) => exec("git", [...READ, ...args], { cwd, on });
-  const [rev, refsRes, log, remoteNames, status, found] = await Promise.all([
+  const [rev, refsRes, log, remoteRes, status, found] = await Promise.all([
     exec("git", ["rev-parse", "--show-toplevel", "--git-common-dir"], { cwd, on }),
     git(["show-ref", "--head", "--heads"]),
     git(logArgs({ all, remotes, limit: limit + 1, filter, branch })),
-    git(["remote"]),
+    git(["remote", "-v"]),
     withStatus ? git(STATUS) : null,
     // A hash typed in the search: that commit too, if it exists.
     filter?.hash ? git(commitArgs(filter.hash)) : null,
@@ -112,14 +118,17 @@ async function readFolder(cwd, on, { all, remotes, limit, filter = null, branch 
   const current = withStatus
     ? (branchInfo.detached ? null : branchInfo.branch)
     : (base.find((c) => c.head)?.refs?.find((r) => r.kind === "branch" && r.head)?.name ?? null);
+  const parsedRemotes = parseRemotes(remoteRes.stdout);
   return {
     root, commonDir, on, cwd, base: base.slice(0, limit), limit, hasMore: base.length > limit,
     head, current,
     branches,
-    remoteNames: remoteNames.stdout.split(/\r?\n/).filter(Boolean),
+    remoteNames: parsedRemotes.map((r) => r.name),
+    parsedRemotes,
+    remoteProviders: remoteProvidersMap(parsedRemotes),
     files: status?.code === 0 ? parseStatus(statusText) : [],
     branchInfo,
-    signature: [log.stdout, head ?? "", current ?? "", branches.join("\0"), remoteNames.stdout, found?.stdout ?? ""].join("\0"),
+    signature: [log.stdout, head ?? "", current ?? "", branches.join("\0"), remoteRes.stdout, found?.stdout ?? ""].join("\0"),
     scope: scopeOf({ all, remotes, filterKey: filter ? JSON.stringify(filter) : "", branchFilter: branch ?? "" }),
   };
 }
@@ -142,7 +151,7 @@ export class History {
     this.filter = null; this.filterKey = "";
     this.branchFilter = null; this.highlightHash = null; this.branchNotice = null;
     this.watchToken = 0;
-    this.lastActionAt = 0; this.lastActionTarget = null;
+    this.lastActionAt = 0; this.lastActionTarget = null; this.lastActionType = null;
     this.seenWs = ignoreWhitespace();
     const initChanged = shared("git-client.changed");
     this.seenChange = initChanged && typeof initChanged === "object" ? initChanged.at : initChanged;
@@ -154,6 +163,7 @@ export class History {
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     this.reset();
+    sweepAvatars();
     this.refresh(cx);
     // Modals skip background warming, folder watching, and periodic polling for zero UI lag.
     if (!this.host.isModal) {
@@ -267,7 +277,7 @@ export class History {
           this.files = files;
           changed = true;
         }
-        this.build();
+        this.build(cx);
         if (this.selected === UNCOMMITTED && this.details) this.loadDetails(this.commits[0], cx);
       } catch (e) {
         if (!stale()) { this.state = "error"; this.error = String(e?.message ?? e); }
@@ -289,19 +299,22 @@ export class History {
     });
   }
 
-  build() {
+  build(cx = null) {
     // A search shows the commits it found, newest first, without lanes: their parents may not be in the list.
     const flat = Boolean(this.filter);
     const commits = flat ? this.base : withUncommitted(this.base, this.files.length, this.head);
-    const { rows, width } = flat ? { rows: commits.map(() => ({ lane: 0, segments: [] })), width: 1 } : layoutLanes(commits);
+    const { rows, width } = flat ? { rows: commits.map(() => ({ lane: 0, color: 0, segments: [] })), width: 1 } : layoutLanes(commits);
     this.commits = commits; this.rows = rows; this.lanes = width;
-    this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes)]));
+    this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes, this.remoteProviders)]));
     this.index = new Map(commits.map((c, i) => [c.hash, i]));
     this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, remotes: this.remoteNames };
     this.state = commits.length ? "ready" : "empty"; this.error = null;
     if (this.selected && !this.index.has(this.selected)) { this.selected = null; this.details = null; this.diff = null; this.detailsDiffView?.setRows([]); }
     if (this.compare && (!this.index.has(this.compare.base) || !this.index.has(this.compare.target))) {
       this.compare = null; this.compareAnchor = null; this.details = null; this.diff = null; this.detailsDiffView?.setRows([]);
+    }
+    if (cx && this.isFull() && avatarsEnabled() && commits.length) {
+      cx.spawn(async (cx) => ensureAvatars(commits, () => { try { cx.notify(); } catch { /* view closed */ } }));
     }
   }
 
@@ -371,9 +384,17 @@ export class History {
 
   clearSearch(cx) { this.search.set_value(""); this.applySearch(cx); }
 
+  isFull() { return graphStyle() === "full"; }
+  showRefsCol() { return this.isFull() && this.wide && !this.filter; }
+  refsWidth() { return this.showRefsCol() ? this.clampColumn("refs", this.cols.refs ?? REFS_COL.DEFAULT) : 0; }
+  laneStep() { return this.isFull() ? LANE_FULL : LANE_COMPACT; }
+  graphPad() { return this.isFull() ? PAD_FULL : PAD; }
+
   graphWidth() {
-    if (this.filter) return 18;
-    return this.cols.graph ? this.clampColumn("graph", this.cols.graph) : Math.min(Math.max(GRAPH_MIN, PAD * 2 + this.lanes * LANE), this.graphMax);
+    if (this.filter) return this.isFull() ? 40 : 18;
+    if (this.cols.graph) return this.clampColumn("graph", this.cols.graph);
+    const min = this.isFull() ? 80 : GRAPH_MIN;
+    return Math.min(Math.max(min, this.graphPad() * 2 + this.lanes * this.laneStep()), this.graphMax);
   }
   trailing() { return this.wide ? ["date", "author", "hash"] : ["date"]; }
 
@@ -384,7 +405,11 @@ export class History {
 
   startDrag(key, e, cx) {
     cx.stop_propagation();
-    if (e.click_count < 2) { this.drag = { key, x: e.position.x, from: key === "graph" ? this.graphWidth() : this.cols[key] }; return; }
+    if (e.click_count < 2) {
+      const from = key === "graph" ? this.graphWidth() : key === "refs" ? this.refsWidth() : this.cols[key];
+      this.drag = { key, x: e.position.x, from };
+      return;
+    }
     if (this.cols[key] !== COLUMNS[key].width) { this.cols = { ...this.cols, [key]: COLUMNS[key].width }; this.saveColumns(); cx.notify(); }
   }
 
@@ -415,7 +440,8 @@ export class History {
 
   // A row is a whole number of screen pixels (21.6 at zoom 0.9 leaves hairline gaps between rows): rowPx is that,
   // rowH the same in the units an element's h() takes (the zoom scales it back).
-  rowPx() { return Math.max(1, Math.round(ROW * (settings().zoom ?? 1))); }
+  rowBase() { return this.isFull() ? ROW_FULL : ROW_COMPACT; }
+  rowPx() { return Math.max(1, Math.round(this.rowBase() * (settings().zoom ?? 1))); }
   rowH() { return this.rowPx() / (settings().zoom ?? 1); }
   // The list's row height: units where Herdr zooms lists (rowH, still a whole number
   // of pixels once zoomed), screen pixels before.
@@ -423,14 +449,38 @@ export class History {
   // What the lines' coordinates are multiplied by: nothing where Herdr zooms them itself.
   pathScale() { return listsZoom() ? 1 : this.unit(); }
 
+  openRefsPopover(commit, labels, color, at) {
+    openOverlay({
+      mod: "git-client",
+      kind: "popup",
+      at: at ?? "pointer",
+      width: 260,
+      height: refsPopoverHeight(labels),
+      props: { role: "refs", commit: brief(commit), labels, color, ctx: this.ctx },
+    });
+  }
+
   // A left press, then on release the list names the row: together, a click on a label.
   clicked(key, cx) {
     const press = this.press; this.press = null;
     if (key === "more") return this.loadMore(cx);
-    const commit = this.commits[this.index.get(key)];
+    const idx = this.index.get(key);
+    const commit = this.commits[idx];
     if (!commit) return;
     const mod = Boolean(press?.modifiers?.control || press?.modifiers?.platform || press?.modifiers?.shift);
-    if (press?.count >= 2 && !mod) {
+    if (this.showRefsCol() && press && press.x < this.refsWidth()) {
+      const hit = hitRefsColumn(this.labels.get(key), press.x, this.refsWidth());
+      if (hit?.kind === "overflow") {
+        const colors = laneColors(theme()), row = this.rows[idx];
+        const color = colors[(row?.color ?? row?.lane ?? 0) % colors.length];
+        this.openRefsPopover(commit, hit.labels, color, press.pos);
+        return;
+      }
+      if (press.count >= 2 && !mod && hit?.kind === "ref") {
+        this.checkout(hit.part, cx);
+        return;
+      }
+    } else if (press?.count >= 2 && !mod) {
       const hit = hitLabel(this.labels.get(key), press.x, this.graphWidth(), this.labelLimit());
       if (hit) this.checkout(hit.part, cx);
       return;
@@ -438,8 +488,11 @@ export class History {
     // The uncommitted row: its files are in Changes (inspector in wide mode, tab in narrow mode).
     if (commit.uncommitted) {
       if (mod) return;
-      if (this.host.isWide()) this.host.openInspector("changes", cx);
-      else this.host.setTab("changes", cx);
+      this.host.focusPane = "graph";
+      if (this.host.isWide()) {
+        this.clearSelection();
+        this.host.openInspector("changes", cx, { focus: "graph" });
+      } else this.host.setTab("changes", cx);
       return;
     }
     this.pick(commit, cx, press?.modifiers);
@@ -456,11 +509,24 @@ export class History {
   }
 
   contextMenu(key, e, cx) {
-    const commit = this.commits[this.index.get(key)];
+    const idx = this.index.get(key);
+    const commit = this.commits[idx];
     if (!commit || !this.ctx) return;
     if (e.bounds?.height) this.scale = e.bounds.height / this.rowH();
     const x = (e.local_position?.x ?? 0) / this.unit();
-    const hit = commit.uncommitted ? null : hitLabel(this.labels.get(key), x, this.graphWidth(), this.labelLimit());
+    let hit = null;
+    if (this.showRefsCol() && x < this.refsWidth()) {
+      const refHit = commit.uncommitted ? null : hitRefsColumn(this.labels.get(key), x, this.refsWidth());
+      if (refHit?.kind === "overflow") {
+        const colors = laneColors(theme()), row = this.rows[idx];
+        const color = colors[(row?.color ?? row?.lane ?? 0) % colors.length];
+        this.openRefsPopover(commit, refHit.labels, color, atEvent(e));
+        return;
+      }
+      if (refHit?.kind === "ref") hit = refHit;
+    } else if (!this.showRefsCol()) {
+      hit = commit.uncommitted ? null : hitLabel(this.labels.get(key), x, this.graphWidth(), this.labelLimit());
+    }
     const target = commit.uncommitted ? { kind: "uncommitted", commit: brief(commit) }
       : hit && hit.part.kind !== "head" ? { kind: hit.part.kind, name: hit.part.name, commit: brief(commit) }
       : { kind: "commit", commit: brief(commit) };
@@ -477,6 +543,7 @@ export class History {
 
   scrollToCommit(hash, branchName, cx) {
     if (!hash) return;
+    this.host.focusPane = "graph";
     const idx = this.index.get(hash);
     if (idx !== undefined) {
       this.highlightHash = hash;
@@ -505,6 +572,7 @@ export class History {
   }
 
   pick(commit, cx, modifiers = null) {
+    this.host.focusPane = "graph";
     const next = clickCommit(
       { selected: this.selected, compare: this.compare, anchor: this.compareAnchor },
       { hash: commit.hash, indexOf: (h) => this.index.get(h), modifiers, wide: this.host.isWide() },
@@ -515,7 +583,7 @@ export class History {
       this.selected = null; this.compare = next.compare; this.compareAnchor = next.anchor;
       this.details = null; this.diff = null; this.detailsDiffView.setRows([]);
       this.loadCompareDetails(next.compare.base, next.compare.target, cx);
-      if (this.host.isWide()) this.host.openInspector("commit", cx);
+      if (this.host.isWide()) this.host.openInspector("commit", cx, { focus: "graph" });
       this.host.handle.focus();
       cx.notify();
       return;
@@ -527,7 +595,7 @@ export class History {
       this.selected = next.selected; this.compare = null; this.compareAnchor = next.anchor;
       this.details = null; this.diff = null; this.detailsDiffView.setRows([]);
       this.loadDetails(chosen, cx);
-      if (this.host.isWide()) this.host.openInspector("commit", cx);
+      if (this.host.isWide()) this.host.openInspector("commit", cx, { focus: "graph" });
       this.host.handle.focus();
       cx.notify();
       return;
@@ -608,6 +676,48 @@ export class History {
       cx.notify();
     });
     if (notify) cx.notify();
+  }
+
+  moveCommit(step, cx) {
+    if (this.state !== "ready" || !this.commits.length) return false;
+    const wide = this.host.isWide();
+    const minIdx = !wide && this.commits[0]?.uncommitted ? 1 : 0;
+    if (minIdx >= this.commits.length) return false;
+    let cur = -1;
+    if (this.selected) cur = this.index.get(this.selected) ?? -1;
+    else if (this.compare) cur = this.index.get(this.compareAnchor ?? this.compare.target) ?? -1;
+    else if (this.highlightHash) cur = this.index.get(this.highlightHash) ?? -1;
+    else if (wide && this.host.inspector === "changes" && this.commits[0]?.uncommitted) cur = 0;
+
+    const nextIdx = cur < minIdx || cur >= this.commits.length
+      ? (step > 0 ? minIdx : this.commits.length - 1)
+      : Math.max(minIdx, Math.min(this.commits.length - 1, cur + step));
+    const commit = this.commits[nextIdx];
+    if (!commit) return false;
+    this.highlightHash = null;
+    this.host.focusPane = "graph";
+    if (commit.uncommitted) {
+      this.clearSelection();
+      this.host.openInspector("changes", cx, { focus: "graph" });
+      this.listScroll.scroll_to_item(nextIdx);
+      cx.notify();
+      return true;
+    }
+    this.selected = commit.hash;
+    this.compare = null;
+    this.compareAnchor = commit.hash;
+    this.details = null;
+    this.diff = null;
+    this.detailsDiffView.setRows([]);
+    this.loadDetails(commit, cx);
+    if (wide) this.host.openInspector("commit", cx, { focus: "graph" });
+    this.listScroll.scroll_to_item(nextIdx);
+    if (nextIdx >= this.commits.length - 4 && this.hasMore && !this.loading && this.moreAsked !== this.limit) {
+      this.moreAsked = this.limit;
+      cx.spawn(async (cx) => this.loadMore(cx));
+    }
+    cx.notify();
+    return true;
   }
 
   moveFile(step, cx) {
@@ -700,26 +810,117 @@ export class History {
 
   // ---- drawing
 
-  graphCell(row, commit, colors, t, width, marker = null) {
-    const x = (lane) => PAD + lane * LANE + LANE / 2, y = (v) => v * this.rowH(), paths = new Map();
+  refsCell(labels, color, t, mono, refsW, marker = null) {
+    const rowH = this.rowH(), layout = refsColumnLayout(labels, refsW);
+    const cell = div().relative().flex_none().w(refsW).h(rowH).overflow_hidden()
+      .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)));
+    if (!layout) return cell;
+    const { primary, text, icons, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX } = layout;
+    const current = primary.kind === "branch" && primary.head;
+    const edge = primary.kind === "tag" ? t.ansi3 : primary.kind === "head" ? t.accent : color;
+    const fg = current || primary.kind === "head" ? t.background : primary.kind === "tag" ? t.ansi3 : t.foreground;
+    const top = Math.round((rowH - 20) / 2);
+    const pill = h_flex().absolute().left(pillX).top(top).w(pillW).h(20).px(5).gap(4).items_center().rounded(4)
+      .border_1().border_color(current || primary.kind === "head" ? edge : tint(edge, "88")).overflow_hidden()
+      .bg(current || primary.kind === "head" ? edge : tint(edge, "28"))
+      .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(REFS_COL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(text))
+      .children(icons.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
+    const connY = Math.round(rowH / 2), connW = Math.max(0, refsW - connectorStartX);
+    return cell
+      .when(connW > 0, (e) => e.child(div().absolute().left(connectorStartX).top(connY).w(connW).h(1).bg(tint(edge, "66"))))
+      .child(pill)
+      .when(Boolean(badgeText), (e) => e.child(
+        h_flex().absolute().left(badgeX).top(top).w(badgeW).h(20).items_center().justify_center().rounded(4)
+          .bg(tint(edge, "24")).border_1().border_color(tint(edge, "66"))
+          .font_family(mono).text_size(10).font_semibold().text_color(t.foreground).child(badgeText)));
+  }
+
+  graphCell(row, commit, colors, t, width, marker = null, opts = {}) {
+    const full = this.isFull(), rowH = this.rowH(), pad = this.graphPad(), step = this.laneStep();
+    const x = (lane) => pad + lane * step + step / 2, y = (v) => v * rowH, paths = new Map();
     // Elements are scaled by the zoom; before Herdr 0.1.12 a list's paint_path wasn't, so the lines scale to match the dots.
     const z = this.pathScale(), px = (lane) => x(lane) * z, py = (v) => y(v) * z;
+    const strokeW = (full ? 2 : 1.5) * z, rBase = 6 * z;
     // One stroked path per color: a row is a handful of paints, however many lanes cross it.
     for (const [a, ya, b, yb, c, dashed] of row.segments) {
-      const color = dashed ? t.dim : colors[c % colors.length], key = `${color}${dashed ? "-" : ""}`;
-      let p = paths.get(key)?.p ?? (dashed ? PathBuilder.stroke(1.5 * z).dash_array([3 * z, 3 * z]) : PathBuilder.stroke(1.5 * z));
-      p = p.move_to(px(a), py(ya));
-      if (a === b) p = p.line_to(px(b), py(yb));
-      else { const mid = (py(ya) + py(yb)) / 2; p = p.cubic_bezier_to(px(b), py(yb), px(a), mid, px(b), mid); }
+      const color = dashed ? t.dim : colors[(c ?? 0) % colors.length], key = `${color}${dashed ? "-" : ""}`;
+      let p = paths.get(key)?.p ?? (dashed ? PathBuilder.stroke(strokeW).dash_array([3 * z, 3 * z]) : PathBuilder.stroke(strokeW));
+      if (a === b) {
+        p = p.move_to(px(a), py(ya)).line_to(px(b), py(yb));
+      } else if (full && ya === 0 && yb === 0.5) {
+        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
+        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
+        p = p.move_to(x0, y0).line_to(x0, y1 - r).curve_to(x0 + dir * r, y1, x0, y1).line_to(x1, y1);
+      } else if (full && ya === 0.5 && yb === 1) {
+        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
+        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
+        p = p.move_to(x0, y0).line_to(x1 - dir * r, y0).curve_to(x1, y0 + r, x1, y0).line_to(x1, y1);
+      } else {
+        const mid = (py(ya) + py(yb)) / 2;
+        p = p.move_to(px(a), py(ya)).cubic_bezier_to(px(b), py(yb), px(a), mid, px(b), mid);
+      }
       paths.set(key, { p, color });
     }
-    const color = commit.uncommitted ? t.dim : colors[row.lane % colors.length];
-    const dot = div().absolute().left(x(row.lane) - 4).top(this.rowH() / 2 - 4).size(8).rounded(4);
-    return div().relative().flex_none().w(width).h(this.rowH()).overflow_hidden()
+    const color = commit.uncommitted ? t.dim : colors[(row.color ?? row.lane) % colors.length];
+    if (!full) {
+      const dot = div().absolute().left(x(row.lane) - 4).top(rowH / 2 - 4).size(8).rounded(4);
+      return div().relative().flex_none().w(width).h(rowH).overflow_hidden()
+        .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
+        .children([...paths.values()].map(({ p, color }) => window.paint_path(p.build(), color).absolute().top(0).left(0).size_full()))
+        // HEAD is a ring, as in Git Graph; uncommitted changes a gray one.
+        .child(commit.head || commit.uncommitted ? dot.bg(t.background).border(2).border_color(color) : dot.bg(color));
+    }
+
+    const { hasRefs = false, isSelected = false, flat = false } = opts;
+    const cx0 = x(row.lane), cy0 = rowH / 2;
+    let ribbonEl = null;
+    if (!flat && !commit.uncommitted) {
+      const rx0 = px(row.lane), rx1 = width * z;
+      const ry0 = (isSelected ? 0 : (rowH - 24) / 2) * z, ry1 = (isSelected ? rowH : (rowH + 24) / 2) * z;
+      if (rx1 > rx0) {
+        const rp = PathBuilder.fill().add_polygon([[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]], true).build();
+        const bg = Background.linear_gradient(90, tint(color, isSelected ? "58" : "24"), tint(color, isSelected ? "2c" : "0c"));
+        ribbonEl = window.paint_path(rp, bg).absolute().top(0).left(0).size_full();
+      }
+    }
+
+    let nodeEl;
+    if (commit.uncommitted) {
+      const ncx = cx0 * z, ncy = cy0 * z, rad = 11 * z, k = rad * 0.5523;
+      const circle = PathBuilder.stroke(1.5 * z).dash_array([3 * z, 2.5 * z])
+        .move_to(ncx, ncy - rad)
+        .cubic_bezier_to(ncx + rad, ncy, ncx + k, ncy - rad, ncx + rad, ncy - k)
+        .cubic_bezier_to(ncx, ncy + rad, ncx + rad, ncy + k, ncx + k, ncy + rad)
+        .cubic_bezier_to(ncx - rad, ncy, ncx - k, ncy + rad, ncx - rad, ncy + k)
+        .cubic_bezier_to(ncx, ncy - rad, ncx - rad, ncy - k, ncx - k, ncy - rad)
+        .close().build();
+      nodeEl = [
+        div().absolute().left(cx0 - 11).top(cy0 - 11).size(22).rounded(11).bg(t.background),
+        window.paint_path(circle, t.muted).absolute().top(0).left(0).size_full(),
+        div().absolute().left(cx0 - 11).top(cy0 - 11).size(22).flex().items_center().justify_center()
+          .child(svg(icon("changes")).size(12).text_color(t.muted)),
+      ];
+    } else {
+      const isMerge = commit.parents.length > 1;
+      const avatars = avatarsEnabled();
+      nodeEl = [
+        commit.head ? div().absolute().left(cx0 - 14).top(cy0 - 14).size(28).rounded(14).bg(tint(color, "24")).border(1.5).border_color(tint(color, "99")) : null,
+        div().absolute().left(cx0 - 12).top(cy0 - 12).size(24).rounded(12).bg(t.background).border(2).border_color(color)
+          .flex().items_center().justify_center().overflow_hidden()
+          .child(renderAvatar(commit.author, commit.email, t, 20, avatars)),
+        isMerge ? div().absolute().left(cx0 + 4).top(cy0 + 4).size(10).rounded(5).bg(color).border_1().border_color(t.background)
+          .flex().items_center().justify_center().child(svg(icon("merge")).size(6).text_color(t.background)) : null,
+      ].filter(Boolean);
+    }
+
+    const connW = hasRefs && this.showRefsCol() ? Math.max(0, Math.round(cx0 - 12)) : 0;
+    return div().relative().flex_none().w(width).h(rowH).overflow_hidden()
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
+      .when(Boolean(ribbonEl), (e) => e.child(ribbonEl))
+      .when(connW > 0, (e) => e.child(div().absolute().left(0).top(Math.round(cy0)).w(connW).h(1).bg(tint(color, "66"))))
       .children([...paths.values()].map(({ p, color }) => window.paint_path(p.build(), color).absolute().top(0).left(0).size_full()))
-      // HEAD is a ring, as in Git Graph; uncommitted changes a gray one.
-      .child(commit.head || commit.uncommitted ? dot.bg(t.background).border(2).border_color(color) : dot.bg(color));
+      .children(nodeEl)
+      .child(div().absolute().right(0).top(0).bottom(0).w(isSelected ? 2 : 1).bg(isSelected ? color : t.border));
   }
 
   label(label, color, t, mono) {
@@ -729,7 +930,7 @@ export class History {
       .when(current, (e) => e.bg(color)).when(label.kind === "head", (e) => e.bg(t.accent))
       .children(label.parts.map((part, i) => {
         const fg = current || part.kind === "head" ? t.background : part.kind === "tag" ? t.ansi3 : i > 0 ? t.muted : t.foreground;
-        const glyph = part.kind === "branch" ? (part.head ? "check" : "branch") : part.kind === "tag" ? "tag" : "cloud";
+        const glyph = part.kind === "branch" ? (part.head ? "check" : "branch") : part.kind === "tag" ? "tag" : (part.provider ?? "cloud");
         return h_flex().w(part.width).h_full().flex_none().px(LABEL.PAD).gap(3).items_center().overflow_hidden()
           .when(i > 0, (e) => e.border_l(1).border_color(edge).bg(current ? t.background + "33" : edge + "1f"))
           .when(Boolean(part.icon), (e) => e.child(svg(icon(glyph)).size(10).flex_none().text_color(fg)))
@@ -738,21 +939,30 @@ export class History {
   }
 
   row(i, t, colors, mono, width) {
-    const commit = this.commits[i], row = this.rows[i], color = colors[row.lane % colors.length];
+    const commit = this.commits[i], row = this.rows[i], color = colors[(row.color ?? row.lane) % colors.length];
+    const full = this.isFull(), showRefs = this.showRefsCol(), refsW = this.refsWidth();
     const fg = !commit.head && (commit.uncommitted || commit.parents.length > 1) ? t.muted : t.foreground;
     const isBase = this.compare?.base === commit.hash, isTarget = this.compare?.target === commit.hash;
-    const isSelected = this.selected === commit.hash || isBase || isTarget;
+    const isUncommittedSelected = commit.uncommitted && this.host.isWide() && this.host.inspector === "changes" && !this.selected && !this.compare;
+    const isSelected = this.selected === commit.hash || isBase || isTarget || isUncommittedSelected;
     const isHighlighted = !isSelected && this.highlightHash === commit.hash;
     const marker = isBase ? t.ansi1 : isTarget ? t.ansi2 : null;
+    const labels = this.labels.get(commit.hash) ?? [];
+    const graphEl = this.graphCell(row, commit, colors, t, width, showRefs ? null : marker, {
+      hasRefs: labels.length > 0, isSelected, flat: Boolean(this.filter),
+    });
+    const leading = showRefs
+      ? h_flex().flex_none().gap(0).items_center().child(this.refsCell(labels, color, t, mono, refsW, marker)).child(graphEl)
+      : graphEl;
     return h_flex().id(`c-${commit.hash}`).w_full().h(this.rowH()).flex_none().pr(10).gap(LABEL.GAP).items_center().overflow_hidden()
-      .when(commit.head && !isSelected && !isHighlighted, (e) => e.bg(color + "14"))
+      .when(commit.head && !isSelected && !isHighlighted, (e) => e.bg(tint(color, "14")))
       .when(isHighlighted, (e) => e.bg(t.accent + "20"))
-      .when(isSelected, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
-      .child(this.graphCell(row, commit, colors, t, width, marker))
+      .when(isSelected, (e) => e.bg(full && !commit.uncommitted ? tint(color, "22") : t.selected)).hover((s) => s.bg(t.hover))
+      .child(leading)
       // Labels and description clip together, so many labels never push the fixed columns out.
       // Badges sit after subject so label x-offsets (measured from graphWidth) stay exact.
       .child(h_flex().flex_1().min_w(0).h_full().gap(LABEL.GAP).items_center().overflow_hidden()
-        .children(this.labels.get(commit.hash).map((l) => this.label(l, color, t, mono)))
+        .when(!showRefs, (e) => e.children(labels.map((l) => this.label(l, color, t, mono))))
         .child(div().flex_1().min_w(0).truncate().text_color(fg).when(commit.head, (e) => e.font_semibold()).child(commit.subject))
         .when(isBase || isTarget, (e) => {
           const badgeColor = isBase ? t.ansi1 : t.ansi2;
@@ -829,8 +1039,18 @@ export class History {
       .on_mouse_down("left", (e, cx) => this.startDrag(key, e, cx))
       .child(div().w(1).h_full().when(this.drag?.key === key, (e) => e.bg(t.accent)))
       .hover((s) => s.bg(t.border));
+    const showRefs = this.showRefsCol(), refsW = this.refsWidth();
+    const leading = showRefs
+      ? h_flex().relative().flex_none().h_full().items_center()
+          .child(head("Refs", refsW).pl(REFS_COL.PAD_L))
+          .child(head("Graph", width).pl(this.graphPad()))
+          .child(div().id("gc-col-refs").absolute().left(refsW - 4).top(0).bottom(0).w(8).flex().justify_center().cursor_col_resize()
+            .on_mouse_down("left", (e, cx) => this.startDrag("refs", e, cx))
+            .child(div().w(1).h_full().bg(this.drag?.key === "refs" ? t.accent : t.border))
+            .hover((s) => s.bg(t.border)))
+      : head(this.filter ? "" : "Graph", width).pl(this.graphPad());
     return h_flex().h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).font_semibold().text_color(t.muted)
-      .child(head(this.filter ? "" : "Graph", width).pl(PAD)).when(!this.filter, (e) => e.child(handle("graph"))).child(div().flex_1().min_w(0).child("Description"))
+      .child(leading).when(!this.filter, (e) => e.child(handle("graph"))).child(div().flex_1().min_w(0).child("Description"))
       .children(this.trailing().flatMap((k) => [handle(k), head(titles[k], this.cols[k]).when(k === "date", (e) => e.text_right())]));
   }
 
@@ -843,10 +1063,11 @@ export class History {
   list(t, mono) {
     const colors = laneColors(t), width = this.graphWidth(), count = this.commits.length + (this.hasMore ? 1 : 0);
     const showTop = (this.listScroll?.offset?.()?.y ?? 0) > 240;
+    const listId = `${this.listId}-${graphStyle()}`;
     return div().size_full().min_h(0).relative()
       .on_scroll_wheel((_e, cx) => this.scheduleScrollCheck(cx))
-      .on_mouse_down("left", (e) => { this.press = { x: (e.local_position?.x ?? 0) / this.unit(), count: e.click_count, modifiers: e.modifiers }; })
-      .child(v_virtual_list(this.listId, count, this.listRow(), (i) => this.commits[i]?.hash ?? "more",
+      .on_mouse_down("left", (e) => { this.host.focusPane = "graph"; this.press = { x: (e.local_position?.x ?? 0) / this.unit(), count: e.click_count, modifiers: e.modifiers, pos: atEvent(e) }; })
+      .child(v_virtual_list(listId, count, this.listRow(), (i) => this.commits[i]?.hash ?? "more",
         (range, cx) => {
           // Scrolling to the end loads the next page, as Git Graph does; the row also takes a click.
           if (range.end > this.commits.length && this.hasMore && !this.loading && this.moreAsked !== this.limit) {
@@ -863,7 +1084,7 @@ export class History {
         .on_item_click((key, cx) => this.clicked(key, cx))
         .on_item_secondary_click((key, e, cx) => this.contextMenu(key, e, cx))
         .size_full())
-      .child(Scrollbar.vertical(this.listId).viewport_from_layout().absolute().inset_0())
+      .child(Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0())
       .when(showTop, (e) => e.child(
         h_flex().id("gc-scroll-top").absolute().right(14).bottom(10).h(24).px(8).gap(4).items_center().rounded(12)
           .bg(t.raised).border_1().border_color(t.border).text_size(11).text_color(t.muted).cursor_pointer()
@@ -908,6 +1129,7 @@ export class History {
     if (this.diff && (this.compare || this.selected)) {
       const rows = this.diff.rows;
       return v_flex().size_full().min_h(0).border_t(1).border_color(t.border)
+        .on_mouse_down("left", () => { this.host.focusPane = "inspector"; })
         .child(top.child(div().id("gc-diff-back").px(6).py(1).rounded(4).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { this.diff = null; cx.notify(); }).child("← Files"))
           .child(div().flex_1().min_w(0).truncate().font_family(mono).text_color(t.foreground).child(this.diff.path)).child(close))
@@ -920,6 +1142,7 @@ export class History {
     }
     const body = v_flex().id("gc-details").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).px(14).py(10).gap(4);
     const pane = (title, content, extra = null) => v_flex().size_full().min_h(0).border_t(1).border_color(t.border)
+      .on_mouse_down("left", () => { this.host.focusPane = "inspector"; })
       .child(top.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(title)).when(Boolean(extra), (e) => e.child(extra)).child(close))
       .child(content);
     if (this.compare) {
@@ -1009,6 +1232,8 @@ export class History {
         const target = typeof changed === "object" ? classifyRefresh(changed.type) : "full";
         this.lastActionAt = Date.now();
         this.lastActionTarget = target;
+        this.lastActionType = typeof changed === "object" ? changed.type : null;
+        if (this.lastActionType?.startsWith?.("pr")) this.host.prs?.reload(cx, { force: true });
         if (target === "status") this.refresh(cx, false, { target: "status" });
         else if (target === "stash") this.refresh(cx, false, { target: "stash" });
         else if (target === "submodules") this.refresh(cx, false, { target: "submodules" });
@@ -1175,6 +1400,7 @@ export class History {
     const t = theme(), mono = settings().font_family ?? "JetBrains Mono", ready = this.state === "ready";
     const repo = ready || this.state === "empty";
     return v_flex().id("gc-history-graph").size_full().min_h(0)
+      .on_mouse_down("left", () => { this.host.focusPane = "graph"; })
       .on_window_mouse_move((e, cx) => this.moveDrag(e, cx))
       .on_window_mouse_up("left", (_e, cx) => this.endDrag(cx))
       .on_size_change((size, cx) => {
