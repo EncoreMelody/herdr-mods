@@ -93,7 +93,7 @@ export class AgentDialog {
       .when(Boolean(this.agent), (e) => {
         const gFlags = globalAgentArgsRaw(this.agent.key);
         const openGlobalFlags = () => openOverlay({ kind: "dialog", mod: "powermods-core", width: 700, height: 640, props: { part: "agents" } });
-        return gFlags
+        return e.child(gFlags
           ? h_flex().gap(8).items_center().flex_wrap()
             .child(h_flex().id("ga-global-flags").gap(6).items_center().cursor_pointer()
               .on_click((_e, cx) => { this.useGlobalArgs = !this.useGlobalArgs; cx.notify(); })
@@ -104,7 +104,7 @@ export class AgentDialog {
             .child(div().id("ga-global-cfg").text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).on_click(openGlobalFlags).child("Configure…"))
           : h_flex().gap(8).items_center()
             .child(div().text_size(11.5).text_color(t.dim).child("No global flags set"))
-            .child(div().id("ga-global-cfg").text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).on_click(openGlobalFlags).child("Configure…"));
+            .child(div().id("ga-global-cfg").text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).on_click(openGlobalFlags).child("Configure…")));
       })
       .child(div().text_size(11.5).text_color(t.dim).child("Prompt"))
       .child(div().id("ga-prompt").flex_1().min_h(160).px(10).py(8).rounded(9).border_1().border_color(t.input).bg(t.background).cursor_text()
