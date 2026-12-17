@@ -5,6 +5,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { agents, spaces, focused, knownAgents, hc, run, shared, setShared } from "herdr";
+import { agentStart } from "./core.js";
 
 const ICONS = "mods/visual-review/icons";
 const LAST_AGENT_KEY = "visual-review.lastAgent";
@@ -198,8 +199,7 @@ export function startAgentWithPrompt(repo, agentDef, title, text) {
     ...(sp ? { space: sp.id } : {}),
     folder: repo?.root || sp?.folder,
     name: title || "Visual Review",
-    argv,
-    task: text,
+    ...agentStart(argv, text),
   });
 }
 

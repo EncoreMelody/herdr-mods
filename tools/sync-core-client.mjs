@@ -21,6 +21,7 @@ const TARGETS = [
   "skill-bundles-app/mods/skill-bundles/core.js",
   "quick-actions-app/mods/quick-actions/core.js",
   "repo-launcher-app/mods/repo-launcher/core.js",
+  "visual-review-app/mods/visual-review/core.js",
 ];
 
 const check = process.argv.includes("--check");
