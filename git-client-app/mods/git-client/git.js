@@ -382,7 +382,21 @@ export function labelsOf(commit, remotesShown = true, providers = null) {
   return labels;
 }
 
-export const REFS_COL = { DEFAULT: 148, MIN: 84, MAX: 320, PAD_L: 8, PAD_R: 6, BADGE_GAP: 4, CHAR: 6.8, FONT: 11, ICON: 14 };
+// Narrower than COMPACT, the column shows only the pill's icons (its names are in the cell's tooltip).
+export const REFS_COL = { DEFAULT: 148, MIN: 32, COMPACT: 84, MAX: 320, PAD_L: 8, PAD_R: 6, BADGE_GAP: 4, CHAR: 6.8, FONT: 11, ICON: 14,
+  C_PAD_L: 4, C_PAD_R: 3, C_ICON: 10, C_GAP: 3 };
+
+// Every ref of a row, one per line: the tooltip of the Refs column (most useful when it shows only icons).
+export function refsTooltip(labels) {
+  return (labels ?? []).map((l) => {
+    const first = l.parts[0];
+    if (l.kind === "head") return "HEAD (detached)";
+    if (l.kind === "tag") return `Tag: ${first.name}`;
+    if (l.kind === "remote") return `Remote: ${first.name}`;
+    const remotes = l.parts.slice(1).map((p) => p.name);
+    return `${first.name}${l.head ? " (checked out)" : ""}${remotes.length ? ` · ${remotes.join(", ")}` : " · local only"}`;
+  }).join("\n");
+}
 
 // Computes the single-pill + "+N" layout inside the dedicated left-hand Refs Column.
 export function refsColumnLayout(labels, colWidth) {
@@ -402,6 +416,7 @@ export function refsColumnLayout(labels, colWidth) {
 
   const text = primary.kind === "remote" ? remoteBranch(first.name) : first.name;
   const current = primary.kind === "branch" && primary.head;
+  if (colWidth < REFS_COL.COMPACT) return compactRefsLayout(primary, extra, lead, trail, colWidth);
   const badgeText = extra.length ? `+${extra.length}` : null;
   const badgeW = badgeText ? Math.ceil(12 + textWidth(badgeText, 10, true)) : 0;
   const avail = Math.max(36, colWidth - REFS_COL.PAD_L - REFS_COL.PAD_R - (badgeW ? badgeW + REFS_COL.BADGE_GAP : 0));
@@ -410,7 +425,29 @@ export function refsColumnLayout(labels, colWidth) {
   const pillX = REFS_COL.PAD_L;
   const badgeX = badgeW ? pillX + pillW + REFS_COL.BADGE_GAP : null;
   const connectorStartX = (badgeW ? badgeX + badgeW : pillX + pillW) + 2;
-  return { primary, extra, text, lead, trail, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX };
+  return { primary, extra, text, lead, trail, pillX, pillW, naturalW, badgeText, badgeX, badgeW, connectorStartX };
+}
+
+// A narrow Refs column: the pill holds only icons (the filled pill already says "checked out", so its check
+// goes first when room runs out), then "+N" when there is room left for it.
+function compactRefsLayout(primary, extra, lead, trail, colWidth) {
+  const C = REFS_COL, avail = Math.max(0, colWidth - C.C_PAD_L - C.C_PAD_R);
+  const iconsW = (n) => n ? 10 + n * C.C_ICON + (n - 1) * C.C_GAP : 0; // px 4 + border 1, each side
+  let icons = [...(lead && primary.kind !== "branch" ? [lead] : []), ...trail, ...(lead && primary.kind === "branch" ? [lead] : [])];
+  if (!icons.length) icons = ["branch"];
+  while (icons.length > 1 && iconsW(icons.length) > avail) icons = icons.slice(0, -1);
+  // Keep the original order (lead before trail) for what stays.
+  const order = [lead, ...trail].filter(Boolean);
+  icons.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const pillW = Math.min(avail, iconsW(icons.length));
+  const pillX = C.C_PAD_L;
+  const badgeText = extra.length ? `+${extra.length}` : null;
+  const badgeW = badgeText ? Math.ceil(8 + textWidth(badgeText, 10, true)) : 0;
+  const fits = badgeW && pillW + C.BADGE_GAP + badgeW <= avail;
+  const badgeX = fits ? pillX + pillW + C.BADGE_GAP : null;
+  const connectorStartX = (fits ? badgeX + badgeW : pillX + pillW) + 2;
+  return { primary, extra, text: "", lead: null, trail: icons, compact: true, pillX, pillW,
+    badgeText: fits ? badgeText : null, badgeX, badgeW: fits ? badgeW : 0, connectorStartX };
 }
 
 export function hitRefsColumn(labels, x, colWidth) {

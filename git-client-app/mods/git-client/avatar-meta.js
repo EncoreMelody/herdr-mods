@@ -28,10 +28,18 @@ export function parseGitHubNoReply(email) {
   return login;
 }
 
+// Every graph row asks for its author's id on every frame: the hash is taken once per address.
+const cacheIds = new Map();
 export function avatarCacheId(email) {
   const norm = normEmail(email);
   if (!norm || !norm.includes("@")) return null;
-  return createHash("sha256").update(norm).digest("hex").slice(0, 24);
+  let id = cacheIds.get(norm);
+  if (id === undefined) {
+    if (cacheIds.size >= 2000) cacheIds.clear();
+    id = createHash("sha256").update(norm).digest("hex").slice(0, 24);
+    cacheIds.set(norm, id);
+  }
+  return id;
 }
 
 export function avatarUrls(email) {

@@ -218,14 +218,14 @@ export class PullRequests {
     return tip ? el.tooltip(tip) : el;
   }
 
-  renderQuickFilter(t, idPrefix, cx) {
+  renderQuickFilter(t, idPrefix, cx, indent = null) {
     const counts = prQuickCounts(this.list);
     const items = [
       { id: "all", label: "All", count: counts.all },
       { id: "mine", label: "Mine", count: counts.mine },
       { id: "review", label: "Review", count: counts.review },
     ];
-    return h_flex().flex_none().px(10).pt(2).pb(4).gap(4).items_center()
+    return h_flex().flex_none().pl(indent ?? 10).pr(10).pt(2).pb(4).gap(4).items_center()
       .children(items.map((it) => {
         const active = this.quickFilter === it.id;
         return h_flex().id(`${idPrefix}-qf-${it.id}`).h(20).px(7).gap(4).items_center().rounded(5).cursor_pointer()
@@ -245,7 +245,7 @@ export class PullRequests {
       }));
   }
 
-  renderRow(pr, i, t, idPrefix, cx) {
+  renderRow(pr, i, t, idPrefix, cx, indent = null) {
     const info = prStatusInfo(pr);
     const dotColor = info.tone === "draft" ? t.dim
       : info.tone === "fail" ? t.ansi1
@@ -267,13 +267,13 @@ export class PullRequests {
       pending: [t.blocked ?? t.ansi3, (t.blocked ?? t.ansi3) + "1c"],
     };
 
-    return h_flex().id(`${idPrefix}-row-${i}`).h(ROW_H).flex_none().pl(10).pr(8).gap(7).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`${idPrefix}-row-${i}`).h(ROW_H).flex_none().pl(indent ?? 10).pr(8).gap(7).items_center().rounded(6).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => this.openPr(pr, cx))
       .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.menu(pr, e); })
-      .child(div().size(8).flex_none().rounded(4).bg(dotColor))
+      .child(div().size(indent == null ? 8 : 13).flex_none().flex().items_center().justify_center().child(div().size(8).rounded(4).bg(dotColor)))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(5).items_center()
           .child(div().flex_none().text_size(11).font_semibold().text_color(dotColor).child(`#${pr.number}`))
@@ -291,11 +291,13 @@ export class PullRequests {
           .child(div().flex_none().text_size(10).text_color(t.dim).child(ago(toEpochSeconds(pr.updatedAt))))));
   }
 
-  renderBody(t, filterText, idPrefix, cx) {
+  // indent: where the rows start (the sidebar lines them up under its section icons).
+  renderBody(t, filterText, idPrefix, cx, indent = null) {
+    const text = (pl) => div().pl(indent == null ? pl : indent + 4).pr(8).py(4).text_size(11);
     const shown = this.filtered(filterText);
     return v_flex().w_full().pb(6)
-      .when(this.loading && !this.loaded, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading pull requests…")))
-      .when(Boolean(this.error), (e) => e.child(v_flex().px(12).py(6).gap(6)
+      .when(this.loading && !this.loaded, (e) => e.child(text(14).text_color(t.dim).child("Loading pull requests…")))
+      .when(Boolean(this.error), (e) => e.child(v_flex().pl(indent == null ? 12 : indent + 4).pr(12).py(6).gap(6)
         .child(div().text_size(11).text_color(t.ansi1).child(this.error))
         .child(h_flex().gap(6).items_center()
           .child(div().id(`${idPrefix}-retry`).px(8).py(3).rounded(5).border_1().border_color(t.border).bg(t.raised)
@@ -304,10 +306,10 @@ export class PullRequests {
             .on_click((_e, cx) => this.reload(cx, { force: true }))
             .child("Retry")))))
       .when(this.loaded && !this.error && this.list.length === 0, (e) =>
-        e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No open pull requests")))
+        e.child(text(22).text_color(t.muted).child("No open pull requests")))
       .when(this.loaded && !this.error && this.list.length > 0, (e) => e
-        .child(this.renderQuickFilter(t, idPrefix, cx))
-        .when(shown.length === 0, (el) => el.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No matching pull requests")))
-        .children(shown.map((pr, i) => this.renderRow(pr, i, t, idPrefix, cx))));
+        .child(this.renderQuickFilter(t, idPrefix, cx, indent))
+        .when(shown.length === 0, (el) => el.child(text(22).text_color(t.muted).child("No matching pull requests")))
+        .children(shown.map((pr, i) => this.renderRow(pr, i, t, idPrefix, cx, indent))));
   }
 }

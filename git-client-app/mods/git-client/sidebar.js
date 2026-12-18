@@ -12,6 +12,9 @@ import { sectionHeader, remoteGroupHeader } from "./ui.js";
 import { isBranchPicked, selectedBranches } from "./selection.js";
 
 const ROW = 26, SUB_ROW = 40, SHOWN = 200;
+// Rows start under the section header's icon (scroll px 4 + header px 8 + chevron 14 + gap 6 = 32):
+// their content is indented past the chevron. Local rows keep their check box under the chevron.
+const INDENT = 28;
 const SIDEBAR_OPEN_KEY = "git-client.sidebarOpen";
 const DEFAULT_OPEN = { local: true, remote: true, prs: false, stash: true, submodules: true, tags: false, remotes: false, worktrees: false };
 
@@ -178,7 +181,7 @@ export class Sidebar {
     const h = this.host.history;
     const checked = isBranchPicked(branches.picked, "remote", b.name);
     const highlighted = h.highlightHash === b.hash;
-    return h_flex().id(`gsb-r-${i}`).h(ROW).flex_none().pl(8).pr(6).gap(5).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`gsb-r-${i}`).h(ROW).flex_none().pl(INDENT).pr(6).gap(5).items_center().rounded(6).cursor_pointer()
       .when(checked, (e) => e.bg(t.accent + "22"))
       .when(!checked && highlighted, (e) => e.bg(t.selected))
       .hover((s) => s.bg(t.hover))
@@ -202,7 +205,7 @@ export class Sidebar {
         .child(div().size(12).rounded(3).border_1().border_color(checked ? t.accent : t.input)
           .when(checked, (el) => el.bg(t.accent)).flex().items_center().justify_center()
           .when(checked, (el) => el.child(svg(icon("check")).size(8).text_color(t.accent_foreground)))))
-      .child(svg(icon("cloud")).size(12).flex_none().text_color(t.muted))
+      .child(svg(icon("branch")).size(12).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(b.branch))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(b.time)));
   }
@@ -238,7 +241,7 @@ export class Sidebar {
       ready ? `Click to open ${s.path}. Right-click for actions.` : `Uninitialized submodule (${s.path}). Click or right-click to initialize.`,
     ].filter(Boolean).join(" · ");
 
-    return h_flex().id(`gsb-sm-${i}`).h(SUB_ROW).flex_none().pl(10).pr(6).gap(7).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`gsb-sm-${i}`).h(SUB_ROW).flex_none().pl(INDENT).pr(6).gap(7).items_center().rounded(6).cursor_pointer()
       .hover((st) => st.bg(t.hover))
       .tooltip(rowTip)
       .on_hover((on, cx) => { const next = on ? key : this.hover === key ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
@@ -248,7 +251,7 @@ export class Sidebar {
         else subs.menu(s, this.press);
       })
       .on_mouse_down("right", (ev, cx) => { cx.stop_propagation(); subs.menu(s, ev); })
-      .child(div().size(8).flex_none().rounded(4).bg(dotColor))
+      .child(div().size(13).flex_none().flex().items_center().justify_center().child(div().size(8).rounded(4).bg(dotColor)))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(12).child(s.path)))
@@ -314,7 +317,7 @@ export class Sidebar {
           ],
         }))
         .when(this.open.local, (el) => el.child(v_flex().w_full().pb(6)
-          .when(!d && !branches.error, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading…")))
+          .when(!d && !branches.error, (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.dim).child("Loading…")))
           .children(local.slice(0, SHOWN).map((b, i) => this.localRow(b, i, t, ctx, branches)))
           .children(branches.more(local.length, t))))
         // Remote branches
@@ -324,7 +327,7 @@ export class Sidebar {
             const rows = [];
             if (b.remote !== lastRemote) {
               lastRemote = b.remote;
-              rows.push(remoteGroupHeader(t, b.remote, h.remoteProviders?.get?.(b.remote)));
+              rows.push(remoteGroupHeader(t, b.remote, h.remoteProviders?.get?.(b.remote), INDENT));
             }
             rows.push(this.remoteRow(b, i, t, ctx, branches));
             return rows;
@@ -339,16 +342,16 @@ export class Sidebar {
             ],
             onToggle: (next, cx) => { if (next) prs.ensureLoaded(cx); },
           }))
-          .when(this.open.prs, (s) => s.child(prs.renderBody(t, this.text, "gsb-pr", cx))))
+          .when(this.open.prs, (s) => s.child(prs.renderBody(t, this.text, "gsb-pr", cx, INDENT))))
         // Stashes
         .child(this.sectionHeader("stash", "stash", "Stash", stashes.length, t, {
           actions: (h.files?.length ?? 0) > 0 ? [this.smallButton("gsb-new-stash", "plus", "New stash…", (cx) => stash.run({ type: "stash" }, cx), t)] : [],
         }))
         .when(this.open.stash, (el) => el.child(v_flex().w_full().pb(6)
-          .when(stashes.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No stashes")))
+          .when(stashes.length === 0, (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.muted).child("No stashes")))
           .children(stashes.map((s) => {
             const on = this.host.inspector === "stash" && stash.sel?.hash === s.hash;
-            return h_flex().id(`gsb-st-${s.hash}`).h(ROW).flex_none().pl(14).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+            return h_flex().id(`gsb-st-${s.hash}`).h(ROW).flex_none().pl(INDENT).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
               .when(on, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
               .on_click((_e, cx) => { stash.pick(s, cx, { keepSelected: true }); this.host.openInspector("stash", cx); })
               .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); stash.menu(s, e); })
@@ -368,16 +371,16 @@ export class Sidebar {
           ],
         }))
         .when(this.open.submodules, (el) => el.child(v_flex().w_full().pb(6)
-          .when(!subs.list && !subs.error, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading…")))
-          .when(Boolean(subs.error), (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(subs.error)))
-          .when(subs.list && subList.length === 0, (e) => e.child(div().px(22).py(4).text_size(11).text_color(t.muted).child("No submodules")))
+          .when(!subs.list && !subs.error, (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.dim).child("Loading…")))
+          .when(Boolean(subs.error), (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.ansi1).child(subs.error)))
+          .when(subs.list && subList.length === 0, (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.muted).child("No submodules")))
           .children(subList.map((s, i) => this.submoduleRow(s, i, t, subs)))))
         // Tags (collapsed by default)
         .child(this.sectionHeader("tags", "tag", "Tags", tags.length, t, {
           actions: [this.smallButton("gsb-new-tag", "plus", "New tag at HEAD", () => branches.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)],
         }))
         .when(this.open.tags, (el) => el.child(v_flex().w_full().pb(6)
-          .children(tags.slice(0, SHOWN).map((b, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+          .children(tags.slice(0, SHOWN).map((b, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(INDENT).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => h.scrollToCommit(b.hash, b.name, cx))
             .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "tag", name: b.name }, e); })
@@ -390,7 +393,7 @@ export class Sidebar {
           actions: [this.smallButton("gsb-add-remote", "plus", "Add remote", () => branches.dialog({ type: "addRemote" }), t)],
         }))
         .when(this.open.remotes, (el) => el.child(v_flex().w_full().pb(6)
-          .children(remotes.map((r, i) => h_flex().id(`gsb-rm-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+          .children(remotes.map((r, i) => h_flex().id(`gsb-rm-${i}`).h(ROW).flex_none().pl(INDENT).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "remoteConfig", remote: r }, e); })
             .child(svg(icon("cloud")).size(12).flex_none().text_color(t.accent))
@@ -407,10 +410,10 @@ export class Sidebar {
           onToggle: (next, cx) => { if (next) branches.ensureWorktrees(cx); },
         }))
         .when(this.open.worktrees, (el) => el.child(v_flex().w_full().pb(6)
-          .when(branches.worktreesLoading, (e) => e.child(div().px(14).py(4).text_size(11).text_color(t.dim).child("Loading worktrees…")))
+          .when(branches.worktreesLoading, (e) => e.child(div().pl(INDENT + 4).pr(8).py(4).text_size(11).text_color(t.dim).child("Loading worktrees…")))
           .children(worktrees.map((w, i) => {
             const here = samePath(w.path, h.root);
-            return h_flex().id(`gsb-w-${i}`).h(ROW).flex_none().pl(16).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+            return h_flex().id(`gsb-w-${i}`).h(ROW).flex_none().pl(INDENT).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
               .hover((s) => s.bg(t.hover))
               .tooltip(w.path)
               // Left or right click: the menu (Open in the client, Open in a space, …). It opens at the spot of the press.
