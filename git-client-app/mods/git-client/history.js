@@ -13,14 +13,21 @@ import { READ, STATUS, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseF
 import { classifyRefresh, samePath, parseRemotes } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
+import { dialogSize } from "./ui.js";
 import { segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { clickCommit, orderCommits, stepIndex, visualReviewSelection } from "./selection.js";
 import { ensureAvatars, renderAvatar, sweepAvatars } from "./avatars.js";
 import { refsPopoverHeight } from "./refs-popover.js";
+import { hiddenColumns, columnsMenuHeight } from "./columns-menu.js";
+import { fileToolbar, fileEntries, statusIcon, viewAllFiles, TreeState } from "./filelist.js";
 
-const INITIAL_PAGE = 100, PAGE = 300, ROW_COMPACT = 24, ROW_FULL = 34, LANE_COMPACT = 12, LANE_FULL = 26, PAD = 6, PAD_FULL = 16, DIFF_ROW = 20;
+// ROW_FULL 27: 30 screen px at zoom 1.1 (rowPx rounds base × zoom).
+const INITIAL_PAGE = 100, PAGE = 300, ROW_COMPACT = 24, ROW_FULL = 27, LANE_COMPACT = 12, LANE_FULL = 26, PAD = 6, PAD_FULL = 14, DIFF_ROW = 20;
+// The compact graph column (Full style): small dots on narrow lanes, the avatars in their own column after it.
+const LANE_COLUMN = 12, PAD_COLUMN = 8, AVATAR_COL = 30;
 const graphStyle = () => (shared("git-client.graphStyle") === "compact" ? "compact" : "full");
+const compactGraphColumn = () => shared("git-client.compactGraph") === true;
 const avatarsEnabled = () => shared("git-client.avatars") !== false;
 const tint = (c, a) => (/^#[0-9a-f]{6}$/i.test(c ?? "") ? `${c}${a}` : c);
 const DETAILS_DEFAULT = 320, DETAILS_MIN = 120, LIST_MIN = 80;
@@ -43,7 +50,7 @@ const listsZoom = () => zoomedLists ??= (() => { try { const v = updates()?.app?
 const GRAPH_MIN = 56;
 // side: which way a drag widens it. Refs and Graph handles sit on their right edge, the others' on their left.
 const COLUMNS = { refs: { width: REFS_COL.DEFAULT, min: REFS_COL.MIN, max: REFS_COL.MAX, side: 1 },
-  graph: { width: null, min: 24, side: 1 }, date: { width: 62, min: 36, max: 240, side: -1 },
+  graph: { width: null, min: 24, side: 1 }, graphColumn: { width: null, min: 24, side: 1 }, date: { width: 62, min: 36, max: 240, side: -1 },
   author: { width: 120, min: 50, max: 400, side: -1 }, hash: { width: 66, min: 40, max: 200, side: -1 } };
 const withDefaults = (saved) => ({ ...Object.fromEntries(Object.entries(COLUMNS).map(([k, c]) => [k, c.width])), ...saved });
 // The column widths: git-client's own, else what git-graph saved (read once, as a first value).
@@ -385,18 +392,30 @@ export class History {
   clearSearch(cx) { this.search.set_value(""); this.applySearch(cx); }
 
   isFull() { return graphStyle() === "full"; }
-  showRefsCol() { return this.isFull() && this.wide && !this.filter; }
+  // Full style with the compact graph column: dots in the graph, avatars in a column of their own.
+  isColumn() { return this.isFull() && compactGraphColumn(); }
+  // The compact graph column keeps its own width: a Full graph is much wider.
+  graphKey() { return this.isColumn() ? "graphColumn" : "graph"; }
+  avatarWidth() { return this.isColumn() ? AVATAR_COL : 0; }
+  // Where a row's labels start: after the graph (and the avatar column).
+  // With no graph, the labels start at the row's left edge: hitLabel adds a gap before the first one.
+  leadWidth() { return this.graphShown() ? this.graphWidth() + this.avatarWidth() : -LABEL.GAP; }
+  // The header menu hides columns (git-client.hiddenColumns): refs, graph, author, message, date, hash.
+  shows(id) { return !hiddenColumns().includes(id); }
+  graphShown() { return this.shows("graph"); }
+  showRefsCol() { return this.isFull() && this.wide && !this.filter && this.shows("refs"); }
   refsWidth() { return this.showRefsCol() ? this.clampColumn("refs", this.cols.refs ?? REFS_COL.DEFAULT) : 0; }
-  laneStep() { return this.isFull() ? LANE_FULL : LANE_COMPACT; }
-  graphPad() { return this.isFull() ? PAD_FULL : PAD; }
+  laneStep() { return this.isColumn() ? LANE_COLUMN : this.isFull() ? LANE_FULL : LANE_COMPACT; }
+  graphPad() { return this.isColumn() ? PAD_COLUMN : this.isFull() ? PAD_FULL : PAD; }
 
   graphWidth() {
-    if (this.filter) return this.isFull() ? 40 : 18;
-    if (this.cols.graph) return this.clampColumn("graph", this.cols.graph);
-    const min = this.isFull() ? 80 : GRAPH_MIN;
+    if (this.filter) return this.isFull() && !this.isColumn() ? 40 : 18;
+    const gk = this.graphKey();
+    if (this.cols[gk]) return this.clampColumn(gk, this.cols[gk]);
+    const min = this.isColumn() ? 40 : this.isFull() ? 80 : GRAPH_MIN;
     return Math.min(Math.max(min, this.graphPad() * 2 + this.lanes * this.laneStep()), this.graphMax);
   }
-  trailing() { return this.wide ? ["date", "author", "hash"] : ["date"]; }
+  trailing() { return (this.wide ? ["date", "author", "hash"] : ["date"]).filter((k) => this.shows(k)); }
 
   clampColumn(key, w) {
     const { min, max = (this.width ?? Infinity) * 0.7 } = COLUMNS[key];
@@ -406,7 +425,7 @@ export class History {
   startDrag(key, e, cx) {
     cx.stop_propagation();
     if (e.click_count < 2) {
-      const from = key === "graph" ? this.graphWidth() : key === "refs" ? this.refsWidth() : this.cols[key];
+      const from = key === "graph" || key === "graphColumn" ? this.graphWidth() : key === "refs" ? this.refsWidth() : this.cols[key];
       this.drag = { key, x: e.position.x, from };
       return;
     }
@@ -481,7 +500,7 @@ export class History {
         return;
       }
     } else if (press?.count >= 2 && !mod) {
-      const hit = hitLabel(this.labels.get(key), press.x, this.graphWidth(), this.labelLimit());
+      const hit = hitLabel(this.labels.get(key), press.x, this.leadWidth(), this.labelLimit());
       if (hit) this.checkout(hit.part, cx);
       return;
     }
@@ -525,7 +544,7 @@ export class History {
       }
       if (refHit?.kind === "ref") hit = refHit;
     } else if (!this.showRefsCol()) {
-      hit = commit.uncommitted ? null : hitLabel(this.labels.get(key), x, this.graphWidth(), this.labelLimit());
+      hit = commit.uncommitted ? null : hitLabel(this.labels.get(key), x, this.leadWidth(), this.labelLimit());
     }
     const target = commit.uncommitted ? { kind: "uncommitted", commit: brief(commit) }
       : hit && hit.part.kind !== "head" ? { kind: hit.part.kind, name: hit.part.name, commit: brief(commit) }
@@ -628,7 +647,7 @@ export class History {
     const git = (args) => exec("git", [...READ, ...args], { cwd: this.root, on: this.on });
     const key = `${this.on}\0${this.root}\0compare\0${base}\0${target}`, known = this.commitDetails.get(key);
     const autoOpen = (details, c, doNotify) => {
-      if (this.host.isWide() && details.files?.length && !this.diff) {
+      if (this.autoDiff() && details.files?.length && !this.diff) {
         const file = (preferPath && details.files.find((f) => f.path === preferPath)) ?? details.files[0];
         this.openCompareDiff(base, target, file, c, { notify: doNotify });
       }
@@ -658,7 +677,19 @@ export class History {
     });
   }
 
-  openCompareDiff(base, target, file, cx, { notify = true } = {}) {
+  // The inspector in the right column (vertical): its diffs open in a window, on a click on a file.
+  vertical() { return Boolean(this.host.isWide?.() && this.host.inspectorRight?.()); }
+  // The wide inspector at the bottom shows the first file's diff at once.
+  autoDiff() { return this.host.isWide() && !this.vertical(); }
+
+  // The diff of one file in a window over the panel (the vertical inspector's click on a file).
+  popupDiff(path, rows) {
+    const side = this.compare ? `${this.compare.base.slice(0, 8)}..${this.compare.target.slice(0, 8)}` : (this.selected ?? "").slice(0, 8);
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
+      props: { role: "diff", title: path, side, rows, sides: this.diffSides() } });
+  }
+
+  openCompareDiff(base, target, file, cx, { notify = true, popup = false } = {}) {
     this.diff = { path: file.path, rows: null, width: 300 };
     this.detailsDiffView.setRows([]);
     const ws = ignoreWhitespace();
@@ -672,6 +703,7 @@ export class History {
       if (this.compare?.base === base && this.compare?.target === target && this.diff?.path === file.path) {
         this.diff = { path: file.path, rows, width: Math.max(300, ...rows.map((r) => r.text.length * 6.6 + 60)) };
         this.detailsDiffView.setRows(rows);
+        if (popup) this.popupDiff(file.path, rows);
       }
       cx.notify();
     });
@@ -744,7 +776,7 @@ export class History {
     const key = `${this.on}\0${this.root}\0${hash}`, known = !commit.uncommitted && this.commitDetails.get(key);
     if (known) {
       this.details = known;
-      if (this.host.isWide() && known.files?.length && !this.diff) this.openDiff(commit, known.files[0], cx);
+      if (this.autoDiff() && known.files?.length && !this.diff) this.openDiff(commit, known.files[0], cx);
       return;
     }
     cx.spawn(async (cx) => {
@@ -765,14 +797,14 @@ export class History {
         }
         if (this.selected === hash) {
           this.details = details;
-          if (this.host.isWide() && details.files?.length && !this.diff) this.openDiff(commit, details.files[0], cx);
+          if (this.autoDiff() && details.files?.length && !this.diff) this.openDiff(commit, details.files[0], cx);
         }
       } catch (e) { if (this.selected === hash) this.details = { error: String(e?.message ?? e) }; }
       cx.notify();
     });
   }
 
-  openDiff(commit, file, cx, { notify = true } = {}) {
+  openDiff(commit, file, cx, { notify = true, popup = false } = {}) {
     this.diff = { path: file.path, rows: null, width: 300 };
     this.detailsDiffView.setRows([]);
     const hash = commit.hash, ws = ignoreWhitespace();
@@ -792,6 +824,7 @@ export class History {
       if (this.selected === hash && this.diff?.path === file.path) {
         this.diff = { path: file.path, rows, width: Math.max(300, ...rows.map((r) => r.text.length * 6.6 + 60)) };
         this.detailsDiffView.setRows(rows);
+        if (popup) this.popupDiff(file.path, rows);
       }
       cx.notify();
     });
@@ -815,7 +848,7 @@ export class History {
     const cell = div().relative().flex_none().w(refsW).h(rowH).overflow_hidden()
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)));
     if (!layout) return cell;
-    const { primary, text, icons, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX } = layout;
+    const { primary, text, lead, trail, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX } = layout;
     const current = primary.kind === "branch" && primary.head;
     const edge = primary.kind === "tag" ? t.ansi3 : primary.kind === "head" ? t.accent : color;
     const fg = current || primary.kind === "head" ? t.background : primary.kind === "tag" ? t.ansi3 : t.foreground;
@@ -823,8 +856,10 @@ export class History {
     const pill = h_flex().absolute().left(pillX).top(top).w(pillW).h(20).px(5).gap(4).items_center().rounded(4)
       .border_1().border_color(current || primary.kind === "head" ? edge : tint(edge, "88")).overflow_hidden()
       .bg(current || primary.kind === "head" ? edge : tint(edge, "28"))
-      .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(REFS_COL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(text))
-      .children(icons.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
+      // The UI font (proportional): narrower than the terminal's monospace one.
+      .when(Boolean(lead), (e) => e.child(svg(icon(lead)).size(10).flex_none().text_color(fg)))
+      .child(div().flex_1().min_w(0).truncate().text_size(REFS_COL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(text))
+      .children(trail.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
     const connY = Math.round(rowH / 2), connW = Math.max(0, refsW - connectorStartX);
     return cell
       .when(connW > 0, (e) => e.child(div().absolute().left(connectorStartX).top(connY).w(connW).h(1).bg(tint(edge, "66"))))
@@ -832,7 +867,7 @@ export class History {
       .when(Boolean(badgeText), (e) => e.child(
         h_flex().absolute().left(badgeX).top(top).w(badgeW).h(20).items_center().justify_center().rounded(4)
           .bg(tint(edge, "24")).border_1().border_color(tint(edge, "66"))
-          .font_family(mono).text_size(10).font_semibold().text_color(t.foreground).child(badgeText)));
+          .text_size(10).font_semibold().text_color(t.foreground).child(badgeText)));
   }
 
   graphCell(row, commit, colors, t, width, marker = null, opts = {}) {
@@ -840,7 +875,8 @@ export class History {
     const x = (lane) => pad + lane * step + step / 2, y = (v) => v * rowH, paths = new Map();
     // Elements are scaled by the zoom; before Herdr 0.1.12 a list's paint_path wasn't, so the lines scale to match the dots.
     const z = this.pathScale(), px = (lane) => x(lane) * z, py = (v) => y(v) * z;
-    const strokeW = (full ? 2 : 1.5) * z, rBase = 6 * z;
+    const column = full && this.isColumn();
+    const strokeW = (full && !column ? 2 : 1.5) * z, rBase = (column ? 4 : 6) * z;
     // One stroked path per color: a row is a handful of paints, however many lanes cross it.
     for (const [a, ya, b, yb, c, dashed] of row.segments) {
       const color = dashed ? t.dim : colors[(c ?? 0) % colors.length], key = `${color}${dashed ? "-" : ""}`;
@@ -876,7 +912,8 @@ export class History {
     let ribbonEl = null;
     if (!flat && !commit.uncommitted) {
       const rx0 = px(row.lane), rx1 = width * z;
-      const ry0 = (isSelected ? 0 : (rowH - 24) / 2) * z, ry1 = (isSelected ? rowH : (rowH + 24) / 2) * z;
+      const band = Math.min(rowH - 4, column ? 20 : 22);
+      const ry0 = (isSelected ? 0 : (rowH - band) / 2) * z, ry1 = (isSelected ? rowH : (rowH + band) / 2) * z;
       if (rx1 > rx0) {
         const rp = PathBuilder.fill().add_polygon([[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]], true).build();
         const bg = Background.linear_gradient(90, tint(color, isSelected ? "58" : "24"), tint(color, isSelected ? "2c" : "0c"));
@@ -886,7 +923,7 @@ export class History {
 
     let nodeEl;
     if (commit.uncommitted) {
-      const ncx = cx0 * z, ncy = cy0 * z, rad = 11 * z, k = rad * 0.5523;
+      const r0 = column ? 5 : 9, ncx = cx0 * z, ncy = cy0 * z, rad = r0 * z, k = rad * 0.5523;
       const circle = PathBuilder.stroke(1.5 * z).dash_array([3 * z, 2.5 * z])
         .move_to(ncx, ncy - rad)
         .cubic_bezier_to(ncx + rad, ncy, ncx + k, ncy - rad, ncx + rad, ncy - k)
@@ -895,25 +932,30 @@ export class History {
         .cubic_bezier_to(ncx, ncy - rad, ncx - rad, ncy - k, ncx - k, ncy - rad)
         .close().build();
       nodeEl = [
-        div().absolute().left(cx0 - 11).top(cy0 - 11).size(22).rounded(11).bg(t.background),
+        div().absolute().left(cx0 - r0).top(cy0 - r0).size(r0 * 2).rounded(r0).bg(t.background),
         window.paint_path(circle, t.muted).absolute().top(0).left(0).size_full(),
-        div().absolute().left(cx0 - 11).top(cy0 - 11).size(22).flex().items_center().justify_center()
-          .child(svg(icon("changes")).size(12).text_color(t.muted)),
-      ];
+        column ? null : div().absolute().left(cx0 - r0).top(cy0 - r0).size(r0 * 2).flex().items_center().justify_center()
+          .child(svg(icon("changes")).size(10).text_color(t.muted)),
+      ].filter(Boolean);
+    } else if (column) {
+      // A dot, as in the classic graph; HEAD is a ring. The avatar has a column of its own.
+      nodeEl = [commit.head
+        ? div().absolute().left(cx0 - 5.5).top(cy0 - 5.5).size(11).rounded(5.5).bg(t.background).border(2).border_color(color)
+        : div().absolute().left(cx0 - 4.5).top(cy0 - 4.5).size(9).rounded(4.5).bg(color)];
     } else {
       const isMerge = commit.parents.length > 1;
       const avatars = avatarsEnabled();
       nodeEl = [
-        commit.head ? div().absolute().left(cx0 - 14).top(cy0 - 14).size(28).rounded(14).bg(tint(color, "24")).border(1.5).border_color(tint(color, "99")) : null,
-        div().absolute().left(cx0 - 12).top(cy0 - 12).size(24).rounded(12).bg(t.background).border(2).border_color(color)
+        commit.head ? div().absolute().left(cx0 - 12).top(cy0 - 12).size(24).rounded(12).bg(tint(color, "24")).border(1.5).border_color(tint(color, "99")) : null,
+        div().absolute().left(cx0 - 10).top(cy0 - 10).size(20).rounded(10).bg(t.background).border(2).border_color(color)
           .flex().items_center().justify_center().overflow_hidden()
-          .child(renderAvatar(commit.author, commit.email, t, 20, avatars)),
-        isMerge ? div().absolute().left(cx0 + 4).top(cy0 + 4).size(10).rounded(5).bg(color).border_1().border_color(t.background)
+          .child(renderAvatar(commit.author, commit.email, t, 16, avatars)),
+        isMerge ? div().absolute().left(cx0 + 3).top(cy0 + 3).size(9).rounded(4.5).bg(color).border_1().border_color(t.background)
           .flex().items_center().justify_center().child(svg(icon("merge")).size(6).text_color(t.background)) : null,
       ].filter(Boolean);
     }
 
-    const connW = hasRefs && this.showRefsCol() ? Math.max(0, Math.round(cx0 - 12)) : 0;
+    const connW = hasRefs && this.showRefsCol() ? Math.max(0, Math.round(cx0 - (column ? 5 : 10))) : 0;
     return div().relative().flex_none().w(width).h(rowH).overflow_hidden()
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
       .when(Boolean(ribbonEl), (e) => e.child(ribbonEl))
@@ -923,6 +965,15 @@ export class History {
       .child(div().absolute().right(0).top(0).bottom(0).w(isSelected ? 2 : 1).bg(isSelected ? color : t.border));
   }
 
+  // The avatar column of the compact graph column: the author's picture in a ring of the lane's color.
+  avatarCell(commit, color, t) {
+    const rowH = this.rowH(), cell = div().relative().flex_none().w(AVATAR_COL).h(rowH).flex().items_center().justify_center();
+    if (commit.uncommitted) return cell;
+    return cell.child(div().size(22).flex_none().rounded(11).bg(t.background).border(2).border_color(color)
+      .flex().items_center().justify_center().overflow_hidden()
+      .child(renderAvatar(commit.author, commit.email, t, 18, avatarsEnabled())));
+  }
+
   label(label, color, t, mono) {
     const current = label.kind === "branch" && label.head;
     const edge = label.kind === "tag" ? t.ansi3 : label.kind === "head" ? t.accent : color;
@@ -930,11 +981,12 @@ export class History {
       .when(current, (e) => e.bg(color)).when(label.kind === "head", (e) => e.bg(t.accent))
       .children(label.parts.map((part, i) => {
         const fg = current || part.kind === "head" ? t.background : part.kind === "tag" ? t.ansi3 : i > 0 ? t.muted : t.foreground;
-        const glyph = part.kind === "branch" ? (part.head ? "check" : "branch") : part.kind === "tag" ? "tag" : (part.provider ?? "cloud");
+        // [lead] text [trail]: a laptop for the local branch, the provider's icon for its remote (no "origin/" text).
         return h_flex().w(part.width).h_full().flex_none().px(LABEL.PAD).gap(3).items_center().overflow_hidden()
           .when(i > 0, (e) => e.border_l(1).border_color(edge).bg(current ? t.background + "33" : edge + "1f"))
-          .when(Boolean(part.icon), (e) => e.child(svg(icon(glyph)).size(10).flex_none().text_color(fg)))
-          .child(div().font_family(mono).text_size(LABEL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(part.text));
+          .when(Boolean(part.lead), (e) => e.child(svg(icon(part.lead)).size(10).flex_none().text_color(fg)))
+          .when(Boolean(part.text), (e) => e.child(div().flex_none().text_size(LABEL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(part.text)))
+          .children((part.trail ?? []).map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
       }));
   }
 
@@ -948,22 +1000,25 @@ export class History {
     const isHighlighted = !isSelected && this.highlightHash === commit.hash;
     const marker = isBase ? t.ansi1 : isTarget ? t.ansi2 : null;
     const labels = this.labels.get(commit.hash) ?? [];
-    const graphEl = this.graphCell(row, commit, colors, t, width, showRefs ? null : marker, {
+    const graphEl = this.graphShown() ? this.graphCell(row, commit, colors, t, width, showRefs ? null : marker, {
       hasRefs: labels.length > 0, isSelected, flat: Boolean(this.filter),
-    });
-    const leading = showRefs
-      ? h_flex().flex_none().gap(0).items_center().child(this.refsCell(labels, color, t, mono, refsW, marker)).child(graphEl)
+    }) : null;
+    const graphPart = !graphEl ? null : this.isColumn()
+      ? h_flex().flex_none().gap(0).items_center().child(graphEl).child(this.avatarCell(commit, commit.uncommitted ? t.dim : color, t))
       : graphEl;
+    const leading = showRefs
+      ? h_flex().flex_none().gap(0).items_center().child(this.refsCell(labels, color, t, mono, refsW, marker)).when(Boolean(graphPart), (e) => e.child(graphPart))
+      : graphPart;
     return h_flex().id(`c-${commit.hash}`).w_full().h(this.rowH()).flex_none().pr(10).gap(LABEL.GAP).items_center().overflow_hidden()
       .when(commit.head && !isSelected && !isHighlighted, (e) => e.bg(tint(color, "14")))
       .when(isHighlighted, (e) => e.bg(t.accent + "20"))
       .when(isSelected, (e) => e.bg(full && !commit.uncommitted ? tint(color, "22") : t.selected)).hover((s) => s.bg(t.hover))
-      .child(leading)
+      .when(Boolean(leading), (e) => e.child(leading))
       // Labels and description clip together, so many labels never push the fixed columns out.
       // Badges sit after subject so label x-offsets (measured from graphWidth) stay exact.
       .child(h_flex().flex_1().min_w(0).h_full().gap(LABEL.GAP).items_center().overflow_hidden()
         .when(!showRefs, (e) => e.children(labels.map((l) => this.label(l, color, t, mono))))
-        .child(div().flex_1().min_w(0).truncate().text_color(fg).when(commit.head, (e) => e.font_semibold()).child(commit.subject))
+        .when(this.shows("message"), (e) => e.child(div().flex_1().min_w(0).truncate().text_color(fg).when(commit.head, (e) => e.font_semibold()).child(commit.subject)))
         .when(isBase || isTarget, (e) => {
           const badgeColor = isBase ? t.ansi1 : t.ansi2;
           return e.child(h_flex().flex_none().h(16).px(5).items_center().rounded(4)
@@ -1040,18 +1095,33 @@ export class History {
       .child(div().w(1).h_full().when(this.drag?.key === key, (e) => e.bg(t.accent)))
       .hover((s) => s.bg(t.border));
     const showRefs = this.showRefsCol(), refsW = this.refsWidth();
+    const avatarHead = this.isColumn()
+      ? div().w(AVATAR_COL).flex_none().h_full().flex().items_center().justify_center().child(svg(icon("user")).size(12).text_color(t.muted))
+      : null;
+    const graphHead = !this.graphShown() ? null : avatarHead
+      ? h_flex().flex_none().h_full().items_center().child(head(this.filter ? "" : "Graph", width).pl(this.graphPad())).child(avatarHead)
+      : head(this.filter ? "" : "Graph", width).pl(this.graphPad());
     const leading = showRefs
       ? h_flex().relative().flex_none().h_full().items_center()
           .child(head("Refs", refsW).pl(REFS_COL.PAD_L))
-          .child(head("Graph", width).pl(this.graphPad()))
+          .when(Boolean(graphHead), (e) => e.child(graphHead))
           .child(div().id("gc-col-refs").absolute().left(refsW - 4).top(0).bottom(0).w(8).flex().justify_center().cursor_col_resize()
             .on_mouse_down("left", (e, cx) => this.startDrag("refs", e, cx))
             .child(div().w(1).h_full().bg(this.drag?.key === "refs" ? t.accent : t.border))
             .hover((s) => s.bg(t.border)))
-      : head(this.filter ? "" : "Graph", width).pl(this.graphPad());
-    return h_flex().h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).font_semibold().text_color(t.muted)
-      .child(leading).when(!this.filter, (e) => e.child(handle("graph"))).child(div().flex_1().min_w(0).child("Description"))
+      : graphHead;
+    // The rows' gap after their leading cells: the graph's resize handle, or a plain gap without a graph.
+    const gap = !leading ? null : this.graphShown() && !this.filter ? handle(this.graphKey()) : div().w(LABEL.GAP).flex_none();
+    return h_flex().id("gc-col-head").h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).font_semibold().text_color(t.muted)
+      // A right-click on the header: the menu that shows or hides the columns and the compact graph column.
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.columnsMenu(e); })
+      .when(Boolean(leading), (e) => e.child(leading)).when(Boolean(gap), (e) => e.child(gap))
+      .child(div().flex_1().min_w(0).child(this.shows("message") ? "Description" : ""))
       .children(this.trailing().flatMap((k) => [handle(k), head(titles[k], this.cols[k]).when(k === "date", (e) => e.text_right())]));
+  }
+
+  columnsMenu(e) {
+    openOverlay({ mod: "git-client", kind: "popup", at: atEvent(e), width: 230, height: columnsMenuHeight(), props: { role: "columns" } });
   }
 
   scheduleScrollCheck(cx) {
@@ -1104,6 +1174,54 @@ export class History {
         .child(div().flex_none().font_family(mono).text_size(11).text_color(t.accent).child(hash.slice(0, 8)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(c?.subject ?? "Commit")))
       .when(Boolean(c?.author), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(`${c.author} · ${ago(c.time)}`)));
+  }
+
+  // One changed file of the vertical inspector: its icon (pencil, plus, minus), then folder and name
+  // (Path) or the name indented (Tree). An unchanged file (View all files) is dimmed.
+  commitFileRow(f, idPrefix, activePath, onPick, t, onMenu, { tree = false, depth = 0 } = {}) {
+    const parts = f.path.split("/"), name = parts.pop(), on = activePath === f.path, dim = Boolean(f.unchanged);
+    return h_flex().id(`${idPrefix}-${f.path}`).h(24).flex_none().pl(6 + (tree ? depth * 14 + 19 : 0)).pr(6).gap(7).items_center().rounded(6).cursor_pointer()
+      .when(on, (s) => s.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => onPick(f, cx))
+      .when(Boolean(onMenu), (e) => e.on_mouse_down("right", (ev, cx) => { cx.stop_propagation(); onMenu(f, ev); }))
+      .child(dim ? div().size(12).flex_none() : statusIcon(t, f.status))
+      .child(h_flex().flex_1().min_w(0)
+        .when(!tree && parts.length > 0, (e) => e.child(div().flex_none().max_w_full().text_color(t.dim).truncate().child(parts.join("/") + "/")))
+        .child(div().min_w(0).truncate().text_color(dim ? t.muted : t.foreground).child(name)))
+      .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+      .when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
+  }
+
+  // View all files: every path of the commit's tree, read once per commit.
+  loadAllFiles(hash, cx) {
+    if (this.allFiles?.hash === hash || this.allFilesLoading === hash) return;
+    this.allFilesLoading = hash;
+    const root = this.root, on = this.on;
+    cx.spawn(async (cx) => {
+      const r = await exec("git", [...READ, "ls-tree", "-r", "--name-only", "-z", hash], { cwd: root, on }).catch(() => null);
+      if (this.allFilesLoading === hash) {
+        this.allFilesLoading = null;
+        this.allFiles = { hash, paths: r?.code === 0 ? r.stdout.split("\0").filter(Boolean).slice(0, 50000) : [], error: r?.code === 0 ? null : (r?.stderr?.trim() || "git ls-tree failed") };
+      }
+      cx.notify();
+    });
+  }
+
+  // A file the commit didn't change (View all files): its text at that commit, in the diff window.
+  openPlainFile(commit, file, cx) {
+    this.diff = { path: file.path, rows: null, width: 300 };
+    const hash = commit.hash;
+    cx.spawn(async (cx) => {
+      const r = await exec("git", [...READ, "show", `${hash}:${file.path}`], { cwd: this.root, on: this.on }).catch(() => null);
+      const text = r?.code === 0 ? r.stdout : null;
+      const rows = text === null || text.includes("\0") ? [{ kind: "", text: "Binary or unreadable file" }]
+        : text.replace(/\n$/, "").split("\n").slice(0, 5000).map((l, i) => ({ kind: " ", number: i + 1, text: (l.length > 2000 ? l.slice(0, 2000) + "…" : l) || " " }));
+      if (this.selected === hash && this.diff?.path === file.path) {
+        openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(), props: { role: "diff", title: file.path, side: `${hash.slice(0, 8)} · unchanged`, rows } });
+      }
+      cx.notify();
+    });
+    cx.notify();
   }
 
   compareFileRows(files, idPrefix, activePath, onPick, t, onMenu = null) {
@@ -1260,6 +1378,7 @@ export class History {
         cx.spawn(async (cx) => { await ch.loadDiff(cx, seq, true); cx.notify(); });
       }
     }
+    if (this.vertical() && viewAllFiles() && this.selected && this.selected !== UNCOMMITTED && this.root) this.loadAllFiles(this.selected, cx);
     const savedCols = savedColumns(), seen = JSON.stringify(savedCols ?? null);
     if (!this.drag && seen !== this.seenCols) { this.seenCols = seen; this.cols = withDefaults(savedCols ?? undefined); }
     const savedH = savedDetailsHeight();
@@ -1326,7 +1445,7 @@ export class History {
           .when(Boolean(d && !d.error), (el) => {
             const { base, target } = this.compare;
             return el
-              .children(this.compareFileRows(d.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openCompareDiff(base, target, f, cx), t, (f, e) => this.commitFileMenu(target, f, e)))
+              .children(this.compareFileRows(d.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openCompareDiff(base, target, f, cx, { popup: this.vertical() }), t, (f, e) => this.commitFileMenu(target, f, e)))
               .when(d.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`)));
           }))
       : v_flex().id("gcw-details-left").size_full().min_h(0).border_r(1).border_color(t.border)
@@ -1353,6 +1472,11 @@ export class History {
             .children(this.compareFileRows(d.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openDiff(commit, f, cx), t, !commit.uncommitted ? (f, e) => this.commitFileMenu(commit.hash, f, e) : null))
             .when(d.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`)))));
 
+    // Vertical: no diff beside the files (a click on a file opens it in a window); a commit shows its message on top.
+    if (this.vertical()) {
+      return div().id("gc-commit-wide").flex_1().min_h(0).w_full()
+        .child(this.compare ? leftBody.border_r(0) : this.detailsPaneVertical(commit, t, mono));
+    }
     const diffSides = this.diffSides();
     const sideLabel = this.compare ? `${this.compare.base.slice(0, 8)}..${this.compare.target.slice(0, 8)}` : commit.hash.slice(0, 8);
     const ws = ignoreWhitespace();
@@ -1369,16 +1493,69 @@ export class History {
         .child(h_flex().flex_none().h(24).p(2).gap(2).rounded(6).border_1().border_color(t.border).child(seg("unified", "Unified")).child(seg("split", "Split")))
         .when(Boolean(this.diff?.rows?.length), (e) => e.child(h_flex().id("gcw-cd-expand").size(22).flex_none().items_center().justify_center().rounded(5).cursor_pointer()
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open diff in a wide dialog")
-          .on_click(() => openOverlay({ mod: "git-client", kind: "dialog", width: 1100, height: 720,
+          .on_click(() => openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
             props: { role: "diff", title: this.diff.path, side: sideLabel, rows: this.diff.rows, sides: diffSides } }))
           .child(svg(icon("expand")).size(13)))))
       .child(this.detailsDiffView.render({ empty: this.diff && !this.diff.rows ? "Loading diff…" : "Select a file to view its diff", sides: diffSides }));
 
     return div().id("gc-commit-wide").flex_1().min_h(0).w_full().child(
-      h_resizable(this.detailsSplitId).size_full()
-        .on_resize((sizes) => this.host.saveInspectorLeftWidth(sizes?.[0]))
-        .child(resizable_panel().size(this.host.inspectorLeftWidth()).size_range(240, 580).child(leftBody))
-        .child(resizable_panel().size_range(260).child(rightDiff)));
+      this.host.inspectorSplit(this.detailsSplitId, leftBody, rightDiff, t));
+  }
+
+  // The vertical inspector's commit: its message in a box on top, then the author, the parents
+  // and the changed files. A click on a file opens its diff in a window (popupDiff).
+  detailsPaneVertical(commit, t, mono) {
+    const d = this.details, ok = Boolean(d && !d.error);
+    const body = ok ? d.message.split("\n").slice(1).join("\n").trim() : "";
+    const msgH = Number(shared("git-client.commitMessageHeight"));
+    const message = v_flex().size_full().min_h(0).p(10)
+      .child(v_flex().id("gcv-message").size_full().min_h(0).overflow_y_scrollbar().px(12).py(10).gap(10)
+        .rounded(6).border_1().border_color(t.border).bg(t.background)
+        .child(div().text_size(15).text_color(t.foreground).child(commit.subject))
+        .when(Boolean(body), (e) => e.child(v_flex().gap(1).children(body.split("\n").map((line) => div().text_size(12).text_color(t.muted).child(line || " "))))));
+    const add = ok ? d.files.reduce((n, f) => n + f.add, 0) : 0, del = ok ? d.files.reduce((n, f) => n + f.del, 0) : 0;
+    // Direct child 0 holds the author and the summary, so file rows are direct children 1..N for scroll_to_item.
+    const header = v_flex().gap(12).pb(4)
+      .child(h_flex().gap(10).items_start()
+        .child(div().size(36).flex_none().rounded(18).overflow_hidden().child(renderAvatar(commit.author, commit.email, t, 36, avatarsEnabled())))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().truncate().text_size(13).text_color(t.foreground).child(commit.author))
+          .child(h_flex().gap(5).text_size(11.5).child(div().text_color(t.dim).child("authored")).child(div().text_color(t.muted).child(stamp(commit.time)))))
+        .child(v_flex().flex_none().items_end().gap(2).text_size(11.5)
+          .children(commit.parents.map((p, i) => h_flex().id(`gcv-parent-${i}`).gap(4).cursor_pointer().tooltip("Select the parent commit")
+            .on_click((_e, cx) => { const idx = this.index.get(p); if (idx === undefined) return; this.pick(this.commits[idx], cx); this.listScroll.scroll_to_item(idx, "center"); })
+            .child(div().text_color(t.dim).child("parent:"))
+            .child(div().font_family(mono).text_color(t.accent).hover((s) => s.text_color(t.foreground)).child(p.slice(0, 7)))))))
+      .when(Boolean(d?.error), (e) => e.child(div().text_size(11.5).text_color(t.ansi1).child(d.error)))
+      .when(!d, (e) => e.child(div().text_size(11.5).text_color(t.dim).child("Loading files…")))
+      .when(ok, (e) => e.child(h_flex().gap(6).items_center().text_size(11.5)
+        .child(svg(icon("pencil")).size(12).flex_none().text_color(t.blocked))
+        .child(div().text_color(t.muted).child(`${d.files.length + d.more} modified`))
+        .when(add > 0, (b) => b.child(div().text_color(t.ansi2).child(`+${add}`)))
+        .when(del > 0, (b) => b.child(div().text_color(t.ansi1).child(`−${del}`)))));
+    // View all files: the commit's whole tree, the changed files marked (read in sync()).
+    const all = viewAllFiles() && !commit.uncommitted, tree = this.fileTree ??= new TreeState();
+    let list = ok ? d.files : [];
+    if (ok && all && this.allFiles?.hash === commit.hash) {
+      const changed = new Map(d.files.map((f) => [f.path, f]));
+      list = [...this.allFiles.paths.map((p) => changed.get(p) ?? { path: p, status: "", unchanged: true, add: 0, del: 0 }),
+        ...d.files.filter((f) => f.status === "D" && !this.allFiles.paths.includes(f.path))];
+    }
+    const menu = !commit.uncommitted ? (f, ev) => this.commitFileMenu(commit.hash, f, ev) : null;
+    const pickFile = (f, cx) => (f.unchanged ? this.openPlainFile(commit, f, cx) : this.openDiff(commit, f, cx, { popup: true }));
+    const files = v_flex().id("gcv-files").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).px(10).pt(10).pb(8).gap(1)
+      .child(header)
+      .when(ok, (e) => e
+        .child(v_flex().pb(2).border_b(1).border_color(t.border).child(fileToolbar(t, "gvf-bar", { viewAll: commit.uncommitted ? null : all })))
+        .when(all && this.allFiles?.hash !== commit.hash, (b) => b.child(div().p(6).text_size(11.5).text_color(t.dim).child("Reading the files of the commit…")))
+        .when(all && this.allFiles?.hash === commit.hash && Boolean(this.allFiles.error), (b) => b.child(div().p(6).text_size(11.5).text_color(t.ansi1).child(this.allFiles.error)))
+        .children(fileEntries(list, { t, id: "gvf", row: (f, o) => this.commitFileRow(f, "gvf", this.diff?.path ?? null, pickFile, t, menu, o),
+          isOpen: (dir, marked) => tree.isOpen(dir, marked, all), toggle: (dir, open, cx) => { tree.toggle(dir, open); cx.notify(); } }))
+        .when(d.more > 0 && !all, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`))));
+    return v_resizable(`${this.detailsSplitId}-msg-${this.host.inspectorGen}`).size_full()
+      .on_resize((sizes) => { const h = Math.round(sizes?.[0] ?? 0); if (h >= 80) setShared("git-client.commitMessageHeight", h); })
+      .child(resizable_panel().size(Number.isFinite(msgH) && msgH >= 80 ? msgH : 220).size_range(80).child(message))
+      .child(resizable_panel().size_range(120).child(files));
   }
 
   branchNoticeBar(t) {

@@ -17,6 +17,18 @@
       ]
     },
     {
+      "id": "inspectorPosition",
+      "type": "enum",
+      "key": "git-client.inspectorPosition",
+      "default": "bottom",
+      "label": "Changed files panel",
+      "hint": "In a wide panel: the changed files, commit details and stash under the graph, or in a column at its right. On the right, a commit shows its message above its files, and a click on a file opens its diff in a window. The button in the panel's header switches it too. Right-click the grid header to show or hide columns.",
+      "options": [
+        { "value": "bottom", "label": "Bottom" },
+        { "value": "right", "label": "Right (vertical)" }
+      ]
+    },
+    {
       "id": "avatars",
       "type": "bool",
       "key": "git-client.avatars",

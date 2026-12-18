@@ -63,7 +63,7 @@ Top to bottom, in a panel of any width (the side panel is 368 px):
 - `execute.js`: runs an action; a HEAD and branch check before actions that move a branch; hunks with `git apply [--cached] [-R]` through a file (`act.js` writes it under `appHome()/data/git-client/` with `fs`) or `sh -c 'printf "%s" "$1" | git apply … -'` on another machine.
 - `ai.js`: `claude -p <prompt> --model <m> --no-session-persistence --tools ""` or `codex exec -m <m> --skip-git-repo-check --ephemeral -s read-only <prompt>`, on the machine of the repository, 120 s time limit.
 - `menu.js`, `dialog.js`, `lanes.js`: from Git Graph for Herdr.
-- Shared keys: `git-client.view`, `git-client.pull`, `git-client.prune`, `git-client.ai` (`provider`, `model`, `format`, `instructions`), `git-client.columns`, `git-client.changed`, `git-client.show`. First values from `changes-split.view` and `git-graph.columns`.
+- Shared keys: `git-client.view`, `git-client.pull`, `git-client.prune`, `git-client.ai` (`provider`, `model`, `format`, `instructions`), `git-client.columns`, `git-client.changed`, `git-client.show`, `git-client.hiddenColumns` (refs, graph, author, message, date, hash; the header menu of `columns-menu.js`), `git-client.compactGraph`, `git-client.inspectorPosition` (`bottom` | `right`), `git-client.inspectorWidth`, `git-client.inspectorTopHeight`, `git-client.commitMessageHeight`, `git-client.fileView` (`path` | `tree`), `git-client.fileSort` (`asc` | `desc`) and `git-client.viewAllFiles` (the file bar of `filelist.js`). First values from `changes-split.view` and `git-graph.columns`.
 - Icons: Lucide (ISC), in `icons/`.
 
 ## Watch out

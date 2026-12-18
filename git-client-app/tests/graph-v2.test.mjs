@@ -92,7 +92,9 @@ import {
   const lay = refsColumnLayout(labels, 160);
   assert.ok(lay);
   assert.equal(lay.text, "fix-e2e-tests");
-  assert.deepEqual(lay.icons, ["github", "branch"]);
+  // A local branch: no lead (not checked out), then a laptop (local) and the provider (its remote).
+  assert.equal(lay.lead, null);
+  assert.deepEqual(lay.trail, ["laptop", "github"]);
   assert.equal(lay.badgeText, "+2");
   assert.ok(lay.pillX + lay.pillW < lay.badgeX);
   assert.ok(lay.connectorStartX > lay.badgeX + lay.badgeW);

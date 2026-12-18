@@ -7,6 +7,8 @@ import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, me
 import { perform, openDialog, openErrorDialog, atEvent, openMergeTool } from "./act.js";
 import { describeError } from "./errors.js";
 import { icon } from "./menu.js";
+import { dialogSize } from "./ui.js";
+import { fileToolbar, fileEntries, statusIcon, TreeState } from "./filelist.js";
 import { sectionTitle, segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { ImageDiffView, sweepStagedImages } from "./imageview.js";
@@ -244,7 +246,18 @@ export class Changes {
     this.patch = patch; this.diff.setRows(rows); this.diffNote = note;
   }
 
+  // The vertical inspector: a plain click on a file opens its diff in a window (popupDiff).
+  vertical() { return Boolean(this.host.isWide?.() && this.host.inspectorRight?.()); }
+
   pick(f, side, e, cx) {
+    const m = e?.modifiers, plain = !(m?.control || m?.platform || m?.shift);
+    if (this.vertical() && plain && this.sel?.path === f.path && this.sel?.side === side) {
+      this.picked = emptySelection();
+      this.popupDiff();
+      cx.notify();
+      return;
+    }
+    const popup = this.vertical() && plain;
     const next = clickRow(this.picked, {
       path: f.path,
       side,
@@ -258,9 +271,25 @@ export class Changes {
     if (changed) {
       this.sel = next.open;
       this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null;
-      if (this.sel) { const seq = this.seq; cx.spawn(async (cx) => { await this.loadDiff(cx, seq); cx.notify(); }); }
-    }
+      if (this.sel) {
+        const seq = this.seq, want = popup ? this.sel : null;
+        cx.spawn(async (cx) => { await this.loadDiff(cx, seq); if (want && this.sel === want) this.popupDiff(); cx.notify(); });
+      }
+    } else if (popup && this.sel) this.popupDiff();
     cx.notify();
+  }
+
+  // The diff of the selected file in a window. A file with hunks gets them live there: stage or
+  // unstage a hunk and the window reads the file again (props.live).
+  popupDiff() {
+    const sel = this.sel, h = this.host.history;
+    if (!sel || !h.root) return;
+    const file = this.files().find((f) => f.path === sel.path);
+    if (this.showingImage()) { this.expand(); return; }
+    const live = sel.side !== "conflict" && !(sel.side === "unstaged" && file?.untracked) && !ignoreWhitespace() && Boolean(this.ctx());
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
+      props: { role: "diff", title: sel.path, side: sel.side, rows: this.diff.rows, sides: this.diffSides(),
+        live: live ? { ctx: this.ctx(), side: sel.side, path: sel.path, patch: this.patch } : null } });
   }
 
   toggleCheck(f, side, e, cx) {
@@ -442,12 +471,12 @@ export class Changes {
     if (this.showingImage()) {
       const h = this.host.history, file = this.files().find((f) => f.path === this.sel.path);
       if (!h.root || !file) return;
-      openOverlay({ mod: "git-client", kind: "dialog", width: 1100, height: 720,
+      openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
         props: { role: "diff", title: this.sel.path, side: this.sel.side, image: { root: h.root, on: h.on, file, side: this.sel.side } } });
       return;
     }
     if (!this.diff.rows.length) return;
-    openOverlay({ mod: "git-client", kind: "dialog", width: 1100, height: 720,
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
       props: { role: "diff", title: this.sel.path, side: this.sel.side, rows: this.diff.rows, sides: this.diffSides() } });
   }
 
@@ -528,14 +557,14 @@ export class Changes {
       .child(svg(icon(glyph)).size(13));
   }
 
-  fileRow(f, side, t) {
+  fileRow(f, side, t, { tree = false, depth = 0, vertical = false } = {}) {
     const parts = f.path.split("/"), name = parts.pop(), key = `${side}:${f.path}`, open = this.sel?.path === f.path && this.sel?.side === side;
     const checked = isPicked(this.picked, side, f.path);
     const stat = side === "staged" ? this.staged.get(f.path) : side === "unstaged" ? this.unstaged.get(f.path) : null;
     const letter = side === "conflict" ? "U" : f.untracked ? "U" : side === "staged" ? f.x : f.y;
     const color = side === "conflict" ? t.ansi1 : f.untracked || letter === "A" ? t.ansi2 : letter === "D" ? t.ansi1 : t.ansi3;
     const hovered = this.hover === key;
-    return h_flex().id(`gc-f-${key}`).h(ROW).flex_none().pl(8).pr(6).gap(6).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`gc-f-${key}`).h(ROW).flex_none().pl(8 + (tree ? depth * 14 + 19 : 0)).pr(6).gap(6).items_center().rounded(6).cursor_pointer()
       .when(checked, (e) => e.bg(t.accent + "22"))
       .when(!checked && open, (e) => e.bg(t.selected))
       .hover((s) => s.bg(t.hover))
@@ -548,9 +577,14 @@ export class Changes {
           .when(checked, (e) => e.bg(t.accent))
           .flex().items_center().justify_center()
           .when(checked, (e) => e.child(svg(icon("check")).size(9).text_color(t.accent_foreground)))))
-      .child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).font_semibold().bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
-      .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
-        .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(parts.join("/"))))
+      // Vertical: an icon (pencil, plus, minus) and the folder before the name, as in the commit's list.
+      .when(vertical, (e) => e.child(statusIcon(t, side === "conflict" ? "U" : f.untracked ? "A" : letter))
+        .child(h_flex().flex_1().min_w(0)
+          .when(!tree && parts.length > 0, (el) => el.child(div().flex_none().max_w_full().truncate().text_color(t.dim).child(parts.join("/") + "/")))
+          .child(div().min_w(0).truncate().child(name))))
+      .when(!vertical, (e) => e.child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).font_semibold().bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
+        .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
+          .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(parts.join("/")))))
       .when(!hovered && Boolean(stat), (e) => e
         .when(stat.add > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${stat.add}`)))
         .when(stat.del > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${stat.del}`))))
@@ -598,13 +632,18 @@ export class Changes {
         .child(chipBtn("gc-sel-resolve", "Mark resolved", "primary", (cx) => this.stage(selected.map((f) => f.path), cx))));
   }
 
-  listEntries(t, actionsBySide) {
-    const out = [];
+  listEntries(t, actionsBySide, vertical = false) {
+    const out = [], tree = this.fileTree ??= new TreeState();
     for (const { title, files, side } of this.sectionSpecs()) {
       const color = side === "conflict" ? t.ansi1 : side === "staged" ? t.ansi2 : t.accent;
       out.push(h_flex().bg(t.chrome).rounded(5).h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
         .children(sectionTitle(t, title, files.length, color)).child(div().flex_1())
         .children(actionsBySide[side] ?? []));
+      if (vertical) {
+        out.push(...fileEntries(files, { t, id: `gc-t-${side}`, limit: SHOWN, row: (f, o) => this.fileRow(f, side, t, { ...o, vertical: true }),
+          isOpen: (dir) => tree.isOpen(`${side}:${dir}`, 1), toggle: (dir, open, cx) => { tree.toggle(`${side}:${dir}`, open); cx.notify(); } }));
+        continue;
+      }
       for (const f of files.slice(0, SHOWN)) out.push(this.fileRow(f, side, t));
       if (files.length > SHOWN) {
         out.push(div().h(ROW).flex_none().px(10).flex().items_center().text_size(11).text_color(t.dim)
@@ -816,18 +855,22 @@ export class Changes {
         .child(div().p(12).text_color(t.dim).child(h.state === "norepo" ? "Not a git repository" : h.state === "nofolder" ? "No folder" : h.state === "error" ? h.error : "Loading changes…"));
     }
 
+    // Right column (vertical): Path / Tree, the lists, the commit box at the bottom; a click on a file
+    // opens its diff in a window (popupDiff).
+    const vertical = this.host.inspectorRight();
     const left = v_flex().id("gc-changes-left").size_full().min_h(0).border_r(1).border_color(t.border)
       .when(this.files().length > 0 && selected.length > 0, (e) => e.child(this.selectionBar(t, selected, selSide, totalInSide)))
       .when(!this.files().length, (e) => e.child(v_flex().flex_1().min_h(0).items_center().justify_center().p(12)
         .child(div().text_color(t.dim).child("No uncommitted changes"))))
+      .when(vertical && this.files().length > 0, (e) => e.child(v_flex().flex_none().px(4).border_b(1).border_color(t.border).child(fileToolbar(t, "gcw-bar"))))
       .when(this.files().length > 0, (e) => e.child(v_flex().id("gcw-lists").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll).px(4).py(4)
         .children(this.listEntries(t, {
           conflict: [],
           staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", "Unstage all", (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
           unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", "Discard all", (cx) => this.discard(unstaged, cx), t, true),
             this.smallButton("gc-stage-all", "plus", "Stage all", (cx) => this.stage(stageable, cx), t)] : [],
-        }))))
-      .child(this.commitBox(t));
+        }, vertical))))
+      .when(!vertical, (e) => e.child(this.commitBox(t)));
 
     const right = v_flex().id("gc-changes-right").size_full().min_h(0)
       .child(this.diffBar(t))
@@ -843,10 +886,8 @@ export class Changes {
 
     return v_flex().id("gc-changes-wide").flex_1().min_h(0).w_full()
       .when(Boolean(this.op), (e) => e.child(this.opBanner(t)))
-      .child(div().flex_1().min_h(0).w_full().child(
-        h_resizable(this.host.changesSplitId).size_full()
-          .on_resize((sizes) => this.host.saveInspectorLeftWidth(sizes?.[0]))
-          .child(resizable_panel().size(this.host.inspectorLeftWidth()).size_range(240, 580).child(left))
-          .child(resizable_panel().size_range(280).child(right))));
+      .child(div().flex_1().min_h(0).w_full().child(vertical ? left.border_r(0)
+        : this.host.inspectorSplit(this.host.changesSplitId, left, right, t, { secondMin: 280 })))
+      .when(vertical, (e) => e.child(v_flex().flex_none().border_t(1).border_color(t.border).child(this.commitBox(t))));
   }
 }

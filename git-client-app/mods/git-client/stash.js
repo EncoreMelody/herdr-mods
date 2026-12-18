@@ -7,7 +7,8 @@ import { READ, menuFor, menuHeight, patchRows } from "./git.js";
 import { stashListArgs, parseStashes, stashShowArgs, splitFiles, ago } from "./refs.js";
 import { perform, openDialog, atEvent, applyStashFiles } from "./act.js";
 import { icon } from "./menu.js";
-import { segment } from "./ui.js";
+import { segment, dialogSize } from "./ui.js";
+import { fileToolbar, fileEntries, statusIcon, TreeState } from "./filelist.js";
 import { DiffView, VIEW_KEY, currentView } from "./diffview.js";
 
 const ROW = 30, FILE = 24;
@@ -61,6 +62,14 @@ export class Stash {
   }
 
   show(f) { this.file = f.path; this.diff.setRows(patchRows(f.text) ?? [{ kind: "", text: "Binary file" }]); }
+
+  // The vertical inspector: a click on a file opens its diff in a window.
+  vertical() { return Boolean(this.host.isWide?.() && this.host.inspectorRight?.()); }
+  popup(f) {
+    this.show(f);
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
+      props: { role: "diff", title: f.path, side: this.sel?.ref ?? "stash", rows: this.diff.rows } });
+  }
 
   run(action, cx) {
     const ctx = this.host.ctx();
@@ -119,9 +128,22 @@ export class Stash {
       .when(n > 0, (e) => e.child(this.button(`${id}-apply`, `Apply ${n} file${n === 1 ? "" : "s"}`, "check", false, false, (cx) => this.applyFiles([...this.picked], cx), t)));
   }
 
-  fileRow(id, f, nameWidth, t) {
+  fileRow(id, f, nameWidth, t, { tree = false, depth = 0, vertical = false } = {}) {
     const parts = f.path.split("/"), name = parts.pop();
     const c = f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : t.blocked;
+    if (vertical) {
+      return h_flex().id(id).h(FILE).flex_none().pl(4 + (tree ? depth * 14 + 19 : 0)).pr(10).gap(6).items_center().rounded(6).cursor_pointer()
+        .when(this.file === f.path, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { this.popup(f); cx.notify(); })
+        .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.fileMenu(f, e); })
+        .child(this.box(`${id}-c`, this.picked.has(f.path), false, (cx) => this.toggle(f.path, cx), t))
+        .child(statusIcon(t, f.status))
+        .child(h_flex().flex_1().min_w(0)
+          .when(!tree && parts.length > 0, (r) => r.child(div().flex_none().max_w_full().truncate().text_color(t.dim).child(parts.join("/") + "/")))
+          .child(div().min_w(0).truncate().child(name)))
+        .when(f.add > 0, (r) => r.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+        .when(f.del > 0, (r) => r.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
+    }
     return h_flex().id(id).h(FILE).flex_none().pl(4).pr(10).gap(6).items_center().rounded(6).cursor_pointer()
       .when(this.file === f.path, (r) => r.bg(t.selected)).hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => { this.show(f); cx.notify(); })
@@ -190,7 +212,7 @@ export class Stash {
   renderWide(t) {
     const s = this.sel;
     if (!s) return v_flex().flex_1().items_center().justify_center().text_color(t.dim).child("Select a stash in the sidebar to inspect its changes.");
-    const view = currentView();
+    const view = currentView(), vertical = this.vertical(), tree = this.fileTree ??= new TreeState();
     const seg = (v, label) => segment(t, `gs-view-${v}`, view === v).on_click(() => setShared(VIEW_KEY, v)).child(label);
     const left = v_flex().id("gc-stash-left").size_full().min_h(0).border_r(1).border_color(t.border)
       .child(v_flex().flex_none().px(10).py(8).gap(6).border_b(1).border_color(t.border)
@@ -209,18 +231,20 @@ export class Stash {
       .when(Boolean(this.error), (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.ansi1).child(this.error)))
       .when(!this.files, (el) => el.child(div().p(10).text_color(t.dim).child("Loading files…")))
       .when(Boolean(this.files) && this.files.length > 0, (el) => el.child(this.filesHeader("gsw-files-head", t)))
+      .when(vertical && Boolean(this.files?.length), (el) => el.child(v_flex().flex_none().px(4).border_b(1).border_color(t.border).child(fileToolbar(t, "gsw-bar"))))
       .when(Boolean(this.files), (el) => el.child(v_flex().id("gsw-files").flex_1().min_h(0).overflow_y_scrollbar().px(4).py(4)
-        .children(this.files.map((f, i) => this.fileRow(`gswf-${i}`, f, 180, t)))));
+        .children(vertical
+          ? fileEntries(this.files, { t, id: "gswf", row: (f, o) => this.fileRow(`gswf-${f.path}`, f, 180, t, { ...o, vertical: true }),
+            isOpen: (dir) => tree.isOpen(dir, 1), toggle: (dir, open, cx) => { tree.toggle(dir, open); cx.notify(); } })
+          : this.files.map((f, i) => this.fileRow(`gswf-${i}`, f, 180, t)))));
     const right = v_flex().id("gc-stash-right").size_full().min_h(0)
       .child(h_flex().h(32).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(this.file ? t.foreground : t.dim).child(this.file ?? "No file"))
         .child(h_flex().flex_none().h(24).p(2).gap(2).rounded(6).border_1().border_color(t.border)
           .child(seg("unified", "Unified")).child(seg("split", "Split"))))
       .child(this.diff.render({ empty: this.files?.length ? "Select a file" : "No changes" }));
-    return div().id("gc-stash-wide").flex_1().min_h(0).w_full().child(
-      h_resizable(this.host.stashSplitId).size_full()
-        .on_resize((sizes) => this.host.saveInspectorLeftWidth(sizes?.[0]))
-        .child(resizable_panel().size(this.host.inspectorLeftWidth()).size_range(240, 560).child(left))
-        .child(resizable_panel().size_range(260).child(right)));
+    // Vertical: the files only (Path / Tree); a click on a file opens its diff in a window.
+    return div().id("gc-stash-wide").flex_1().min_h(0).w_full().child(vertical ? left.border_r(0)
+      : this.host.inspectorSplit(this.host.stashSplitId, left, right, t, { firstMax: 560 }));
   }
 }

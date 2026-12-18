@@ -6,7 +6,7 @@ import { spaces, panes, focused, exec, theme, settings, props, shared, setShared
 import { READ, menuFor, menuHeight } from "./git.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
-import { countBadge } from "./ui.js";
+import { countBadge, noteViewport } from "./ui.js";
 import { History } from "./history.js";
 import { Changes } from "./changes.js";
 import { Branches } from "./branches.js";
@@ -81,6 +81,8 @@ const NARROW = 380, WIDE = 820;
 const KEY_SIDEBAR_W = "git-client.sidebarWidth";
 const KEY_CHANGES_H = "git-client.changesHeight";
 const KEY_INSP_LEFT_W = "git-client.inspectorLeftWidth";
+// Where the wide inspector (changed files, commit details, stash) sits: under the graph, or a column at its right.
+const KEY_INSP_POS = "git-client.inspectorPosition", KEY_INSP_W = "git-client.inspectorWidth", KEY_INSP_TOP = "git-client.inspectorTopHeight";
 
 export class Client {
   init(cx) {
@@ -137,6 +139,34 @@ export class Client {
   }
   saveInspectorLeftWidth(px) {
     if (Number.isFinite(px) && px >= 220) setShared(KEY_INSP_LEFT_W, Math.min(580, Math.round(px)));
+  }
+
+  inspectorRight() { return shared(KEY_INSP_POS) === "right"; }
+  setInspectorRight(right) { this.inspectorGen++; setShared(KEY_INSP_POS, right ? "right" : "bottom"); }
+  inspectorWidth() {
+    const w = Number(shared(KEY_INSP_W)), max = Math.max(320, Math.round((this.width ?? 1200) * 0.6));
+    return Number.isFinite(w) && w >= 280 ? Math.min(max, Math.round(w)) : Math.min(max, 440);
+  }
+  saveInspectorWidth(px) { if (this.inspector && Number.isFinite(px) && px >= 280) setShared(KEY_INSP_W, Math.round(px)); }
+  // In the right column: the height of the top part (files or details), the diff below it.
+  inspectorTopHeight() {
+    const h = Number(shared(KEY_INSP_TOP)), avail = Math.max(260, (this.height ?? 600) - 160);
+    return Number.isFinite(h) && h >= 120 ? Math.min(avail, Math.round(h)) : Math.max(160, Math.round(avail * 0.45));
+  }
+  saveInspectorTopHeight(px) { if (Number.isFinite(px) && px >= 120) setShared(KEY_INSP_TOP, Math.round(px)); }
+  // An inspector's two parts: side by side under the graph, one above the other in the right column.
+  // `first` is files and details (its edge between the parts is drawn here), `second` the diff.
+  inspectorSplit(id, first, second, t, { firstMax = 580, secondMin = 260 } = {}) {
+    if (this.inspectorRight()) {
+      return v_resizable(`${id}-v-${this.inspectorGen}`).size_full()
+        .on_resize((sizes) => this.saveInspectorTopHeight(sizes?.[0]))
+        .child(resizable_panel().size(this.inspectorTopHeight()).size_range(120).child(first.border_r(0).border_b(1).border_color(t.border)))
+        .child(resizable_panel().size_range(120).child(second));
+    }
+    return h_resizable(id).size_full()
+      .on_resize((sizes) => this.saveInspectorLeftWidth(sizes?.[0]))
+      .child(resizable_panel().size(this.inspectorLeftWidth()).size_range(240, firstMax).child(first))
+      .child(resizable_panel().size_range(secondMin).child(second));
   }
 
   inspectorHeight() {
@@ -319,6 +349,9 @@ export class Client {
     else if (c === "refresh") this.refreshAll(cx);
     else if (c === "main-repo") { const r = repoOf(this.history.root, this.history.commonDir); if (r.worktree && r.mainRoot) this.jumpTo(r.mainRoot, this.history.on, cx); }
     else if (c === "follow-terminal") this.followTerminal(cx);
+    // Toggles of the Settings tab, for keys: the compact graph column, and the inspector at the right.
+    else if (c === "compact-graph") setShared("git-client.compactGraph", shared("git-client.compactGraph") !== true);
+    else if (c === "panel-right") this.setInspectorRight(!this.inspectorRight());
     else if (c === "merge-tool") this.changes.resolveInMergeTool(cx);
     else if (c === "stash-files" && this.stash.list[0]) { this.stash.pick(this.stash.list[0], cx, { keepSelected: true }); if (this.isWide()) this.openInspector("stash", cx); else this.setTab("stash", cx); }
     else if (c.startsWith("worktree:")) this.jumpTo(c.slice(9), this.history.on, cx);
@@ -536,7 +569,10 @@ export class Client {
         .on_click((_e, cx) => this.history.swapCompare(cx))
         .child("⇄ Swap")))
       .when(showHint, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child("Ctrl+Click another commit to compare")))
-      .child(this.iconButton("gc-insp-close", "x", null, "Close bottom panel", true, (cx) => this.closeInspector(cx), t));
+      .child(this.iconButton("gc-insp-pos", this.inspectorRight() ? "panel-bottom" : "panel-right", null,
+        this.inspectorRight() ? "Show this panel under the graph" : "Show this panel at the right of the graph (vertical)", true,
+        (cx) => { this.setInspectorRight(!this.inspectorRight()); cx.notify(); }, t))
+      .child(this.iconButton("gc-insp-close", "x", null, this.inspectorRight() ? "Close panel" : "Close bottom panel", true, (cx) => this.closeInspector(cx), t));
   }
 
   renderWide(t, cx) {
@@ -546,23 +582,31 @@ export class Client {
       : this.inspector === "commit" ? this.history.detailsPaneWide(t, mono)
       : this.inspector === "stash" ? this.stash.renderWide(t)
       : div();
+    const right = this.inspectorRight();
+    const panel = open ? v_flex().size_full().min_h(0)
+      .when(right, (e) => e.border_l(1).border_color(t.border))
+      .on_mouse_down("left", () => { this.focusPane = "inspector"; })
+      .child(this.inspectorHeader(t)).child(body) : div();
+    const main = right
+      // The vertical option: the inspector is a column at the right of the graph, its parts one above the other.
+      ? h_resizable(`${this.inspectorSplitId}-r-${this.inspectorGen}`).size_full()
+        .on_resize((sizes) => this.saveInspectorWidth(sizes?.[1]))
+        .child(resizable_panel().size_range(300).child(div().size_full().min_h(0).child(this.history.renderGraph(cx))))
+        .child(resizable_panel().visible(open).size(this.inspectorWidth()).size_range(280).child(panel))
+      : v_resizable(`${this.inspectorSplitId}-${this.inspectorGen}`).size_full()
+        .on_resize((sizes) => this.saveInspectorHeight(sizes?.[1]))
+        .child(resizable_panel().size_range(120).child(this.history.renderGraph(cx)))
+        .child(resizable_panel().visible(open).size(this.inspectorHeight()).size_range(150).child(panel));
     return div().id("gc-wide-body").flex_1().min_h(0).w_full().child(
       h_resizable(this.wideSplitId).size_full()
         .on_resize((sizes) => this.saveSidebarWidth(sizes?.[0]))
         .child(resizable_panel().size(this.sidebarWidth()).size_range(200, 440).child(this.sidebar.render(t, cx)))
-        .child(resizable_panel().size_range(400).child(
-          div().size_full().min_h(0).child(
-            v_resizable(`${this.inspectorSplitId}-${this.inspectorGen}`).size_full()
-              .on_resize((sizes) => this.saveInspectorHeight(sizes?.[1]))
-              .child(resizable_panel().size_range(120).child(this.history.renderGraph(cx)))
-              .child(resizable_panel().visible(open).size(this.inspectorHeight()).size_range(150)
-                .child(open ? v_flex().size_full().min_h(0)
-                  .on_mouse_down("left", () => { this.focusPane = "inspector"; })
-                  .child(this.inspectorHeader(t)).child(body) : div()))))));
+        .child(resizable_panel().size_range(400).child(div().size_full().min_h(0).child(main))));
   }
 
   render(cx) {
     if (kitOff()) return offView();
+    noteViewport();
     // The signal first: a submodule changes the location, and sync() then reads it.
     const show = shared("git-client.show");
     if (show?.at && show.at !== this.seenShow) {

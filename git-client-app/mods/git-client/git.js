@@ -289,12 +289,31 @@ export function withUncommitted(commits, changes, head) {
     subject: `Uncommitted changes (${changes})`, author: "", email: "", time: null }, ...commits];
 }
 
-// Labels are drawn at these exact widths (monospace text, fixed padding and
-// icon), so a press can be matched to the label under it: a virtual list's
-// rows can't hold their own handlers.
+// Labels are drawn at these exact widths (fixed padding and icons, text in the
+// UI font measured by an estimate), so a press can be matched to the label under
+// it: a virtual list's rows can't hold their own handlers.
 export const LABEL = { CHAR: 6.6, PAD: 5, ICON: 13, GAP: 6, MAX: 22, FONT: 11 };
 const fit = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-const partWidth = (part) => Math.ceil(LABEL.PAD * 2 + (part.icon ? LABEL.ICON : 0) + part.text.length * LABEL.CHAR) + 1;
+// Width of one character of the proportional UI font, in em (a slight overestimate:
+// a label a pixel too wide looks the same, one too narrow cuts its text).
+function charEm(c) {
+  if ("iljI|!.,:;'`".includes(c)) return 0.3;
+  if ("frt()[]{}-/\\\" ".includes(c)) return 0.4;
+  if ("mwMW@%".includes(c)) return 0.88;
+  if (c >= "A" && c <= "Z") return 0.68;
+  if (c >= "0" && c <= "9") return 0.6;
+  return 0.58;
+}
+/** Estimated width of `text` in the proportional UI font at `size` px (semibold a little wider). */
+export const textWidth = (text, size, bold = false) => [...String(text ?? "")].reduce((n, c) => n + charEm(c), 0) * size * (bold ? 1.06 : 1);
+// A part: [lead icon] text [trail icons]. Icons are 10 px with a 3 px gap.
+const partWidth = (part) => {
+  const icons = (part.lead ? 1 : 0) + (part.trail?.length ?? 0);
+  const text = part.text ? textWidth(part.text, LABEL.FONT, part.head) : 0;
+  return Math.ceil(LABEL.PAD * 2 + icons * LABEL.ICON + text - (part.text ? 0 : 3)) + 1;
+};
+/** "origin/feature/x" -> "feature/x": the remote shows as an icon, not as text. */
+const remoteBranch = (name) => { const slash = name.indexOf("/"); return slash > 0 ? name.slice(slash + 1) : name; };
 
 export function detectRemoteProvider(url) {
   const s = String(url ?? "").trim().toLowerCase();
@@ -334,25 +353,26 @@ export function labelsOf(commit, remotesShown = true, providers = null) {
     if (ref.kind === "detached") labels.push({ kind: "head", head: true, parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
     if (ref.kind !== "branch") continue;
     // A remote branch with the same name rides on its local branch's label, as in Git Graph.
-    const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true, head: ref.head }];
+    // The local branch: a check when it's checked out, its name, and a laptop for "local".
+    const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), head: ref.head, lead: ref.head ? "check" : null, trail: ["laptop"] }];
     let remoteProvider = null;
     for (const remote of remotes) {
-      const slash = remote.name.indexOf("/");
-      if (remote.name.slice(slash + 1) !== ref.name || paired.has(remote.name)) continue;
+      if (remoteBranch(remote.name) !== ref.name || paired.has(remote.name)) continue;
       paired.add(remote.name);
       const provider = providerForRef(remote.name, providers);
       if (!remoteProvider) remoteProvider = provider;
-      parts.push({ kind: "remote", name: remote.name, text: fit(remote.name.slice(0, slash), 12), provider });
+      // Its remote is only the provider's icon (no "origin/" text): a press on it still gives the remote's menu.
+      parts.push({ kind: "remote", name: remote.name, text: "", provider, trail: [provider] });
     }
     labels.push({ kind: "branch", head: ref.head, remoteProvider, parts });
   }
   for (const remote of remotes) {
     if (!paired.has(remote.name)) {
       const provider = providerForRef(remote.name, providers);
-      labels.push({ kind: "remote", remoteProvider: provider, parts: [{ kind: "remote", name: remote.name, text: fit(remote.name, LABEL.MAX), icon: true, provider }] });
+      labels.push({ kind: "remote", remoteProvider: provider, parts: [{ kind: "remote", name: remote.name, text: fit(remoteBranch(remote.name), LABEL.MAX), provider, trail: [provider] }] });
     }
   }
-  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true }] });
+  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), lead: "tag" }] });
   // What's checked out comes first.
   labels.sort((a, b) => Number(Boolean(b.head)) - Number(Boolean(a.head)));
   for (const label of labels) {
@@ -369,23 +389,28 @@ export function refsColumnLayout(labels, colWidth) {
   if (!labels?.length) return null;
   const primary = labels[0], extra = labels.slice(1);
   const first = primary.parts[0];
-  let icons;
-  if (primary.kind === "head") icons = ["commit"];
-  else if (primary.kind === "tag") icons = ["tag"];
-  else if (primary.kind === "remote") icons = [primary.remoteProvider ?? first.provider ?? "cloud"];
-  else if (primary.remoteProvider) icons = [primary.remoteProvider, primary.head ? "check" : "branch"];
-  else icons = [primary.head ? "check" : "branch"];
+  // [lead] name [trail]: a check on what's checked out, then a laptop for a local branch
+  // and the provider's icon for its remote (no "origin/" text, it takes too much room).
+  let lead = null, trail = [];
+  if (primary.kind === "head") lead = "commit";
+  else if (primary.kind === "tag") lead = "tag";
+  else if (primary.kind === "remote") trail = [primary.remoteProvider ?? first.provider ?? "cloud"];
+  else {
+    lead = primary.head ? "check" : null;
+    trail = primary.remoteProvider ? ["laptop", primary.remoteProvider] : ["laptop"];
+  }
 
-  const text = first.name;
+  const text = primary.kind === "remote" ? remoteBranch(first.name) : first.name;
+  const current = primary.kind === "branch" && primary.head;
   const badgeText = extra.length ? `+${extra.length}` : null;
-  const badgeW = badgeText ? Math.ceil(12 + badgeText.length * REFS_COL.CHAR) : 0;
+  const badgeW = badgeText ? Math.ceil(12 + textWidth(badgeText, 10, true)) : 0;
   const avail = Math.max(36, colWidth - REFS_COL.PAD_L - REFS_COL.PAD_R - (badgeW ? badgeW + REFS_COL.BADGE_GAP : 0));
-  const naturalW = Math.ceil(16 + icons.length * REFS_COL.ICON + text.length * REFS_COL.CHAR);
+  const naturalW = Math.ceil(12 + ((lead ? 1 : 0) + trail.length) * REFS_COL.ICON + textWidth(text, REFS_COL.FONT, current));
   const pillW = Math.min(avail, naturalW);
   const pillX = REFS_COL.PAD_L;
   const badgeX = badgeW ? pillX + pillW + REFS_COL.BADGE_GAP : null;
   const connectorStartX = (badgeW ? badgeX + badgeW : pillX + pillW) + 2;
-  return { primary, extra, text, icons, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX };
+  return { primary, extra, text, lead, trail, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX };
 }
 
 export function hitRefsColumn(labels, x, colWidth) {
