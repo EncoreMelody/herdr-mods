@@ -45,6 +45,11 @@ function newer(a, b) {
 // heights and the lines painted in its rows are layout units there, where before
 // they were screen pixels. Asked once: the version doesn't change while running.
 let zoomedLists;
+// settings() is a host read that copies every setting. A graph row needs the zoom several times (row height,
+// cells), and reading it each time took a tall list's render past Herdr's time limit, which then draws no rows
+// at all; so list() reads it once per render and the rows reuse it.
+let frameZoom = null;
+const zoomNow = () => frameZoom ?? settings()?.zoom ?? 1;
 const listsZoom = () => zoomedLists ??= (() => { try { const v = updates()?.app?.version; return Boolean(v) && !newer("0.1.12", v); } catch { return false; } })();
 // The graph column's default keeps room for its "Graph" heading (and a lane or two) in narrow repos.
 const GRAPH_MIN = 56;
@@ -313,6 +318,7 @@ export class History {
     const { rows, width } = flat ? { rows: commits.map(() => ({ lane: 0, color: 0, segments: [] })), width: 1 } : layoutLanes(commits);
     this.commits = commits; this.rows = rows; this.lanes = width;
     this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes, this.remoteProviders)]));
+    this.geomCache = null;
     this.index = new Map(commits.map((c, i) => [c.hash, i]));
     this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, remotes: this.remoteNames };
     this.state = commits.length ? "ready" : "empty"; this.error = null;
@@ -455,13 +461,13 @@ export class History {
     return this.width - 2 - 10 - this.trailing().reduce((n, k) => n + this.cols[k] + LABEL.GAP, 0);
   }
   // Pointer positions come in window units; layout sizes are these units times the zoom.
-  unit() { return this.scale ?? settings().zoom ?? 1; }
+  unit() { return this.scale ?? zoomNow(); }
 
   // A row is a whole number of screen pixels (21.6 at zoom 0.9 leaves hairline gaps between rows): rowPx is that,
   // rowH the same in the units an element's h() takes (the zoom scales it back).
   rowBase() { return this.isFull() ? ROW_FULL : ROW_COMPACT; }
-  rowPx() { return Math.max(1, Math.round(this.rowBase() * (settings().zoom ?? 1))); }
-  rowH() { return this.rowPx() / (settings().zoom ?? 1); }
+  rowPx() { return Math.max(1, Math.round(this.rowBase() * zoomNow())); }
+  rowH() { return this.rowPx() / zoomNow(); }
   // The list's row height: units where Herdr zooms lists (rowH, still a whole number
   // of pixels once zoomed), screen pixels before.
   listRow() { return listsZoom() ? this.rowH() : this.rowPx(); }
@@ -870,39 +876,31 @@ export class History {
           .text_size(10).font_semibold().text_color(t.foreground).child(badgeText)));
   }
 
+  // The built geometry of a row (its lanes' paths, its ribbon). Paths and backgrounds are immutable and can be
+  // painted again, so a row is built once per history, look and size: building them again on every frame took
+  // the list's render past Herdr's time limit with a tall graph, and an interrupted render draws no rows at all.
+  rowGeom(id, key, make) {
+    if (this.geomCache?.key !== key) this.geomCache = { key, rows: new Map() };
+    const rows = this.geomCache.rows;
+    let g = rows.get(id);
+    if (!g) { g = make(); rows.set(id, g); }
+    return g;
+  }
+
   graphCell(row, commit, colors, t, width, marker = null, opts = {}) {
     const full = this.isFull(), rowH = this.rowH(), pad = this.graphPad(), step = this.laneStep();
-    const x = (lane) => pad + lane * step + step / 2, y = (v) => v * rowH, paths = new Map();
+    const x = (lane) => pad + lane * step + step / 2, y = (v) => v * rowH;
     // Elements are scaled by the zoom; before Herdr 0.1.12 a list's paint_path wasn't, so the lines scale to match the dots.
     const z = this.pathScale(), px = (lane) => x(lane) * z, py = (v) => y(v) * z;
     const column = full && this.isColumn();
-    const strokeW = (full && !column ? 2 : 1.5) * z, rBase = (column ? 4 : 6) * z;
-    // One stroked path per color: a row is a handful of paints, however many lanes cross it.
-    for (const [a, ya, b, yb, c, dashed] of row.segments) {
-      const color = dashed ? t.dim : colors[(c ?? 0) % colors.length], key = `${color}${dashed ? "-" : ""}`;
-      let p = paths.get(key)?.p ?? (dashed ? PathBuilder.stroke(strokeW).dash_array([3 * z, 3 * z]) : PathBuilder.stroke(strokeW));
-      if (a === b) {
-        p = p.move_to(px(a), py(ya)).line_to(px(b), py(yb));
-      } else if (full && ya === 0 && yb === 0.5) {
-        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
-        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
-        p = p.move_to(x0, y0).line_to(x0, y1 - r).curve_to(x0 + dir * r, y1, x0, y1).line_to(x1, y1);
-      } else if (full && ya === 0.5 && yb === 1) {
-        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
-        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
-        p = p.move_to(x0, y0).line_to(x1 - dir * r, y0).curve_to(x1, y0 + r, x1, y0).line_to(x1, y1);
-      } else {
-        const mid = (py(ya) + py(yb)) / 2;
-        p = p.move_to(px(a), py(ya)).cubic_bezier_to(px(b), py(yb), px(a), mid, px(b), mid);
-      }
-      paths.set(key, { p, color });
-    }
+    const geomKey = [full, column, rowH, pad, step, z, width, t.dim, t.background, ...colors].join("|");
+    const geom = this.rowGeom(commit.hash, geomKey, () => ({ paths: this.lanePaths(row, colors, t, { full, column, z, px, py }), ribbon: new Map() }));
     const color = commit.uncommitted ? t.dim : colors[(row.color ?? row.lane) % colors.length];
     if (!full) {
       const dot = div().absolute().left(x(row.lane) - 4).top(rowH / 2 - 4).size(8).rounded(4);
       return div().relative().flex_none().w(width).h(rowH).overflow_hidden()
         .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
-        .children([...paths.values()].map(({ p, color }) => window.paint_path(p.build(), color).absolute().top(0).left(0).size_full()))
+        .children(geom.paths.map(({ path, color }) => window.paint_path(path, color).absolute().top(0).left(0).size_full()))
         // HEAD is a ring, as in Git Graph; uncommitted changes a gray one.
         .child(commit.head || commit.uncommitted ? dot.bg(t.background).border(2).border_color(color) : dot.bg(color));
     }
@@ -912,12 +910,18 @@ export class History {
     let ribbonEl = null;
     if (!flat && !commit.uncommitted) {
       const rx0 = px(row.lane), rx1 = width * z;
-      const band = Math.min(rowH - 4, column ? 20 : 22);
-      const ry0 = (isSelected ? 0 : (rowH - band) / 2) * z, ry1 = (isSelected ? rowH : (rowH + band) / 2) * z;
       if (rx1 > rx0) {
-        const rp = PathBuilder.fill().add_polygon([[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]], true).build();
-        const bg = Background.linear_gradient(90, tint(color, isSelected ? "58" : "24"), tint(color, isSelected ? "2c" : "0c"));
-        ribbonEl = window.paint_path(rp, bg).absolute().top(0).left(0).size_full();
+        let rb = geom.ribbon.get(isSelected);
+        if (!rb) {
+          const band = Math.min(rowH - 4, column ? 20 : 22);
+          const ry0 = (isSelected ? 0 : (rowH - band) / 2) * z, ry1 = (isSelected ? rowH : (rowH + band) / 2) * z;
+          rb = {
+            path: PathBuilder.fill().add_polygon([[rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1]], true).build(),
+            bg: Background.linear_gradient(90, tint(color, isSelected ? "58" : "24"), tint(color, isSelected ? "2c" : "0c")),
+          };
+          geom.ribbon.set(isSelected, rb);
+        }
+        ribbonEl = window.paint_path(rb.path, rb.bg).absolute().top(0).left(0).size_full();
       }
     }
 
@@ -960,9 +964,34 @@ export class History {
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
       .when(Boolean(ribbonEl), (e) => e.child(ribbonEl))
       .when(connW > 0, (e) => e.child(div().absolute().left(0).top(Math.round(cy0)).w(connW).h(1).bg(tint(color, "66"))))
-      .children([...paths.values()].map(({ p, color }) => window.paint_path(p.build(), color).absolute().top(0).left(0).size_full()))
+      .children(geom.paths.map(({ path, color }) => window.paint_path(path, color).absolute().top(0).left(0).size_full()))
       .children(nodeEl)
       .child(div().absolute().right(0).top(0).bottom(0).w(isSelected ? 2 : 1).bg(isSelected ? color : t.border));
+  }
+
+  // One stroked path per color: a row is a handful of paints, however many lanes cross it.
+  lanePaths(row, colors, t, { full, column, z, px, py }) {
+    const paths = new Map(), strokeW = (full && !column ? 2 : 1.5) * z, rBase = (column ? 4 : 6) * z;
+    for (const [a, ya, b, yb, c, dashed] of row.segments) {
+      const color = dashed ? t.dim : colors[(c ?? 0) % colors.length], key = `${color}${dashed ? "-" : ""}`;
+      let p = paths.get(key)?.p ?? (dashed ? PathBuilder.stroke(strokeW).dash_array([3 * z, 3 * z]) : PathBuilder.stroke(strokeW));
+      if (a === b) {
+        p = p.move_to(px(a), py(ya)).line_to(px(b), py(yb));
+      } else if (full && ya === 0 && yb === 0.5) {
+        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
+        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
+        p = p.move_to(x0, y0).line_to(x0, y1 - r).curve_to(x0 + dir * r, y1, x0, y1).line_to(x1, y1);
+      } else if (full && ya === 0.5 && yb === 1) {
+        const x0 = px(a), y0 = py(ya), x1 = px(b), y1 = py(yb), dir = x1 > x0 ? 1 : -1;
+        const r = Math.min(rBase, Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.45);
+        p = p.move_to(x0, y0).line_to(x1 - dir * r, y0).curve_to(x1, y0 + r, x1, y0).line_to(x1, y1);
+      } else {
+        const mid = (py(ya) + py(yb)) / 2;
+        p = p.move_to(px(a), py(ya)).cubic_bezier_to(px(b), py(yb), px(a), mid, px(b), mid);
+      }
+      paths.set(key, { p, color });
+    }
+    return [...paths.values()].map(({ p, color }) => ({ path: p.build(), color }));
   }
 
   // The avatar column of the compact graph column: the author's picture in a ring of the lane's color.
@@ -1133,6 +1162,7 @@ export class History {
   }
 
   list(t, mono) {
+    frameZoom = settings()?.zoom ?? 1;
     const colors = laneColors(t), width = this.graphWidth(), count = this.commits.length + (this.hasMore ? 1 : 0);
     const showTop = (this.listScroll?.offset?.()?.y ?? 0) > 240;
     const listId = `${this.listId}-${graphStyle()}`;
