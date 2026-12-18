@@ -9,7 +9,7 @@ import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScr
 import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
 import { layoutLanes } from "./lanes.js";
 import { READ, STATUS, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
-  remoteProvidersMap, refsColumnLayout, hitRefsColumn, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
+  remoteProvidersMap, refsColumnLayout, hitRefsColumn, refsTooltip, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
 import { classifyRefresh, samePath, parseRemotes } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
@@ -848,17 +848,17 @@ export class History {
     const cell = div().relative().flex_none().w(refsW).h(rowH).overflow_hidden()
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)));
     if (!layout) return cell;
-    const { primary, text, lead, trail, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX } = layout;
+    const { primary, text, lead, trail, pillX, pillW, badgeText, badgeX, badgeW, connectorStartX, compact } = layout;
     const current = primary.kind === "branch" && primary.head;
     const edge = primary.kind === "tag" ? t.ansi3 : primary.kind === "head" ? t.accent : color;
     const fg = current || primary.kind === "head" ? t.background : primary.kind === "tag" ? t.ansi3 : t.foreground;
     const top = Math.round((rowH - 20) / 2);
-    const pill = h_flex().absolute().left(pillX).top(top).w(pillW).h(20).px(5).gap(4).items_center().rounded(4)
+    const pill = h_flex().absolute().left(pillX).top(top).w(pillW).h(20).px(compact ? 4 : 5).gap(compact ? REFS_COL.C_GAP : 4).items_center().rounded(4)
       .border_1().border_color(current || primary.kind === "head" ? edge : tint(edge, "88")).overflow_hidden()
       .bg(current || primary.kind === "head" ? edge : tint(edge, "28"))
       // The UI font (proportional): narrower than the terminal's monospace one.
       .when(Boolean(lead), (e) => e.child(svg(icon(lead)).size(10).flex_none().text_color(fg)))
-      .child(div().flex_1().min_w(0).truncate().text_size(REFS_COL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(text))
+      .when(!compact, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(REFS_COL.FONT).when(current, (el) => el.font_semibold()).text_color(fg).child(text)))
       .children(trail.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
     const connY = Math.round(rowH / 2), connW = Math.max(0, refsW - connectorStartX);
     return cell
@@ -1136,8 +1136,12 @@ export class History {
     const colors = laneColors(t), width = this.graphWidth(), count = this.commits.length + (this.hasMore ? 1 : 0);
     const showTop = (this.listScroll?.offset?.()?.y ?? 0) > 240;
     const listId = `${this.listId}-${graphStyle()}`;
-    return div().size_full().min_h(0).relative()
-      .on_scroll_wheel((_e, cx) => this.scheduleScrollCheck(cx))
+    return div().id("gc-list-wrap").size_full().min_h(0).relative()
+      .on_scroll_wheel((_e, cx) => { this.setRefsHint(null, cx); this.scheduleScrollCheck(cx); })
+      // The rows of a virtual list can't carry a tooltip (it is a handler, and rows are drawn during layout):
+      // the list's box follows the pointer and draws the Refs column's hint itself.
+      .on_mouse_move((e, cx) => this.trackRefsHint(e, cx))
+      .on_hover((on, cx) => { if (!on) this.setRefsHint(null, cx); })
       .on_mouse_down("left", (e) => { this.host.focusPane = "graph"; this.press = { x: (e.local_position?.x ?? 0) / this.unit(), count: e.click_count, modifiers: e.modifiers, pos: atEvent(e) }; })
       .child(v_virtual_list(listId, count, this.listRow(), (i) => this.commits[i]?.hash ?? "more",
         (range, cx) => {
@@ -1164,7 +1168,38 @@ export class History {
           .tooltip("Back to top")
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); this.listScroll.scroll_to_item(0, "top"); this.scheduleScrollCheck(cx); })
-          .child("↑ Top")));
+          .child("↑ Top")))
+      .when(Boolean(this.refsHint), (e) => e.child(this.refsHintBox(t)));
+  }
+
+  // The Refs cell under the pointer names every ref of its row: always when the column shows only icons,
+  // else when the pill cuts its name or more refs hide behind "+N".
+  trackRefsHint(e, cx) {
+    if (!this.showRefsCol() || this.drag || e?.pressed_button) return this.setRefsHint(null, cx);
+    const u = this.unit(), x = (e.local_position?.x ?? 0) / u, y = (e.local_position?.y ?? 0) / u;
+    const refsW = this.refsWidth(), rowH = this.listRow(), offset = this.listScroll?.offset?.()?.y ?? 0;
+    const idx = Math.floor((y + offset) / rowH), commit = this.commits[idx];
+    const labels = commit && !commit.uncommitted ? this.labels.get(commit.hash) : null;
+    const layout = x < refsW && labels?.length ? refsColumnLayout(labels, refsW) : null;
+    if (!layout || x < layout.pillX || x >= layout.connectorStartX) return this.setRefsHint(null, cx);
+    if (!layout.compact && !layout.extra.length && layout.pillW >= layout.naturalW) return this.setRefsHint(null, cx);
+    this.setRefsHint({ key: commit.hash, top: idx * rowH - offset, lines: refsTooltip(labels).split("\n") }, cx);
+  }
+
+  setRefsHint(hint, cx) {
+    if ((hint?.key ?? null) === (this.refsHint?.key ?? null) && hint?.top === this.refsHint?.top) return;
+    this.refsHint = hint;
+    cx.notify();
+  }
+
+  refsHintBox(t) {
+    const h = this.refsHint, rowH = this.listRow(), height = 10 + h.lines.length * 17;
+    // Below its row, or above it near the list's bottom edge.
+    const below = h.top + rowH + 2, viewH = this.listScroll?.viewport_size?.()?.height ?? 0;
+    const top = viewH && below + height > viewH ? Math.max(0, h.top - height - 2) : below;
+    return v_flex().absolute().left(REFS_COL.C_PAD_L).top(top).px(8).py(5).rounded(5)
+      .bg(t.popover).border_1().border_color(t.border).shadow_md().text_size(11.5).text_color(t.foreground)
+      .children(h.lines.map((line) => div().whitespace_nowrap().child(line)));
   }
 
   compareSummary(role, hash, color, t, mono) {
