@@ -95,6 +95,8 @@ const folderState = () => ({
   base: [], commits: [], rows: [], lanes: 1, labels: new Map(), index: new Map(), hasMore: false, limit: INITIAL_PAGE, files: [], ctx: null,
   head: null, current: null, branches: [], remoteNames: [], parsedRemotes: [], remoteProviders: new Map(), branchInfo: parseBranch(""), signature: null, scope: null, moreAsked: null,
   selected: null, compare: null, compareAnchor: null, details: null, diff: null,
+  // Built row geometry (rowGeom): it belongs to this folder's history, so a folder switch never reuses another's.
+  geomCache: null,
 });
 
 // Everything the table shows for a folder, in one round of git calls: each
