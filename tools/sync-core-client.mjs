@@ -36,5 +36,14 @@ for (const t of TARGETS) {
   writeFileSync(file, text);
   console.log(`copied: ${t}`);
 }
+const picker = readFileSync(join(root, "powermods-core-app/client/base-picker.js"), "utf8");
+for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board)-app\//.test(path))) {
+  const file = join(root, dirname(t), "base-picker.js");
+  let now;
+  try { now = readFileSync(file, "utf8"); } catch { /* missing */ }
+  if (now === picker) continue;
+  if (check) { console.log("differs:", file); bad++; continue; }
+  writeFileSync(file, picker);
+}
 if (check && bad) process.exit(1);
 if (check) console.log("All copies match.");

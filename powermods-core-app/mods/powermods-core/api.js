@@ -5,17 +5,21 @@
 // Every copy of the core puts the API again in init: a reload replaces the old functions.
 
 import { create, remove, list, locate, pathFor, preview, alive, MISSING } from "./worktree.js";
+import { catalog } from "./bases.js";
+import { git } from "./paths.js";
 import { issueActionsAlive } from "./issue-actions.js";
 import { remindersAlive, openReminderDialog, completeReminder } from "./reminders.js";
 
-export const VERSION = 1;
+export const VERSION = 2;
+
+const bases = (repo, on) => catalog((args) => git(repo, args, on, 60000));
 
 export function register() {
   globalThis.powermods = {
     version: VERSION,
     alive,
     missing: MISSING,
-    worktree: { create, remove, list, locate, pathFor, preview },
+    worktree: { bases, create, remove, list, locate, pathFor, preview },
     issueActions: { alive: issueActionsAlive },
     reminders: { alive: remindersAlive, open: openReminderDialog, complete: completeReminder },
   };

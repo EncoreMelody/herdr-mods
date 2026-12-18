@@ -1,10 +1,9 @@
 // Pure helpers for the New Worktree dialog: local/remote branch options,
-// base commit/branch options, and validation/request building.
+// and validation before submitting the selection from BasePicker.
 
 export function worktreeBranchOptions({ local = [], remote = [], worktrees = [] } = {}) {
   const used = new Set((worktrees ?? []).map((w) => w.branch).filter(Boolean));
   const localNames = new Set((local ?? []).map((b) => b.name));
-  const current = (local ?? []).find((b) => b.current)?.name ?? null;
 
   const existing = [
     ...(local ?? []).map((b) => {
@@ -44,37 +43,13 @@ export function worktreeBranchOptions({ local = [], remote = [], worktrees = [] 
     }),
   ];
 
-  const bases = [
-    {
-      kind: "head",
-      id: "head:HEAD",
-      ref: "HEAD",
-      label: current ? `HEAD (${current})` : "HEAD",
-      badge: "HEAD",
-    },
-    ...(local ?? []).map((b) => ({
-      kind: "local",
-      id: `local:${b.name}`,
-      ref: b.name,
-      label: b.name,
-      badge: b.current ? "current" : "local",
-    })),
-    ...(remote ?? []).map((b) => ({
-      kind: "remote",
-      id: `remote:${b.name}`,
-      ref: b.name,
-      label: b.name,
-      badge: "remote",
-    })),
-  ];
-
-  return { existing, bases, localNames };
+  return { existing, localNames };
 }
 
 export function worktreeRequest({
   mode = "new",
   branchName = "",
-  baseRef = "HEAD",
+  choice = null,
   pickedExisting = null,
   folder = "",
   open = true,
@@ -89,11 +64,9 @@ export function worktreeRequest({
       return { ok: false, error: pickedExisting.note || "That branch is already checked out in a worktree." };
     }
     const name = pickedExisting.branch;
-    const base =
-      pickedExisting.kind === "remote" && !pickedExisting.localExists && pickedExisting.remote !== "origin"
-        ? pickedExisting.name
-        : undefined;
-    return { ok: true, values: { name, base, path, open: select } };
+    if (choice?.mode !== "continue" || choice.branch !== name)
+      return { ok: false, error: "Confirm the source of this work branch." };
+    return { ok: true, values: { name, choice, path, open: select } };
   }
 
   const name = String(branchName ?? "").trim();
@@ -107,6 +80,6 @@ export function worktreeRequest({
       error: `Branch ${name} already exists locally. Switch to Existing branch to check it out, or pick another name.`,
     };
   }
-  const base = String(baseRef ?? "HEAD").trim() || "HEAD";
-  return { ok: true, values: { name, base, path, open: select } };
+  if (choice?.mode !== "new") return { ok: false, error: choice ? "Use Existing branch to continue this branch." : "Choose a base." };
+  return { ok: true, values: { name, choice, path, open: select } };
 }

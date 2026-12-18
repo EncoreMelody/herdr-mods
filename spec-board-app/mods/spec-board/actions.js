@@ -155,11 +155,11 @@ export async function isTracked(spec) {
 export async function copySpec(spec, to) {
   const dest = join(to, "tasks", spec.dir);
   if (isWin()) {
-    await powershell(`$d=${psQuote(native(dest))}; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null; `
-      + `Copy-Item -LiteralPath ${psQuote(native(spec.path))} -Destination $d -Recurse -Force`);
+    await powershell(`$d=${psQuote(native(dest))}; New-Item -ItemType Directory -Force -Path $d | Out-Null; `
+      + `Get-ChildItem -LiteralPath ${psQuote(native(spec.path))} -Force | Copy-Item -Destination $d -Recurse -Force -ErrorAction Stop`);
     return dest;
   }
-  const r = await runOn("sh", ["-c", 'mkdir -p "$(dirname "$2")" && cp -R "$1" "$2"', "sh", spec.path, dest]);
+  const r = await runOn("sh", ["-c", 'mkdir -p "$2" && cp -R "$1/." "$2/"', "sh", spec.path, dest]);
   if (r.code !== 0) throw new Error((r.stderr || `exit ${r.code}`).trim());
   return dest;
 }

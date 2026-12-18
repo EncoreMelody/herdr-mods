@@ -1,6 +1,6 @@
 {
   "app": "git-client-app",
-  "description": "A Git client in one panel: stage files and hunks, commit (amend, commit all, push, an AI message), the commit graph with a search, branches, pull requests (view, checkout, merge/squash/rebase, mark ready, close), tags, remotes, worktrees, stashes, a file's history and blame, and an agent for merge conflicts. Fetch, pull and push from its bar, or update a submodule to a remote branch you choose.",
+  "description": "A Git client in one panel: stage files and hunks, commit (amend, commit all, push, an AI message), the commit graph with a search, branches, pull requests (view, checkout, merge/squash/rebase, mark ready, close), tags, remotes, worktrees with a choice of local or refreshed remote bases, stashes, a file's history and blame, and an agent for merge conflicts. Fetch, pull and push from its bar, or update a submodule to a remote branch you choose.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-client-app",
   "credit": { "text": "Based on Git Graph for Herdr by rabeeh-ta (MIT license).", "url": "https://github.com/rabeeh-ta/herdr-git-graph" },
   "settings": [

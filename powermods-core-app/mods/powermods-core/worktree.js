@@ -9,6 +9,7 @@
 import { run, spaces, panes, notify, hc, openOverlay, shared, setShared, home, exec } from "herdr";
 import { KEY, norm, samePath, inside, slug, repoName, rootSetting, rootFor, homeOf, windowsOn, git, mainCheckout, parseWorktrees } from "./paths.js";
 import { repoConfig, trusted, trustValue, copyFilesFolder, copyIgnored, commandsOf, writeRunner, readStatus, removeRunner } from "./setup.js";
+import { planBranch, addBranch } from "./bases.js";
 import { agentStart } from "./core.js";
 
 export const STATE = (globalThis.__powermodsCore ??= { queue: [], jobs: new Map(), beat: 0, seq: 0 });
@@ -105,10 +106,11 @@ export const leave = (copy) => { delete STATE.copies[copy]; };
  * { path, spaceId, copied, setup: "none" | "running", done } (`done` resolves when the setup ends:
  * { ok, error? }). Rejects with a message for the person.
  *
- * req: { repo, branch, base?, on?, path?, name?, select?, prepare?, agent? }
+ * req: { repo, branch, choice, validate?, on?, path?, name?, select?, prepare?, agent? }
  *   repo     a folder inside the repository
- *   branch   the branch: an existing one is used, one only on origin is tracked, else a new one from `base`
- *   base     the start of a new branch (default HEAD)
+ *   branch   the work branch
+ *   choice   an explicit selection from the worktree form
+ *   validate optional check of the final commit before checkout
  *   on       the machine (a space's `machine`), null for this computer
  *   path     a folder typed by the person, in place of the central folder
  *   name     the name of the new space (default: the agent's tab, else the branch)
@@ -192,28 +194,21 @@ async function runCreate(cx, j, copy) {
   const path = r.path ? norm(r.path) : `${rootFor(on, homeDir, await windowsOn(on))}/${repoName(main)}/${slug(branch)}`;
   record(j, { repo: repoName(main), main, path });
 
-  const exists = (await git(main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], on)).ok;
-  const remote = !exists && (await git(main, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`], on)).ok;
-  if (exists) {
-    const used = parseWorktrees((await git(main, ["worktree", "list", "--porcelain"], on)).raw).map((w) => w.branch);
-    if (used.includes(branch)) throw new Error(`${branch} is checked out in another worktree: pick another name.`);
+  // HEAD belongs to the checkout where the person opened the form.
+  const plan = await planBranch((args) => git(r.repo, args, on, 60000), branch, r.choice);
+  const runGit = (args) => git(main, args, on, args[0] === "worktree" ? 600000 : 60000);
+  if (r.validate) await r.validate(plan.oid);
+  if (!plan.create) {
+    const list = await runGit(["worktree", "list", "--porcelain"]);
+    if (!list.ok) throw new Error(list.err);
+    if (parseWorktrees(list.raw).some((w) => w.branch === branch))
+      throw new Error(branch + " is checked out in another worktree. Pick another name.");
   }
-  // An existing branch is used; one only on origin starts from there and tracks it; else a new one from base.
-  const add = exists ? ["worktree", "add", path, branch]
-    : remote && !r.base ? ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`]
-    : ["worktree", "add", "-b", branch, path, r.base || "HEAD"];
   // Windows: the worktree folder is deeper than the main checkout, so a long file name can pass MAX_PATH
   // (260). Turn on long paths for the repository (worktrees share its config) unless the person set it.
   if ((await windowsOn(on)) && !(await git(main, ["config", "--get", "core.longpaths"], on)).out) await git(main, ["config", "core.longpaths", "true"], on);
-  const made = await git(main, add, on, 600000);
+  await addBranch(runGit, branch, path, plan);
   j.beat = Date.now();
-  if (!made.ok) {
-    // A failed checkout leaves a registered worktree and a new branch: remove them, so a retry starts clean.
-    await git(main, ["worktree", "remove", "--force", path], on);
-    await git(main, ["worktree", "prune"], on);
-    if (!exists) await git(main, ["branch", "-D", branch], on);
-    throw new Error(made.err || "git worktree add failed.");
-  }
 
   record(j, { state: "copy" });
   let copied = on ? 0 : await copyFilesFolder(path);

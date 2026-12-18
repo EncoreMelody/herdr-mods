@@ -62,8 +62,7 @@ async function viaCore(action, values, ctx, { quiet }) {
     return { ok: true };
   }
   const name = String(values.name ?? "").trim();
-  const base = String(values.base ?? "").trim() || undefined;
-  const r = await wt.create({ repo: ctx.root, branch: name, base, on: ctx.on ?? null, path: String(values.path ?? "").trim() || undefined, select: values.open !== false, name });
+  const r = await wt.create({ repo: ctx.root, branch: name, choice: values.choice, on: ctx.on ?? null, path: String(values.path ?? "").trim() || undefined, select: values.open !== false, name });
   if (!quiet) notify({ title: r.setup === "running" ? `Setting up the worktree of ${name}` : doneText(action, values), body: r.path, level: "success", timeout: 3000 });
   return { ok: true };
 }

@@ -1,3 +1,4 @@
+import { BasePicker } from "./base-picker.js";
 // New Worktree dialog, opened with props { role: "worktree", action, ctx }.
 // Lets the user either create a new branch (from HEAD or any local/remote branch)
 // or open an existing local or remote branch in a new worktree via PowerMods Core.
@@ -5,7 +6,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, exec, theme } from "herdr";
 import { READ } from "./git.js";
-import { refsArgs, parseRefs, parseWorktrees } from "./refs.js";
+import { parseWorktrees } from "./refs.js";
 import { describeError } from "./errors.js";
 import { perform, openErrorDialog } from "./act.js";
 import { maybeWorktrees } from "./core.js";
@@ -20,7 +21,7 @@ export class WorktreeDialog {
     this.action = action;
     this.mode = "new";
     this.scope = "all";
-    this.baseRef = "HEAD";
+    this.picker = new BasePicker(cx, ctx.root, ctx.on);
     this.pickedId = null;
     this.open = true;
     this.busy = false;
@@ -52,34 +53,26 @@ export class WorktreeDialog {
     cx.timer.after(60, () => { if (this.mode === "new") this.nameInput.focus(); });
     cx.timer.after(400, () => { if (this.mode === "new" && !this.focused) this.nameInput.focus(); });
 
-    this.data = action?.local ? { local: action.local, remote: action.remote ?? [], worktrees: action.worktrees ?? [] } : null;
-    this.loading = !this.data && Boolean(ctx?.root);
-    if (!this.data && ctx?.root) {
-      const git = (args) => exec("git", [...READ, ...args], { cwd: ctx.root, on: ctx.on });
-      cx.spawn(async (cx) => {
-        try {
-          const [refs, wts] = await Promise.all([git(refsArgs()), git(["worktree", "list", "--porcelain"])]);
-          if (refs.code === 0) {
-            const parsed = parseRefs(refs.stdout);
-            this.data = { local: parsed.local, remote: parsed.remote, worktrees: parseWorktrees(wts.stdout) };
-          }
-        } catch {
-          // Leave empty list if git fails; user can still type a new branch name.
-        } finally {
-          this.loading = false;
-          cx.notify();
-        }
-      });
-    }
+    this.taken = action?.worktrees ?? [];
+    cx.spawn(async (cx) => {
+      const result = await exec("git", [...READ, "worktree", "list", "--porcelain"], { cwd: ctx.root, on: ctx.on }).catch(() => null);
+      if (result?.code === 0) this.taken = parseWorktrees(result.stdout);
+      cx.notify();
+    });
   }
 
   options() {
-    return worktreeBranchOptions(this.data ?? {});
+    const refs = this.picker.data?.branches ?? [];
+    const local = refs.filter((b) => !b.remote && b.ref !== "HEAD");
+    const remote = refs.filter((b) => b.remote).map((b) => ({ name: b.remote + "/" + b.name, branch: b.name, remote: b.remote }));
+    return worktreeBranchOptions({ local, remote, worktrees: this.taken });
   }
 
   setMode(mode, cx) {
     if (this.mode === mode || this.busy) return;
     this.mode = mode;
+    this.picker.picked = null;
+    this.pickedId = null;
     this.scope = "all";
     this.error = null;
     this.filter = "";
@@ -94,10 +87,12 @@ export class WorktreeDialog {
     const { ctx, overlay } = props();
     const opts = this.options();
     const pickedExisting = opts.existing.find((x) => x.id === this.pickedId) ?? null;
+    const branch = this.mode === "new" ? this.branchName.trim() : pickedExisting?.branch;
+    const choice = this.picker.choice(branch);
     const req = worktreeRequest({
       mode: this.mode,
       branchName: this.branchName,
-      baseRef: this.baseRef,
+      choice,
       pickedExisting,
       folder: this.folder,
       open: this.open,
@@ -128,7 +123,6 @@ export class WorktreeDialog {
     const pickedExisting = opts.existing.find((x) => x.id === this.pickedId) ?? null;
     const matchScope = (k) => this.scope === "all" || k === this.scope || k === "head";
     const matchText = (s) => !this.filter || s.toLowerCase().includes(this.filter);
-    const bases = opts.bases.filter((b) => matchScope(b.kind) && matchText(b.label));
     const existing = opts.existing.filter((b) => matchScope(b.kind) && matchText(b.name));
 
     const previewBranch = this.mode === "existing" ? (pickedExisting?.branch ?? "<branch>") : (this.branchName.trim() || "<branch>");
@@ -185,40 +179,24 @@ export class WorktreeDialog {
       .child(h_flex().flex_none().mt(10).p(3).gap(3).rounded(8).bg(t.background).border_1().border_color(t.border)
         .child(tab("gwt-mode-new", "new", "New branch"))
         .child(tab("gwt-mode-existing", "existing", "Existing branch")))
-      .child(v_flex().id("gwt-body").flex_1().min_h(0).pt(10)
+      .child(v_flex().id("gwt-body").overflow_y_scrollbar().flex_1().min_h(0).pt(10)
         .when(this.mode === "new", (el) => el
           .child(div().pb(5).text_size(11.5).text_color(t.dim).child("Branch name"))
           .child(Input.new(this.nameInput).h(34).px(10).rounded(8).border_1()
             .border_color(this.focused === "name" ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground))
-          .child(h_flex().pt(10).pb(5).gap(6).items_center()
-            .child(div().text_size(11.5).text_color(t.dim).child("Start from"))
-            .child(div().max_w(180).truncate().px(6).py(1).rounded(4).bg(t.raised).border_1().border_color(t.border)
-              .text_size(11).text_color(t.accent).child(this.baseRef))
-            .child(div().flex_1())
-            .child(scopePill("all", "All")).child(scopePill("local", "Local")).child(scopePill("remote", "Remote")))
-          .child(filterBox())
-          .child(v_flex().id("gwt-bases").h(118).w_full().flex_none().mt(6).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
-            .when(this.loading, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("Loading branches…")))
-            .when(!this.loading && bases.length === 0, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("No matching branches")))
-            .children(bases.slice(0, MAX_SHOWN).map((b, i) => branchRow({
-              id: `gwt-b-${i}`,
-              selected: this.baseRef === b.ref,
-              disabled: false,
-              glyph: b.kind === "remote" ? "cloud" : b.kind === "head" ? "commit" : "branch",
-              title: b.label,
-              badge: b.badge,
-              note: null,
-              onClick: (cx) => { this.baseRef = b.ref; this.error = null; cx.notify(); },
-            })))))
+          .child(this.picker.render(t, this.branchName.trim(), this.busy))
+          .when(Boolean(this.branchName.trim()) && this.picker.data && !this.picker.options(this.branchName.trim()).fresh,
+            (e) => e.child(div().text_color(t.ansi3).child("This branch already exists. Use Existing branch or change the name."))))
         .when(this.mode === "existing", (el) => el
           .child(h_flex().pb(5).gap(6).items_center()
             .child(div().text_size(11.5).text_color(t.dim).child("Branch"))
+            .child(div().id("gwt-refresh").text_color(t.accent).cursor_pointer().on_click((_e, cx) => { if (!this.busy) this.picker.refresh(cx); }).child("Refresh"))
             .child(div().flex_1())
             .child(scopePill("all", "All")).child(scopePill("local", "Local")).child(scopePill("remote", "Remote")))
           .child(filterBox())
-          .child(v_flex().id("gwt-existing").h(178).w_full().flex_none().mt(6).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
-            .when(this.loading, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("Loading branches…")))
-            .when(!this.loading && existing.length === 0, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("No matching branches")))
+          .child(v_flex().id("gwt-existing").h(110).w_full().flex_none().mt(6).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar()
+            .when(this.picker.loading, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("Loading branches…")))
+            .when(!this.picker.loading && existing.length === 0, (l) => l.child(div().p(8).text_size(11.5).text_color(t.dim).child("No matching branches")))
             .children(existing.slice(0, MAX_SHOWN).map((b, i) => branchRow({
               id: `gwt-e-${i}`,
               selected: this.pickedId === b.id,
@@ -227,8 +205,11 @@ export class WorktreeDialog {
               title: b.name,
               badge: b.badge,
               note: b.note,
-              onClick: (cx) => { this.pickedId = b.id; this.error = null; cx.notify(); },
+              onClick: (cx) => { this.pickedId = b.id;
+                this.picker.picked = b.remote && !b.localExists ? { ref: "refs/remotes/" + b.name, branch: b.branch } : null;
+                this.error = null; cx.notify(); },
             }))))
+          .when(Boolean(pickedExisting), (e) => e.child(this.picker.render(t, pickedExisting.branch, this.busy)))
           .when(Boolean(pickedExisting), (el2) => el2.child(div().pt(6).w_full().min_w(0).text_size(11.5).text_color(t.muted).child(pickedExisting.note))))
         .child(div().pt(10).pb(5).text_size(11.5).text_color(t.dim).child("Folder (optional)"))
         .child(Input.new(this.folderInput).h(34).px(10).rounded(8).border_1()

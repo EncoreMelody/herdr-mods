@@ -1,6 +1,6 @@
 {
   "app": "issues-app",
-  "description": "The pull requests of the shown space, grouped by what each one waits for, with a page for each one (description, conversation, checks, files and details), a right-click menu, an Open filter selected by default and an agent review. Needs gh. Based on Herdr Ranch.",
+  "description": "The pull requests of the shown space, grouped by what each one waits for, with a page for each one (description, conversation, checks, files and details), a right-click menu, an Open filter selected by default and an agent review with a choice of worktree base. Needs gh. Based on Herdr Ranch.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/issues-app",
   "credit": { "text": "Based on Herdr Ranch by Jelle Slowack (MIT license).", "url": "https://github.com/jslowack/herdr-ranch" },
   "settings": [

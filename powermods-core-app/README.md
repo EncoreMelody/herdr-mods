@@ -57,7 +57,7 @@ A repository can have `.herdr/worktree.json`:
 
 ## What happens when a mod makes a worktree
 
-1. `git worktree add` in the main checkout. An existing branch is used. A branch that is only on `origin` is tracked. Else a new branch starts from the given commit (default `HEAD`).
+1. Choose a local or remote base for each new branch. The form refreshes branches on open. The core fetches the selected remote again at creation and uses the latest commit without changing the main checkout. If offline, retry or confirm the cached commit. Rewritten or deleted branches require a new selection. Existing branches advance only by fast-forward. Divergence stops creation.
 2. The files of the files folder (this computer only), then the files of `copy` and `.worktreeinclude`. No file in the worktree is overwritten.
 3. A new space opens in the worktree.
 4. The commands run in a `setup` tab of that space: first the commands of the Settings, then the commands of the repository (PowerShell on Windows, `sh` elsewhere). You see the output and can answer a question of a command.
@@ -67,14 +67,14 @@ Without setup commands, the space opens with the agent at once.
 
 ## For mod authors
 
-A mod cannot import a file of another mod. The core puts its API on `globalThis.powermods`. Copy `client/core.js` into your mod (or add your mod to `tools/sync-core-client.mjs`) and call:
+A mod cannot import a file of another mod. The core puts its API on `globalThis.powermods`. Copy `client/core.js` and `client/base-picker.js` into your mod. Initialize `this.picker = new BasePicker(cx, repo, on)` from the latter module when the form opens and include `this.picker.render(theme(), branch, busy)` in the form. Enable creation when `this.picker.choice(branch)` returns a selection. API v2 rejects requests without one.
 
 ```js
 import { worktrees } from "./core.js";
 
 const r = await worktrees().create({
   repo, branch, on,            // the repository (any folder in it), the branch, the machine (null: here)
-  base: "HEAD",                // optional: the start of a new branch
+  choice: this.picker.choice(branch),
   path: undefined,             // optional: a folder that the person typed
   name: "my space",            // optional: the name of the space
   select: true,                // optional: false keeps the shown space
@@ -93,4 +93,4 @@ worktrees().preview({ repo, branch });               // the folder as text, with
 
 ## What it runs
 
-`git` (`rev-parse`, `show-ref`, `check-ref-format`, `worktree add | remove | prune | list`, `branch -D` after a failed add, `config core.longpaths` on Windows, `ls-files` for the copy), PowerShell or `sh` to copy files and to run the setup script, `hc read` for the output of the setup tab. It writes the setup scripts to `~/.config/herdr-app/data/powermods-core/` (on another machine, `~/.herdr/powermods-core/`) and deletes them after. It opens and closes spaces and tabs (`space.new`, `tab.new`, `tab.close` of its own setup tab, `space.close` of a space that works only in a removed worktree). When `daily-log` is installed and on, it writes `~/.config/herdr-app/data/daily-log/sessions.json` every 5 s when something changed: for each live terminal with the `resume.session` label of agent-resume, the session id, the name of its tab (when someone named it), its space and its terminal. Entries older than 90 days go. No network.
+`git` (`rev-parse`, `show-ref`, `check-ref-format`, `worktree add | remove | prune | list`, `ls-remote`, `fetch`, `for-each-ref`, `merge-base`, `update-ref`, `config core.longpaths` on Windows, `ls-files` for the copy), PowerShell or `sh` to copy files and to run the setup script, `hc read` for the output of the setup tab. It writes the setup scripts to `~/.config/herdr-app/data/powermods-core/` (on another machine, `~/.herdr/powermods-core/`) and deletes them after. It opens and closes spaces and tabs (`space.new`, `tab.new`, `tab.close` of its own setup tab, `space.close` of a space that works only in a removed worktree). When `daily-log` is installed and on, it writes `~/.config/herdr-app/data/daily-log/sessions.json` every 5 s when something changed: for each live terminal with the `resume.session` label of agent-resume, the session id, the name of its tab (when someone named it), its space and its terminal. Entries older than 90 days go. Worktree creation contacts the configured Git remotes.

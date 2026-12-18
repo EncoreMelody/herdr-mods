@@ -1,3 +1,4 @@
+import { BasePicker } from "./base-picker.js";
 // Spec Board for the Herdr app: the SDD specs (tasks/prd-<slug>/) of the shown
 // space's repository and of its git worktrees, with their status, phase and
 // task progress. It reads, edits and deletes the markdown of a spec, and starts
@@ -449,7 +450,7 @@ export default class SpecBoard extends View {
     const suggestion = spec ? `${branchPrefix()}${spec.slug}` : branchFrom(request);
     const state = InputState.new({ value: suggestion });
     state.on("change", (_e, cx) => cx.notify());
-    this.sheet = { kind: "worktree", spec, request, state, mode, copy: true, commit: spec ? "checking" : null, error: "", busy: false };
+    this.sheet = { kind: "worktree", spec, request, state, mode, picker: this.demo ? null : new BasePicker(cx, spec?.where.path ?? this.repo.root, machine()), copy: false, commit: spec ? "checking" : null, error: "", busy: false };
     this.menu = null;
     cx.timer.after(40, () => state.focus());
     if (spec && !this.demo && this.repo?.git) {
@@ -495,13 +496,27 @@ export default class SpecBoard extends View {
         const from = sh.spec?.where.path ?? this.repo.root;
         try { await checkBranch(from, branch); } catch { throw new Error(this.s("badBranch")); }
         // PowerMods Core makes the worktree (its folder, its setup) and starts the agent after the setup.
-        // A new branch starts from the commit of the checkout that holds the spec.
-        const spec = sh.spec, copy = Boolean(spec && sh.commit !== "committed" && sh.copy);
-        const base = (await gitIn(from, ["rev-parse", "HEAD"]).catch(() => "")).trim() || undefined;
+        const spec = sh.spec;
+        const choice = sh.picker.choice(branch);
+        let copy = false;
+        const validate = async (oid) => {
+          if (!spec) return;
+          const folder = "tasks/" + spec.dir;
+          const diff = await gitIn(from, ["diff", "--name-only", oid, "--", folder]);
+          const state = await commitState(spec);
+          if (!diff.trim() && state === "committed") return;
+          const key = branch + ":" + oid;
+          if (sh.confirmKey !== key || !sh.copy) {
+            sh.copy = false;
+            sh.confirmKey = key;
+            throw new Error("The specification is missing or different at " + oid.slice(0, 8) + ". Change the base or confirm copying your local files.");
+          }
+          copy = true;
+        };
         let skill;
         const made = await worktrees().create({
-          repo: from, branch, base, on: machine(), name: spec?.slug,
-          prepare: copy ? async ({ path }) => { await copySpec(spec, path); } : undefined,
+          repo: from, branch, choice, validate, on: machine(), name: spec?.slug,
+          prepare: async ({ path }) => { if (copy) await copySpec(spec, path); },
           agent: async ({ path }) => {
             skill = await resolveSkill(spec ? flowNames() : triageNames(), path);
             const task = spec ? promptFor(skill, `--prd ${spec.slug}${sh.mode ? ` --modo ${sh.mode}` : ""}`) : promptFor(skill, `--prompt ${quoteArg(sh.request)}`);
@@ -1146,16 +1161,17 @@ export default class SpecBoard extends View {
     if (sh.kind === "worktree") {
       const branch = sh.state.value().trim();
       const where = this.repo ? maybeWorktrees()?.preview({ repo: this.repo.root, branch: branch || "…" }) ?? this.s("noCore") : "";
-      const needCopy = sh.spec && sh.commit && sh.commit !== "committed" && sh.commit !== "checking";
+      const needCopy = Boolean(sh.confirmKey);
       return box.child(title(this.s("wtTitle")))
         .child(hint(sh.spec ? sh.spec.slug : sh.request))
         .child(v_flex().gap(4)
           .child(div().text_size(11).font_semibold().text_color(t.muted).child(this.s("branch")))
           .child(field(Input.new(sh.state).w_full().h(22).text_size(13), "sb-wt-branch"))
           .child(hint(this.s("wtWhere", { path: native(where) }), t.dim)))
+        .when(Boolean(sh.picker), (e) => e.child(sh.picker.render(t, branch, sh.busy)))
         .when(sh.commit === "checking", (e) => e.child(hint(this.s("checking"), t.dim)))
         .when(Boolean(needCopy), (e) => e.child(v_flex().gap(8).p(10).rounded(9).bg(tint(t.blocked, "14")).border_1().border_color(tint(t.blocked, "55"))
-          .child(div().text_size(12).text_color(t.foreground).child(this.s("notCommitted", { state: this.s(`st_${sh.commit}`) })))
+          .child(div().text_size(12).text_color(t.foreground).child("Copy local specification files into the new worktree? Matching files will be overwritten."))
           .child(h_flex().id("sb-copy").gap(8).items_center().cursor_pointer()
             .on_click((_e, cx) => { sh.copy = !sh.copy; cx.notify(); })
             .child(div().size(16).rounded(4).flex().items_center().justify_center().border_1()
@@ -1165,7 +1181,7 @@ export default class SpecBoard extends View {
         .when(Boolean(sh.error), (e) => e.child(err(sh.error)))
         .child(h_flex().gap(8)
           .child(this.btn(t, "sb-wt-go", this.s("wtCreate"), (cx) => this.createWorktree(cx),
-            { tone: "primary", symbol: sh.busy ? "spinner" : "git-branch", disabled: sh.busy || !branch || sh.commit === "checking" }))
+            { tone: "primary", symbol: sh.busy ? "spinner" : "git-branch", disabled: sh.busy || !branch || (!this.demo && !sh.picker?.choice(branch)) || sh.commit === "checking" }))
           .child(div().flex_1()).child(cancel));
     }
 

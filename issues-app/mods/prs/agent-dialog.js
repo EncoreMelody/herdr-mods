@@ -1,3 +1,4 @@
+import { BasePicker } from "./base-picker.js";
 // Start an agent on a work item in a fresh git worktree, and the Prompts dialog behind the
 // cog. Part of prs and issues: each opens itself as one of these dialogs with
 // props.dialog "agent" or "prompts". The source is shared/agent-dialog.js.
@@ -187,6 +188,7 @@ export class AgentDialog extends View {
   loadRepo(cx) {
     const p = props() ?? {}, on = p.on ?? null, folder = this.repoDir ?? p.repo;
     const n = this.repoSeq = (this.repoSeq ?? 0) + 1;
+    this.picker = null;
     this.loadingRepo = true; this.repoError = "";
     this.main = null; this.base = ""; this.repoTemplates = {}; this.branchState = null; this.branchSeq = (this.branchSeq ?? 0) + 1;
     cx.notify();
@@ -201,6 +203,7 @@ export class AgentDialog extends View {
         } else if (this.repoDir) error = `Not a git repository: ${folder}`;
       } catch (e) { error = `Cannot read the repository: ${e?.message ?? e}`; }
       if (n !== this.repoSeq) return;
+      if (main) this.picker = new BasePicker(cx, main, on);
       this.main = main; this.repoTemplates = templates; this.base = base; this.repoError = error;
       if (home) this.home = home;
       if (!this.repoDir && main) this.defaultMain = main;
@@ -400,7 +403,7 @@ export class AgentDialog extends View {
   }
 
   start(cx) {
-    if (this.busy || !this.agent) return;
+    if (this.busy || !this.agent || (this.target === "worktree" && !this.picker?.choice(this.branch.value().trim()))) return;
     this.busy = true; this.error = "";
     cx.spawn(async (cx) => {
       try { await this.create(); this.close(); }
@@ -439,7 +442,7 @@ export class AgentDialog extends View {
     // "setup" tab of the new space, and then starts the agent (see powermods-core-app).
     const tab = p.tabs?.[this.mode] ?? p.title;
     const r = await worktrees().create({
-      repo: main, branch, on, name: cut(tab ?? branch, 40), select: !this.stay,
+      repo: main, branch, choice: this.picker?.choice(branch), on, name: cut(tab ?? branch, 40), select: !this.stay,
       agent: { ...launch, tab },
     });
     keepAgent(this.agent.name);
@@ -564,7 +567,7 @@ export class AgentDialog extends View {
     const pickable = this.kind === "issue" && this.target === "worktree";
     const preview = this.prompt.value().split("\n").slice(0, 5).join("\n");
     const path = this.main ? maybeWorktrees()?.preview({ repo: this.main, branch: branch || "…" }) ?? "(PowerMods Core is not running)" : "";
-    const branchStatus = { exists: "exists: reuses it", remote: "on origin: starts from it", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState]
+    const branchStatus = { exists: "exists: reuses it", remote: "on origin", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState]
       ?? (this.renamed ? `new (${this.renamed} is in use)` : "new");
 
     return v_flex().id("dispatch").size_full().text_size(fs.body).text_color(t.foreground).bg(t.background).track_focus(this.handle)
@@ -599,7 +602,8 @@ export class AgentDialog extends View {
                 .child(div().flex_1().min_w(0).font_family("Menlo").text_size(fs.meta).child(Input.new(this.branch)))
                 .when(Boolean(this.branchState), (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(this.branchState === "busy" || this.branchState === "invalid" ? t.ansi1 : this.branchState === "new" ? t.dim : t.ansi3)
                   .child(branchStatus))))
-              .when(Boolean(this.main), (e) => e.child(div().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(`from ${this.base || "HEAD"} · ${path}`))), { alignTop: true }))
+              .when(Boolean(this.main), (e) => e.child(div().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(path))), { alignTop: true }))
+            .when(Boolean(this.picker), (e) => e.child(this.picker.render(t, branch, this.busy)))
             : (() => {
               const list = this.openSpaces(), chosen = this.chosenSpace();
               return ui.field("Space", v_flex().gap(4)
@@ -638,7 +642,7 @@ export class AgentDialog extends View {
         ui.hint("Esc cancels"),
         ui.button("cancel", "Cancel", null, true, () => this.close()),
         ui.button("start", this.busy ? "Starting…" : verb, "primary", !this.busy && Boolean(this.agent) && !(this.target === "worktree" && this.loadingRepo)
-          && (this.target === "space" ? Boolean(this.chosenSpace()) : this.branchState !== "invalid" && this.branchState !== "busy"), (cx) => this.start(cx)),
+          && (this.target === "space" ? Boolean(this.chosenSpace()) : Boolean(this.picker?.choice(branch)) && this.branchState !== "invalid" && this.branchState !== "busy"), (cx) => this.start(cx)),
       ]));
   }
 }

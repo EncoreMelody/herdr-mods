@@ -86,7 +86,7 @@ globalThis.powermods = {
 |---|---|---|
 | `repo` | string | The main checkout of the repository. |
 | `branch` | string | The branch of the worktree. The caller makes the name. |
-| `base` | string, optional | The start point of a new branch. Default: `HEAD`. |
+| `choice` | object | The explicit base or continuation selected in the form. |
 | `on` | string, optional | The machine. Default: this machine. |
 | `path` | string, optional | A folder that the person typed. It replaces the central folder. |
 | `space` | object, optional | `{ name }` of the new space. |
@@ -95,11 +95,10 @@ globalThis.powermods = {
 The core does all the steps:
 
 1. It finds the folder: `<root>/<repo name>/<slug of branch>`, or `path`.
-2. It runs `git worktree add`. It uses `--track` when the branch is only on
-   `origin`. On Windows, it sets `core.longpaths` when the person did not set
-   it.
-3. If step 2 fails, it removes the registered worktree and runs
-   `git worktree prune`, so that a retry starts clean.
+2. It verifies the selected commit, fetching the remote again if online.
+   It stops on rewritten history or divergence and validates the specification.
+3. It creates the worktree from the verified commit or continues an existing
+   branch, allowing only a fast-forward. Windows uses long paths by default.
 4. It opens a new space in the worktree.
 5. It runs the setup (see "Setup").
 6. If the setup ends with code 0, it starts the agent of `request.agent`.

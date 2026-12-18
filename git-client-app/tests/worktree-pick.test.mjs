@@ -37,40 +37,16 @@ const opts = worktreeBranchOptions({ local, remote, worktrees });
   assert.match(byId.get("remote:origin/feat/remote-only").note, /tracking origin\/feat\/remote-only/);
 }
 
-// ---- Bases list includes HEAD, all local branches, and all remote branches (even ones in worktrees)
+// ---- Existing branches require a confirmed source, including non-origin remotes
 {
-  const baseRefs = opts.bases.map((b) => b.ref);
-  assert.deepEqual(baseRefs, [
-    "HEAD",
-    "main",
-    "feat/open-wt",
-    "feat/free",
-    "origin/main",
-    "origin/feat/open-wt",
-    "origin/feat/remote-only",
-    "upstream/feat/fork",
-  ]);
-  assert.equal(opts.bases[0].label, "HEAD (main)");
-}
-
-// ---- Existing mode requests
-{
-  const byId = new Map(opts.existing.map((x) => [x.id, x]));
-
-  assert.equal(worktreeRequest({ mode: "existing", pickedExisting: null }).ok, false);
-  assert.equal(worktreeRequest({ mode: "existing", pickedExisting: byId.get("local:main") }).ok, false);
-
-  // Local branch
-  const locReq = worktreeRequest({ mode: "existing", pickedExisting: byId.get("local:feat/free"), folder: "  ", open: true });
-  assert.deepEqual(locReq, { ok: true, values: { name: "feat/free", base: undefined, path: "", open: true } });
-
-  // Origin remote branch (not local): PowerMods Core tracks origin/<branch> when base is undefined
-  const orgReq = worktreeRequest({ mode: "existing", pickedExisting: byId.get("remote:origin/feat/remote-only"), open: false });
-  assert.deepEqual(orgReq, { ok: true, values: { name: "feat/remote-only", base: undefined, path: "", open: false } });
-
-  // Non-origin remote branch (not local): passes full remote ref as base
-  const upReq = worktreeRequest({ mode: "existing", pickedExisting: byId.get("remote:upstream/feat/fork"), folder: "/tmp/wt" });
-  assert.deepEqual(upReq, { ok: true, values: { name: "feat/fork", base: "upstream/feat/fork", path: "/tmp/wt", open: true } });
+  for (const pickedExisting of opts.existing) {
+    const request = { mode: "existing", pickedExisting };
+    assert.equal(worktreeRequest(request).ok, false);
+    const choice = { mode: "continue", branch: pickedExisting.branch, remote: pickedExisting.remote };
+    const result = worktreeRequest({ ...request, choice, folder: " /tmp/wt ", open: false });
+    assert.equal(result.ok, !pickedExisting.disabled);
+    if (result.ok) assert.deepEqual(result.values, { name: pickedExisting.branch, choice, path: "/tmp/wt", open: false });
+  }
 }
 
 // ---- New branch mode requests and validation
@@ -80,17 +56,19 @@ const opts = worktreeBranchOptions({ local, remote, worktrees });
   assert.equal(worktreeRequest({ mode: "new", branchName: "has space", localNames: opts.localNames }).ok, false);
   assert.match(worktreeRequest({ mode: "new", branchName: "feat/free", localNames: opts.localNames }).error, /already exists locally/);
 
+  assert.equal(worktreeRequest({ branchName: "new-name" }).ok, false);
+  const choice = { mode: "new", ref: "refs/remotes/origin/feat/remote-only" };
   const okNew = worktreeRequest({
     mode: "new",
     branchName: "feat/from-remote",
-    baseRef: "origin/feat/remote-only",
+    choice,
     folder: "",
     open: true,
     localNames: opts.localNames,
   });
   assert.deepEqual(okNew, {
     ok: true,
-    values: { name: "feat/from-remote", base: "origin/feat/remote-only", path: "", open: true },
+    values: { name: "feat/from-remote", choice, path: "", open: true },
   });
 }
 
