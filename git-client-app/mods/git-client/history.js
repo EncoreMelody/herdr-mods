@@ -1026,10 +1026,12 @@ export class History {
             .text_size(10).font_semibold().text_color(badgeColor)
             .child(isBase ? "From" : "To"));
         }))
-      .child(div().w(this.cols.date).flex_none().text_right().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : ago(commit.time)))
-      .when(this.wide, (e) => e
-        .child(div().w(this.cols.author).flex_none().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : commit.author))
-        .child(div().w(this.cols.hash).flex_none().font_family(mono).text_size(11).text_color(t.muted).child(commit.uncommitted ? "*" : commit.hash.slice(0, 8))));
+      // The same columns as the header (trailing()): the header menu hides them in both.
+      .children(this.trailing().map((k) => k === "date"
+        ? div().w(this.cols.date).flex_none().text_right().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : ago(commit.time))
+        : k === "author"
+          ? div().w(this.cols.author).flex_none().truncate().text_color(t.muted).child(commit.uncommitted ? "*" : commit.author)
+          : div().w(this.cols.hash).flex_none().font_family(mono).text_size(11).text_color(t.muted).child(commit.uncommitted ? "*" : commit.hash.slice(0, 8))));
   }
 
   toolbar(t) {
