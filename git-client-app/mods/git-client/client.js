@@ -79,6 +79,7 @@ const pullMode = () => (["config", "ff-only", "rebase", "merge"].includes(shared
 const prune = () => shared("git-client.prune") !== false;
 const NARROW = 380, WIDE = 820;
 const KEY_SIDEBAR_W = "git-client.sidebarWidth";
+const KEY_SIDEBAR_COLLAPSED = "git-client.sidebarCollapsed";
 const KEY_CHANGES_H = "git-client.changesHeight";
 const KEY_INSP_LEFT_W = "git-client.inspectorLeftWidth";
 // Where the wide inspector (changed files, commit details, stash) sits: under the graph, or a column at its right.
@@ -96,6 +97,8 @@ export class Client {
     this.inspector = null; this.inspectorGen = 0; this.inspectorAutoSet = false; this.pendingSubFocus = null;
     const uid = Math.random().toString(36).slice(2);
     this.wideSplitId = `gc-wide-${uid}`;
+    this.wideSplitGen = 0;
+    this.wasSidebarCollapsed = this.sidebarCollapsed();
     this.inspectorSplitId = `gc-insp-${uid}`;
     this.changesSplitId = `gc-chg-${uid}`;
     this.stashSplitId = `gc-sta-${uid}`;
@@ -116,14 +119,39 @@ export class Client {
     if (this.isModal) {
       cx.timer.after(50, () => { if (!this.isTyping()) this.handle.focus(); });
     }
-    // git-client.<tab>, .commit, .fetch, .pull, .push, .refresh, .split, .unified, .toggle.
+    // git-client.<tab>, .commit, .fetch, .pull, .push, .refresh, .split, .unified, .toggle, .toggle-sidebar.
     cx.spawn(async (cx) => {
       for (;;) { const c = String(await nextCommand()); if (!kitOff()) this.command(c, cx); cx.notify(); }
     });
   }
 
   isWide() { return this.width >= WIDE; }
-  isTyping() { return Boolean(this.typing || this.history.typing || this.branches.typing || this.sidebar.typing); }
+  isTyping() { return Boolean(this.typing || this.history.typing || this.branches.typing || (!this.sidebarCollapsed() && this.sidebar.typing)); }
+
+  sidebarCollapsed() { return shared(KEY_SIDEBAR_COLLAPSED) === true; }
+
+  setSidebarCollapsed(collapsed, cx, { notify = true } = {}) {
+    const next = Boolean(collapsed);
+    const prev = this.sidebarCollapsed();
+    setShared(KEY_SIDEBAR_COLLAPSED, next);
+    if (next) {
+      this.sidebar.typing = false;
+      if (this.focusPane !== "inspector") this.focusPane = "graph";
+      this.handle.focus();
+      cx.timer.after(40, () => { if (!this.isTyping()) this.handle.focus(); });
+    } else {
+      if (prev) this.wideSplitGen++;
+      if (this.branches.dirty) this.branches.reload(cx, true);
+      if (this.submodules.dirty) this.submodules.reload(cx, true);
+      if (this.sidebar.open.prs && !this.prs.loaded) this.prs.ensureLoaded(cx);
+    }
+    this.wasSidebarCollapsed = next;
+    if (notify) cx.notify();
+  }
+
+  toggleSidebar(cx) {
+    this.setSidebarCollapsed(!this.sidebarCollapsed(), cx);
+  }
 
   sidebarWidth() {
     const w = Number(shared(KEY_SIDEBAR_W));
@@ -254,7 +282,7 @@ export class Client {
   onWideEnter(cx) {
     if (this.branches.dirty) this.branches.reload(cx, true);
     if (this.submodules.dirty) this.submodules.reload(cx, true);
-    if (this.sidebar.open.prs && !this.prs.loaded) this.prs.ensureLoaded(cx);
+    if (!this.sidebarCollapsed() && this.sidebar.open.prs && !this.prs.loaded) this.prs.ensureLoaded(cx);
     const repoReady = this.history.state === "ready" || this.history.state === "empty";
     if (repoReady && !this.inspectorAutoSet) {
       this.inspectorAutoSet = true;
@@ -328,9 +356,9 @@ export class Client {
     if (this.isWide()) {
       if (tab === "changes") this.openInspector("changes", cx);
       else if (tab === "history") this.closeInspector(cx);
-      else if (tab === "branches") { this.sidebar.open = { ...this.sidebar.open, local: true }; }
-      else if (tab === "stash") { this.sidebar.open = { ...this.sidebar.open, stash: true }; }
-      else if (tab === "submodules") { this.sidebar.open = { ...this.sidebar.open, submodules: true }; }
+      else if (tab === "branches") { this.sidebar.open = { ...this.sidebar.open, local: true }; if (this.sidebarCollapsed()) this.setSidebarCollapsed(false, cx, { notify: false }); }
+      else if (tab === "stash") { this.sidebar.open = { ...this.sidebar.open, stash: true }; if (this.sidebarCollapsed()) this.setSidebarCollapsed(false, cx, { notify: false }); }
+      else if (tab === "submodules") { this.sidebar.open = { ...this.sidebar.open, submodules: true }; if (this.sidebarCollapsed()) this.setSidebarCollapsed(false, cx, { notify: false }); }
       cx.notify();
       return;
     }
@@ -347,6 +375,7 @@ export class Client {
     else if (c === "pull") this.pull(cx);
     else if (c === "push") this.push(cx);
     else if (c === "refresh") this.refreshAll(cx);
+    else if (c === "toggle-sidebar") this.toggleSidebar(cx);
     else if (c === "main-repo") { const r = repoOf(this.history.root, this.history.commonDir); if (r.worktree && r.mainRoot) this.jumpTo(r.mainRoot, this.history.on, cx); }
     else if (c === "follow-terminal") this.followTerminal(cx);
     // Toggles of the Settings tab, for keys: the compact graph column, and the inspector at the right.
@@ -514,12 +543,22 @@ export class Client {
     const rootRepo = inSub ? { name: this.subs[0].parentLabel, worktree: this.subs[0].parentWorktree }
       : h.root ? repoOf(h.root, h.commonDir) : { name: "Repository", worktree: false };
 
+    const collapsed = this.sidebarCollapsed();
     const crumb = (id, label, onClick, isLast) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(6)
       .text_size(12).when(isLast, (e) => e.font_semibold().text_color(t.foreground))
       .when(!isLast, (e) => e.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick))
       .child(div().max_w(180).truncate().child(label));
 
     return h_flex().id("gc-wide-bar").h(40).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).bg(t.chrome)
+      .when(!this.fileView.path, (e) => e.child(h_flex().id("gc-sidebar-toggle").h(26).px(6).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+        .border_1().border_color(collapsed ? t.accent + "66" : t.border)
+        .bg(collapsed ? t.accent + "18" : t.background)
+        .text_color(collapsed ? t.accent : t.muted)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(collapsed ? "Show sidebar (Ctrl+B)" : "Hide sidebar (Ctrl+B)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => this.toggleSidebar(cx))
+        .child(svg(icon(collapsed ? "panel-left-open" : "panel-left-close")).size(14).flex_none())))
       .when(this.subs.length > 0, (e) => e.child(this.iconButton("gc-sub-back", "back", "Back", "Back to parent repository", true, (cx) => this.back(cx), t)))
       .when(!inSub && Boolean(this.jump), (e) => e.child(this.iconButton("gc-jump-back", "back", "Back", "Back to the folder of the terminal", true, (cx) => this.followTerminal(cx), t)))
       .child(repoChip(t, "gc-bc-root", rootRepo, inSub ? `Back to ${rootPath}` : rootPath ? repoTip(rootPath, rootRepo) : "No repository", 300,
@@ -578,6 +617,9 @@ export class Client {
   renderWide(t, cx) {
     const mono = settings().font_family ?? "JetBrains Mono";
     const open = Boolean(this.inspector);
+    const collapsed = this.sidebarCollapsed();
+    if (this.wasSidebarCollapsed && !collapsed) this.wideSplitGen++;
+    this.wasSidebarCollapsed = collapsed;
     const body = this.inspector === "changes" ? this.changes.renderWide(t)
       : this.inspector === "commit" ? this.history.detailsPaneWide(t, mono)
       : this.inspector === "stash" ? this.stash.renderWide(t)
@@ -597,8 +639,9 @@ export class Client {
         .on_resize((sizes) => this.saveInspectorHeight(sizes?.[1]))
         .child(resizable_panel().size_range(120).child(this.history.renderGraph(cx)))
         .child(resizable_panel().visible(open).size(this.inspectorHeight()).size_range(150).child(panel));
+    if (collapsed) return div().id("gc-wide-body").flex_1().min_h(0).w_full().child(div().size_full().min_h(0).child(main));
     return div().id("gc-wide-body").flex_1().min_h(0).w_full().child(
-      h_resizable(this.wideSplitId).size_full()
+      h_resizable(`${this.wideSplitId}-${this.wideSplitGen}`).size_full()
         .on_resize((sizes) => this.saveSidebarWidth(sizes?.[0]))
         .child(resizable_panel().size(this.sidebarWidth()).size_range(200, 440).child(this.sidebar.render(t, cx)))
         .child(resizable_panel().size_range(400).child(div().size_full().min_h(0).child(main))));
@@ -682,6 +725,12 @@ export class Client {
           cx.stop_propagation();
           return;
         }
+        if ((e.key === "b" || e.key === "B") && (e.modifiers?.control || e.modifiers?.platform) && !e.modifiers?.shift && !e.modifiers?.alt
+            && wide && !this.fileView.path) {
+          this.toggleSidebar(cx);
+          cx.stop_propagation();
+          return;
+        }
         if ((e.key === "f" || e.key === "F") && (e.modifiers?.control || e.modifiers?.platform) && !e.modifiers?.shift && !e.modifiers?.alt
             && !this.fileView.path) {
           if (wide || this.tab === "history") this.history.search.focus();
@@ -744,7 +793,7 @@ export class Client {
           else if (dialog) closeOverlay(dialog);
           else { this.branches.typing = false; this.branches.search.blur(); }
           cx.notify();
-        } else if (this.sidebar.typing) {
+        } else if (!this.sidebarCollapsed() && this.sidebar.typing) {
           if (this.sidebar.search.value()) this.sidebar.clearSearch(cx);
           else if (dialog) closeOverlay(dialog);
           else { this.sidebar.typing = false; this.sidebar.search.blur(); }

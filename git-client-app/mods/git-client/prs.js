@@ -106,7 +106,9 @@ export class PullRequests {
   }
 
   isSectionOpen() {
-    return this.host.isWide() ? Boolean(this.host.sidebar?.open?.prs) : Boolean(this.host.branches?.open?.prs);
+    return this.host.isWide()
+      ? (!this.host.sidebarCollapsed?.() && Boolean(this.host.sidebar?.open?.prs))
+      : Boolean(this.host.branches?.open?.prs);
   }
 
   ensureLoaded(cx) {
