@@ -670,7 +670,7 @@ export class AgentDialog extends View {
                 .when(Boolean(namer), (e) => e.child(ui.hint(`${namer.key} · ${namer.model}`))
                   .child(ui.button("branch-ai", this.naming ? "Naming…" : "Name with AI", "link", !this.naming, (cx) => this.nameWithAi(cx)))))
               .when(Boolean(this.nameError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(this.nameError))), { alignTop: true }))
-            .when(Boolean(this.picker), (e) => e.child(this.picker.render(t, branch, this.busy)))
+            .when(Boolean(this.picker), (e) => e.child(ui.field("Base", this.picker.render(t, branch, this.busy), { alignTop: true })))
             : (() => {
               const list = this.openSpaces(), chosen = this.chosenSpace();
               return ui.field("Space", v_flex().gap(4)

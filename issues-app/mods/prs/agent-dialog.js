@@ -603,7 +603,7 @@ export class AgentDialog extends View {
                 .when(Boolean(this.branchState), (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(this.branchState === "busy" || this.branchState === "invalid" ? t.ansi1 : this.branchState === "new" ? t.dim : t.ansi3)
                   .child(branchStatus))))
               .when(Boolean(this.main), (e) => e.child(div().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(path))), { alignTop: true }))
-            .when(Boolean(this.picker), (e) => e.child(this.picker.render(t, branch, this.busy)))
+            .when(Boolean(this.picker), (e) => e.child(ui.field("Base", this.picker.render(t, branch, this.busy), { alignTop: true })))
             : (() => {
               const list = this.openSpaces(), chosen = this.chosenSpace();
               return ui.field("Space", v_flex().gap(4)
