@@ -66,10 +66,11 @@ In `main-dock.json`, add this block to the `children` of `sidebar-lists`, after 
 
 The **Settings** tab of the PowerMods dialog (`mods-hub`) shows:
 
+- **Show in status bar:** show or hide the TokenHound indicator in the status bar. Turn it off if you already use the sidebar section or the Dock panel.
 - **Status bar value:** `Session` (the default) or `Session · week`.
 - **Hidden providers:** provider ids to leave out of every place, separated by commas (`gemini, claude-pessoal`). The ids are in the `providerId` field of `hud.json`. The eye button of a provider (in the sidebar section on hover, and on each card of the panel) adds its id here. The panel lists the hidden providers at the bottom; click one to show it again.
 - **Minimize the sidebar section:** the same as the arrow button in the head of the section.
-- **Shortcut of the TokenHound panel:** a key for `tokenhound.open`. It opens the panel as a dialog. Only the status bar item listens for this command, so the key works in a layout with the status bar item.
+- **Shortcut of the TokenHound panel:** a key for `tokenhound.open`. It opens the panel as a dialog. It works when either the status bar item or the sidebar section is shown.
 - **Language** (the kit language, `herdr-mods.lang`): the texts of the mod in English or Portuguese. The row labels and the status messages come from TokenHound and stay in English.
 
 ## States

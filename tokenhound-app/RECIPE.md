@@ -33,14 +33,15 @@ All text uses the UI font. Colors are theme names, except the HUD levels: green 
 - **Language.** `shared("herdr-mods.lang")`, else `props.lang`, else English. In Portuguese the mod's own texts change and a value with a fraction reads `<pct> usado`; the labels and messages from TokenHound stay in English.
 - **Hidden providers.** `shared("tokenhound.hidden")`: ids separated by commas, spaces or semicolons, compared without case. The eye-off button (`eye-off.svg`) on a card of the panel, and on a line of the section while the pointer is on it (in place of the percent), adds the id in lower case. The panel shows "Hidden:" and one chip (`eye.svg` and the name) for each hidden id under the cards; a click removes that id. The section head shows "N hidden" (`eye.svg`); a click removes the key. The buttons stop the mouse down and the click, so they do not open the dialog.
 - **Minimized section.** `shared("tokenhound.sectionMinimized")` (`true` is on). The head of the section has a button at the right (`chevron-down.svg`, `chevron-up.svg` when minimized). Minimized, the section shows the head and one strip: a 14 px badge and the session percent of each provider. On render, the section finds its own block in `layout()` (the node with `content.mod` `tokenhound` and `props.part` `section`) and runs `layout.resize {id, px: 56}`; it keeps the old height in `shared("tokenhound.sectionSize")` and gives it back when expanded (186 when unknown). Herdr does not make a block smaller than its `min` (60 in the setup). The command `tokenhound.minimize` flips the key; only the section copy reads it.
+- **Show in status bar.** `shared("tokenhound.showStatus")`: `false` hides the status bar block (`part: "status"`) via `tabs-dock`/`kanban` reconciliation, skips rendering it, and pauses status-bar polling until shown again.
 - **Status value.** `shared("tokenhound.statusMetric")`: `"both"` shows `<session> · <week>`; any other value shows the session.
-- **Keys.** `tokenhound.open` opens the dialog. Only the status copy reads `nextCommand()`, because a mod command reaches every shown copy.
+- **Keys.** `tokenhound.open` opens the dialog. The status copy handles it when visible; the sidebar section handles it when the status bar block is absent, hidden, or disabled by `tokenhound.showStatus`.
 - **Esc.** In its own dialog and in a Dock panel dialog (`shared("kanban.panelDialog")`), a click gives the panel the keyboard, and Esc closes the dialog.
 
 ## Built from
 
 - `mod.json`: `{ "place": "none", "title": "TokenHound" }`. Create it **before** `main.js`.
-- `kit.json`: the kit entry and 4 settings: `tokenhound.statusMetric` (enum `session`/`both`), `tokenhound.hidden` (text), `tokenhound.sectionMinimized` (bool), and a `key` field for `tokenhound.open`.
+- `kit.json`: the kit entry and 5 settings: `tokenhound.showStatus` (bool, default `true`), `tokenhound.statusMetric` (enum `session`/`both`), `tokenhound.hidden` (text), `tokenhound.sectionMinimized` (bool), and a `key` field for `tokenhound.open`.
 - `eye.svg`, `eye-off.svg`, `chevron-down.svg`, `chevron-up.svg`: [Lucide](https://lucide.dev) 0.460.0 (ISC).
 - `feed.js`: the path (`home()` + `/AppData/Local/TokenHound/hud.json`; mods get no environment variables, so `%LOCALAPPDATA%` cannot be read), `readFeed()`, `feedState()`, `visibleProviders()`, `percent()`, `levelColor()`, `statusColor()`.
 - `text.js`: the English and Portuguese strings, `fill()`, `duration()` and `countdown()`.

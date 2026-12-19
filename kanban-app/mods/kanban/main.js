@@ -53,6 +53,7 @@ const liveDialogs = () => (globalThis.__kanbanPanelDialogs ??= new Set());
 // as in mods/tabs-dock. The bar shows no button of an entry whose mod is off, hides the blocks of an off mod in its
 // layout, and shows Herdr's own mod in a block of an off replacement mod (ORIGINALS). It undoes only what it did.
 const KEY_OFF = "herdr-mods.disabled";
+const KEY_TOKENHOUND_STATUS = "tokenhound.showStatus"; // false: hide the tokenhound status bar block
 const ORIGINALS = { "space-deck": "spaces", "files-md": "files", "git-client": "changes" };
 const offMods = () => { const v = shared(KEY_OFF); return new Set(Array.isArray(v) ? v.filter((n) => typeof n === "string") : []); };
 // The mod of a panels.json entry: its `mod`, the mod of a "<mod>.<command>" or of a mod.open command.
@@ -879,10 +880,13 @@ export default class Kanban extends View {
 
   /** Makes the layout follow the mods that are on (the same as reconcile in mods/tabs-dock). A block of a mod
    *  that is off (shared KEY_OFF) is hidden; a block of an off replacement mod shows Herdr's own mod (ORIGINALS).
-   *  When the mod is on again, the bar shows the block again, or puts the mod back. A side panel that shows a
-   *  hidden block closes. One attempt for each layout and wanted change, as in inject(). */
+   *  Also hides the tokenhound status bar block when `tokenhound.showStatus` is false. When the mod or block is on
+   *  again, the bar shows it again, or puts the mod back. A side panel that shows a hidden block closes.
+   *  One attempt for each layout and wanted change, as in inject(). */
   reconcile(root) {
     const name = shared("layout"), off = offMods();
+    const hideThStatus = shared(KEY_TOKENHOUND_STATUS) === false;
+    const isThStatus = (n) => n?.content?.mod === "tokenhound" && n?.content?.props?.part === "status";
     const tree = JSON.parse(JSON.stringify(root));
     let changed = false;
     const walk = (node) => {
@@ -890,12 +894,13 @@ export default class Kanban extends View {
       const mod = node?.content?.mod, key = `${name}|${node?.id}`;
       if (!node?.id || typeof mod !== "string") return;
       const mine = this.kitOff[key];
-      if (mine && !off.has(mine)) {
-        // The mod is on again: undo what this bar did (only when the block is still as the bar left it).
+      const thHidden = hideThStatus && isThStatus(node);
+      if (mine && !off.has(mine) && !thHidden) {
+        // The mod or block is on again: undo what this bar did (only when the block is still as the bar left it).
         if (ORIGINALS[mine] && mod === ORIGINALS[mine]) { node.content = { ...node.content, mod: mine }; changed = true; }
         else if (!ORIGINALS[mine] && mod === mine && node.hidden) { delete node.hidden; changed = true; }
         delete this.kitOff[key];
-      } else if (off.has(mod)) {
+      } else if (off.has(mod) || thHidden) {
         if (ORIGINALS[mod]) node.content = { ...node.content, mod: ORIGINALS[mod] };
         else if (!node.hidden) node.hidden = true;
         else return;

@@ -4,6 +4,14 @@
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/tokenhound-app",
   "settings": [
     {
+      "id": "show-status",
+      "type": "bool",
+      "key": "tokenhound.showStatus",
+      "default": true,
+      "label": "Show in status bar",
+      "hint": "Show the TokenHound indicator in the status bar. Turn off to hide it when you already use the sidebar section or the Dock panel."
+    },
+    {
       "id": "status-metric",
       "type": "enum",
       "key": "tokenhound.statusMetric",
