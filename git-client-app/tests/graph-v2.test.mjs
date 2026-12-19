@@ -8,6 +8,10 @@ import {
   labelsOf,
   refsColumnLayout,
   hitRefsColumn,
+  parseTracking,
+  refsTooltip,
+  refHintRows,
+  TRACKING,
 } from "../mods/git-client/git.js";
 import {
   authorInitials,
@@ -104,6 +108,53 @@ import {
   assert.equal(hitRefsColumn(labels, lay.pillX + 4, 160).part.name, "fix-e2e-tests");
   assert.equal(hitRefsColumn(labels, lay.badgeX + 2, 160).kind, "overflow");
   assert.equal(hitRefsColumn(labels, lay.connectorStartX + 2, 160), null);
+}
+
+// ---- Azure DevOps, upstream tracking and the refs' hints
+{
+  assert.equal(detectRemoteProvider("https://org@dev.azure.com/org/proj/_git/repo"), "azure");
+  assert.equal(detectRemoteProvider("git@ssh.dev.azure.com:v3/org/proj/repo"), "azure");
+  assert.equal(detectRemoteProvider("https://org.visualstudio.com/proj/_git/repo"), "azure");
+  assert.equal(detectRemoteProvider("org@vs-ssh.visualstudio.com:v3/org/proj/repo"), "azure");
+  assert.equal(detectRemoteProvider("https://notazure.com/a/b.git"), "cloud");
+  assert.ok(TRACKING.includes("refs/heads"));
+
+  const tracking = parseTracking([
+    "refs/heads/main\trefs/remotes/origin/main\t",
+    "refs/heads/feat\trefs/remotes/origin/feat\t[ahead 2, behind 1]",
+    "refs/heads/old\trefs/remotes/origin/old\t[gone]",
+    "refs/heads/renamed\trefs/remotes/origin/other-name\t",
+    "refs/heads/solo\t\t",
+  ].join("\n"));
+  assert.deepEqual(tracking.get("main"), { upstream: "origin/main", ahead: 0, behind: 0, gone: false });
+  assert.deepEqual(tracking.get("feat"), { upstream: "origin/feat", ahead: 2, behind: 1, gone: false });
+  assert.equal(tracking.get("old").gone, true);
+  assert.equal(tracking.has("solo"), false, "no upstream: no entry");
+
+  const providers = new Map([["origin", "azure"]]);
+  const at = (refs) => labelsOf({ refs }, true, providers, tracking);
+  const main = at([{ kind: "branch", name: "main", head: true }, { kind: "remote", name: "origin/main" }]);
+  assert.equal(main[0].note, "in sync with origin/main");
+  assert.deepEqual(refHintRows(main)[0], { kind: "branch", head: true, lead: "check", text: "main", trail: ["laptop", "azure"], note: "in sync with origin/main" });
+  // A branch ahead of its remote is not "local only": it says how far apart they are.
+  assert.match(refsTooltip(at([{ kind: "branch", name: "feat", head: false }])), /feat · ↑2 ↓1 vs origin\/feat/);
+  assert.equal(at([{ kind: "branch", name: "solo", head: false }])[0].note, "local only (no upstream)");
+  assert.equal(at([{ kind: "branch", name: "old", head: false }])[0].note, "upstream origin/old is gone");
+  // The tracked remote pairs with its branch even under another name.
+  assert.deepEqual(at([{ kind: "branch", name: "renamed", head: false }, { kind: "remote", name: "origin/other-name" }])[0].parts.map((p) => p.name), ["renamed", "origin/other-name"]);
+  // A remote alone names the local branch that tracks it, and keeps its "origin/" in the hint.
+  const remote = at([{ kind: "remote", name: "origin/feat" }, { kind: "remote", name: "origin/production" }]);
+  assert.deepEqual(refHintRows(remote).map((r) => [r.text, r.trail, r.note]),
+    [["origin/feat", ["azure"], "local feat is ↑2 ↓1"], ["origin/production", ["azure"], "remote only"]]);
+  // Without tracking data the hint claims nothing about upstreams.
+  assert.equal(labelsOf({ refs: [{ kind: "branch", name: "x", head: false }] })[0].note, "local");
+
+  // A narrow column keeps the check of the checked-out branch first, then its remote; the laptop goes first.
+  assert.deepEqual(refsColumnLayout(main, 32).trail, ["check"]);
+  assert.deepEqual(refsColumnLayout(main, 50).trail, ["check", "azure"]);
+  assert.deepEqual(refsColumnLayout(main, 60).trail, ["check", "laptop", "azure"]);
+  const other = at([{ kind: "branch", name: "feat", head: false }, { kind: "remote", name: "origin/x" }]);
+  assert.deepEqual(refsColumnLayout(other, 32).trail, ["laptop"], "another local branch keeps its laptop");
 }
 
 // ---- Avatar metadata & magic byte verification

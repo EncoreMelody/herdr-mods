@@ -8,8 +8,8 @@ import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle, InputState, Input, v_resizable, h_resizable, resizable_panel } from "gpui-base";
 import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
 import { layoutLanes } from "./lanes.js";
-import { READ, STATUS, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
-  remoteProvidersMap, refsColumnLayout, hitRefsColumn, refsTooltip, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
+import { READ, STATUS, TRACKING, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
+  remoteProvidersMap, refsColumnLayout, hitRefsColumn, refHintRows, parseTracking, textWidth, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
 import { classifyRefresh, samePath, parseRemotes } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
@@ -93,7 +93,7 @@ const keep = (map, key, value, max) => { map.delete(key); map.set(key, value); i
 const folderState = () => ({
   state: "loading", root: null, commonDir: null, on: null, cwd: null, error: null,
   base: [], commits: [], rows: [], lanes: 1, labels: new Map(), index: new Map(), hasMore: false, limit: INITIAL_PAGE, files: [], ctx: null,
-  head: null, current: null, branches: [], remoteNames: [], parsedRemotes: [], remoteProviders: new Map(), branchInfo: parseBranch(""), signature: null, scope: null, moreAsked: null,
+  head: null, current: null, branches: [], remoteNames: [], parsedRemotes: [], remoteProviders: new Map(), tracking: null, branchInfo: parseBranch(""), signature: null, scope: null, moreAsked: null,
   selected: null, compare: null, compareAnchor: null, details: null, diff: null,
   // Built row geometry (rowGeom): it belongs to this folder's history, so a folder switch never reuses another's.
   geomCache: null,
@@ -106,7 +106,7 @@ const folderState = () => ({
 // (warm) for its history and refs; its uncommitted row comes when it's shown.
 async function readFolder(cwd, on, { all, remotes, limit, filter = null, branch = null, status: withStatus = true }) {
   const git = (args) => exec("git", [...READ, ...args], { cwd, on });
-  const [rev, refsRes, log, remoteRes, status, found] = await Promise.all([
+  const [rev, refsRes, log, remoteRes, status, found, trackRes] = await Promise.all([
     exec("git", ["rev-parse", "--show-toplevel", "--git-common-dir"], { cwd, on }),
     git(["show-ref", "--head", "--heads"]),
     git(logArgs({ all, remotes, limit: limit + 1, filter, branch })),
@@ -114,6 +114,8 @@ async function readFolder(cwd, on, { all, remotes, limit, filter = null, branch 
     withStatus ? git(STATUS) : null,
     // A hash typed in the search: that commit too, if it exists.
     filter?.hash ? git(commitArgs(filter.hash)) : null,
+    // What each branch tracks and how far apart they are: the refs' hints.
+    git(TRACKING),
   ]);
   if (rev.code !== 0) return { state: "norepo", cwd, on };
   const [rootLine, commonLine] = rev.stdout.trim().split(/\r?\n/);
@@ -140,9 +142,10 @@ async function readFolder(cwd, on, { all, remotes, limit, filter = null, branch 
     remoteNames: parsedRemotes.map((r) => r.name),
     parsedRemotes,
     remoteProviders: remoteProvidersMap(parsedRemotes),
+    tracking: trackRes?.code === 0 ? parseTracking(trackRes.stdout) : null,
     files: status?.code === 0 ? parseStatus(statusText) : [],
     branchInfo,
-    signature: [log.stdout, head ?? "", current ?? "", branches.join("\0"), remoteRes.stdout, found?.stdout ?? ""].join("\0"),
+    signature: [log.stdout, head ?? "", current ?? "", branches.join("\0"), remoteRes.stdout, found?.stdout ?? "", trackRes?.stdout ?? ""].join("\0"),
     scope: scopeOf({ all, remotes, filterKey: filter ? JSON.stringify(filter) : "", branchFilter: branch ?? "" }),
   };
 }
@@ -319,7 +322,7 @@ export class History {
     const commits = flat ? this.base : withUncommitted(this.base, this.files.length, this.head);
     const { rows, width } = flat ? { rows: commits.map(() => ({ lane: 0, color: 0, segments: [] })), width: 1 } : layoutLanes(commits);
     this.commits = commits; this.rows = rows; this.lanes = width;
-    this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes, this.remoteProviders)]));
+    this.labels = new Map(commits.map((c) => [c.hash, labelsOf(c, this.remotes, this.remoteProviders, this.tracking)]));
     this.geomCache = null;
     this.index = new Map(commits.map((c, i) => [c.hash, i]));
     this.ctx = { root: this.root, on: this.on, current: this.current, head: this.head, branches: this.branches, remotes: this.remoteNames };
@@ -1204,18 +1207,26 @@ export class History {
       .when(Boolean(this.refsHint), (e) => e.child(this.refsHintBox(t)));
   }
 
-  // The Refs cell under the pointer names every ref of its row: always when the column shows only icons,
-  // else when the pill cuts its name or more refs hide behind "+N".
+  // A ref under the pointer shows its hint: its full name, its icons, and where it stands against its upstream.
+  // In the Refs column, the pill or its "+N" names every ref of the row (as GitKraken does); inline, the label
+  // under the pointer names itself.
   trackRefsHint(e, cx) {
-    if (!this.showRefsCol() || this.drag || e?.pressed_button) return this.setRefsHint(null, cx);
+    if (this.drag || e?.pressed_button || this.filter) return this.setRefsHint(null, cx);
     const u = this.unit(), x = (e.local_position?.x ?? 0) / u, y = (e.local_position?.y ?? 0) / u;
-    const refsW = this.refsWidth(), rowH = this.listRow(), offset = this.listScroll?.offset?.()?.y ?? 0;
+    const rowH = this.listRow(), offset = this.listScroll?.offset?.()?.y ?? 0;
     const idx = Math.floor((y + offset) / rowH), commit = this.commits[idx];
     const labels = commit && !commit.uncommitted ? this.labels.get(commit.hash) : null;
-    const layout = x < refsW && labels?.length ? refsColumnLayout(labels, refsW) : null;
-    if (!layout || x < layout.pillX || x >= layout.connectorStartX) return this.setRefsHint(null, cx);
-    if (!layout.compact && !layout.extra.length && layout.pillW >= layout.naturalW) return this.setRefsHint(null, cx);
-    this.setRefsHint({ key: commit.hash, top: idx * rowH - offset, lines: refsTooltip(labels).split("\n") }, cx);
+    if (!labels?.length) return this.setRefsHint(null, cx);
+    const top = idx * rowH - offset, row = this.rows[idx];
+    const colors = laneColors(theme()), color = colors[(row?.color ?? row?.lane ?? 0) % colors.length];
+    if (this.showRefsCol()) {
+      const refsW = this.refsWidth(), layout = x < refsW ? refsColumnLayout(labels, refsW) : null;
+      if (!layout || x < layout.pillX || x >= layout.connectorStartX) return this.setRefsHint(null, cx);
+      return this.setRefsHint({ key: commit.hash, top, left: layout.pillX, color, rows: refHintRows(labels) }, cx);
+    }
+    const hit = hitLabel(labels, x, this.leadWidth(), this.labelLimit());
+    if (!hit) return this.setRefsHint(null, cx);
+    this.setRefsHint({ key: `${commit.hash}:${labels.indexOf(hit.label)}`, top, left: hit.left, color, rows: refHintRows([hit.label]) }, cx);
   }
 
   setRefsHint(hint, cx) {
@@ -1224,14 +1235,30 @@ export class History {
     cx.notify();
   }
 
+  // The hint draws each ref as the Refs column's pill (same icons and colors), then its note in muted text.
   refsHintBox(t) {
-    const h = this.refsHint, rowH = this.listRow(), height = 10 + h.lines.length * 17;
-    // Below its row, or above it near the list's bottom edge.
+    const h = this.refsHint, rowH = this.listRow(), ROW = 20, GAP = 3;
+    const height = 12 + h.rows.length * ROW + (h.rows.length - 1) * GAP;
+    const pillW = (r) => Math.ceil(12 + ((r.lead ? 1 : 0) + r.trail.length) * 14 + textWidth(r.text, 11, r.head));
+    const width = 16 + Math.max(...h.rows.map((r) => pillW(r) + (r.note ? 8 + textWidth(r.note, 11) : 0)));
+    // Below its row, or above it near the list's bottom edge; never past the list's right edge.
     const below = h.top + rowH + 2, viewH = this.listScroll?.viewport_size?.()?.height ?? 0;
     const top = viewH && below + height > viewH ? Math.max(0, h.top - height - 2) : below;
-    return v_flex().absolute().left(REFS_COL.C_PAD_L).top(top).px(8).py(5).rounded(5)
-      .bg(t.popover).border_1().border_color(t.border).shadow_md().text_size(11.5).text_color(t.foreground)
-      .children(h.lines.map((line) => div().whitespace_nowrap().child(line)));
+    const left = Math.max(2, this.width ? Math.min(h.left, this.width - width - 12) : h.left);
+    return v_flex().absolute().left(left).top(top).px(6).py(6).gap(GAP).rounded(6)
+      .bg(t.popover).border_1().border_color(t.border).shadow_md()
+      .children(h.rows.map((r) => {
+        const edge = r.kind === "tag" ? t.ansi3 : r.kind === "head" ? t.accent : h.color;
+        const filled = r.head || r.kind === "head";
+        const fg = filled ? t.background : r.kind === "tag" ? t.ansi3 : t.foreground;
+        return h_flex().h(ROW).gap(8).items_center()
+          .child(h_flex().flex_none().h(18).px(5).gap(4).items_center().rounded(4)
+            .border_1().border_color(filled ? edge : tint(edge, "88")).bg(filled ? edge : tint(edge, "28"))
+            .when(Boolean(r.lead), (e) => e.child(svg(icon(r.lead)).size(10).flex_none().text_color(fg)))
+            .child(div().flex_none().whitespace_nowrap().text_size(11).when(Boolean(r.head), (e) => e.font_semibold()).text_color(fg).child(r.text))
+            .children(r.trail.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg))))
+          .when(Boolean(r.note), (e) => e.child(div().flex_none().whitespace_nowrap().text_size(11).text_color(t.muted).child(r.note)));
+      }));
   }
 
   compareSummary(role, hash, color, t, mono) {

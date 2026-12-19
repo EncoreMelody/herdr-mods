@@ -328,7 +328,23 @@ export function detectRemoteProvider(url) {
   if (host === "github.com" || host.endsWith(".github.com")) return "github";
   if (host === "gitlab.com" || host.startsWith("gitlab.") || host.endsWith(".gitlab.com")) return "gitlab";
   if (host === "bitbucket.org" || host.endsWith(".bitbucket.org")) return "bitbucket";
+  if (host === "dev.azure.com" || host.endsWith(".dev.azure.com") || host === "visualstudio.com" || host.endsWith(".visualstudio.com")) return "azure";
   return "cloud";
+}
+
+// What each local branch tracks, from `git for-each-ref --format=` TRACKING `refs/heads`:
+// branch -> { upstream ("origin/x", or a local branch), ahead, behind, gone }. No entry: no upstream.
+export const TRACKING = ["for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:track)", "refs/heads"];
+export function parseTracking(text) {
+  const map = new Map();
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const [ref, up, track = ""] = line.split("\t");
+    if (!ref?.startsWith("refs/heads/") || !up) continue;
+    const upstream = up.startsWith("refs/remotes/") ? up.slice(13) : up.startsWith("refs/heads/") ? up.slice(11) : up;
+    const ahead = +(/ahead (\d+)/.exec(track)?.[1] ?? 0), behind = +(/behind (\d+)/.exec(track)?.[1] ?? 0);
+    map.set(ref.slice(11), { upstream, ahead, behind, gone: /\bgone\b/.test(track) });
+  }
+  return map;
 }
 
 export function remoteProvidersMap(remotes) {
@@ -347,32 +363,50 @@ const providerForRef = (remoteName, providers) => {
   return providers.get?.(remote) ?? "cloud";
 };
 
-export function labelsOf(commit, remotesShown = true, providers = null) {
+// The position of a branch against what it tracks, as plain words for a ref's hint.
+const position = ({ upstream, ahead, behind, gone }) => gone ? `upstream ${upstream} is gone`
+  : ahead || behind ? `${[ahead && `↑${ahead}`, behind && `↓${behind}`].filter(Boolean).join(" ")} vs ${upstream}`
+  : `in sync with ${upstream}`;
+
+// tracking: parseTracking's map. Without it (null) nothing is known about upstreams, and a branch's
+// label tells only which remotes point at the same commit.
+export function labelsOf(commit, remotesShown = true, providers = null, tracking = null) {
   const labels = [], remotes = remotesShown ? commit.refs.filter((r) => r.kind === "remote") : [], paired = new Set();
+  const trackedBy = new Map();
+  for (const [branch, tr] of tracking ?? []) if (!trackedBy.has(tr.upstream)) trackedBy.set(tr.upstream, { branch, ...tr });
   for (const ref of commit.refs) {
-    if (ref.kind === "detached") labels.push({ kind: "head", head: true, parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
+    if (ref.kind === "detached") labels.push({ kind: "head", head: true, note: "detached HEAD", parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
     if (ref.kind !== "branch") continue;
-    // A remote branch with the same name rides on its local branch's label, as in Git Graph.
+    const track = tracking?.get(ref.name) ?? null;
+    // A remote branch with the same name, or the one it tracks, rides on its local branch's label, as in Git Graph.
     // The local branch: a check when it's checked out, its name, and a laptop for "local".
     const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), head: ref.head, lead: ref.head ? "check" : null, trail: ["laptop"] }];
     let remoteProvider = null;
     for (const remote of remotes) {
-      if (remoteBranch(remote.name) !== ref.name || paired.has(remote.name)) continue;
+      if ((remoteBranch(remote.name) !== ref.name && remote.name !== track?.upstream) || paired.has(remote.name)) continue;
       paired.add(remote.name);
       const provider = providerForRef(remote.name, providers);
       if (!remoteProvider) remoteProvider = provider;
       // Its remote is only the provider's icon (no "origin/" text): a press on it still gives the remote's menu.
       parts.push({ kind: "remote", name: remote.name, text: "", provider, trail: [provider] });
     }
-    labels.push({ kind: "branch", head: ref.head, remoteProvider, parts });
+    const others = parts.slice(1).map((p) => p.name).filter((n) => n !== track?.upstream);
+    const note = track ? position(track) + (others.length ? ` · also ${others.join(", ")}` : "")
+      : tracking ? `local only (no upstream)${parts.length > 1 ? ` · also ${parts.slice(1).map((p) => p.name).join(", ")}` : ""}`
+      : parts.length > 1 ? `same commit as ${parts.slice(1).map((p) => p.name).join(", ")}` : "local";
+    labels.push({ kind: "branch", head: ref.head, remoteProvider, track, note, parts });
   }
   for (const remote of remotes) {
     if (!paired.has(remote.name)) {
-      const provider = providerForRef(remote.name, providers);
-      labels.push({ kind: "remote", remoteProvider: provider, parts: [{ kind: "remote", name: remote.name, text: fit(remoteBranch(remote.name), LABEL.MAX), provider, trail: [provider] }] });
+      const provider = providerForRef(remote.name, providers), local = trackedBy.get(remote.name);
+      // The local branch that tracks it sits on another commit: say where, from its side.
+      const note = !local ? (tracking ? "remote only" : "remote")
+        : local.ahead || local.behind ? `local ${local.branch} is ${[local.ahead && `↑${local.ahead}`, local.behind && `↓${local.behind}`].filter(Boolean).join(" ")}`
+        : `tracked by ${local.branch}`;
+      labels.push({ kind: "remote", remoteProvider: provider, note, parts: [{ kind: "remote", name: remote.name, text: fit(remoteBranch(remote.name), LABEL.MAX), provider, trail: [provider] }] });
     }
   }
-  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), lead: "tag" }] });
+  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", note: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), lead: "tag" }] });
   // What's checked out comes first.
   labels.sort((a, b) => Number(Boolean(b.head)) - Number(Boolean(a.head)));
   for (const label of labels) {
@@ -386,16 +420,28 @@ export function labelsOf(commit, remotesShown = true, providers = null) {
 export const REFS_COL = { DEFAULT: 148, MIN: 32, COMPACT: 84, MAX: 320, PAD_L: 8, PAD_R: 6, BADGE_GAP: 4, CHAR: 6.8, FONT: 11, ICON: 14,
   C_PAD_L: 4, C_PAD_R: 3, C_ICON: 10, C_GAP: 3 };
 
-// Every ref of a row, one per line: the tooltip of the Refs column (most useful when it shows only icons).
+// Every ref of a row, one per line, as plain text: its full name, then where it stands (labelsOf's note).
 export function refsTooltip(labels) {
   return (labels ?? []).map((l) => {
     const first = l.parts[0];
     if (l.kind === "head") return "HEAD (detached)";
     if (l.kind === "tag") return `Tag: ${first.name}`;
-    if (l.kind === "remote") return `Remote: ${first.name}`;
-    const remotes = l.parts.slice(1).map((p) => p.name);
-    return `${first.name}${l.head ? " (checked out)" : ""}${remotes.length ? ` · ${remotes.join(", ")}` : " · local only"}`;
+    if (l.kind === "remote") return `${first.name} · ${l.note ?? "remote"}`;
+    return `${first.name}${l.head ? " (checked out)" : ""} · ${l.note}`;
   }).join("\n");
+}
+
+// One line of a ref's hint: the pill's icons around the ref's full name (a remote keeps its "origin/"),
+// then labelsOf's note. The hint draws these with the same icons as the pills.
+export function refHintRows(labels) {
+  return (labels ?? []).map((l) => {
+    const first = l.parts[0];
+    if (l.kind === "head") return { kind: "head", lead: "commit", text: "HEAD", trail: [], note: l.note ?? "detached HEAD" };
+    if (l.kind === "tag") return { kind: "tag", lead: "tag", text: first.name, trail: [], note: "tag" };
+    if (l.kind === "remote") return { kind: "remote", lead: null, text: first.name, trail: [first.provider ?? "cloud"], note: l.note ?? "remote" };
+    return { kind: "branch", head: Boolean(l.head), lead: l.head ? "check" : null, text: first.name,
+      trail: ["laptop", ...l.parts.slice(1).map((p) => p.provider ?? "cloud")], note: l.note ?? "" };
+  });
 }
 
 // Computes the single-pill + "+N" layout inside the dedicated left-hand Refs Column.
@@ -428,17 +474,25 @@ export function refsColumnLayout(labels, colWidth) {
   return { primary, extra, text, lead, trail, pillX, pillW, naturalW, badgeText, badgeX, badgeW, connectorStartX };
 }
 
-// A narrow Refs column: the pill holds only icons (the filled pill already says "checked out", so its check
-// goes first when room runs out), then "+N" when there is room left for it.
+// The icons a narrow pill keeps first. A checked-out branch is always local, so its check says what the laptop
+// would and the laptop goes first; another local branch keeps its laptop before its remote's icon.
+export function compactIcons(primary, lead, trail, room) {
+  const order = [lead, ...trail].filter(Boolean);
+  const priority = primary.kind === "branch" && primary.head
+    ? ["check", ...trail.filter((g) => g !== "laptop"), "laptop"]
+    : order;
+  const kept = (priority.length ? priority : ["branch"]).slice(0, Math.max(1, room));
+  // What stays keeps the pill's order (lead before trail).
+  return kept.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
+// A narrow Refs column: the pill holds only icons (compactIcons says which stay), then "+N" when there is room left for it.
 function compactRefsLayout(primary, extra, lead, trail, colWidth) {
   const C = REFS_COL, avail = Math.max(0, colWidth - C.C_PAD_L - C.C_PAD_R);
   const iconsW = (n) => n ? 10 + n * C.C_ICON + (n - 1) * C.C_GAP : 0; // px 4 + border 1, each side
-  let icons = [...(lead && primary.kind !== "branch" ? [lead] : []), ...trail, ...(lead && primary.kind === "branch" ? [lead] : [])];
-  if (!icons.length) icons = ["branch"];
-  while (icons.length > 1 && iconsW(icons.length) > avail) icons = icons.slice(0, -1);
-  // Keep the original order (lead before trail) for what stays.
-  const order = [lead, ...trail].filter(Boolean);
-  icons.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  let room = [lead, ...trail].filter(Boolean).length || 1;
+  while (room > 1 && iconsW(room) > avail) room--;
+  const icons = compactIcons(primary, lead, trail, room);
   const pillW = Math.min(avail, iconsW(icons.length));
   const pillX = C.C_PAD_L;
   const badgeText = extra.length ? `+${extra.length}` : null;
@@ -468,10 +522,10 @@ export function hitLabel(labels, x, start, limit = Infinity) {
     if (x >= left && x < left + label.width) {
       let at = left + 1;
       for (const part of label.parts) {
-        if (x < at + part.width) return { label, part };
+        if (x < at + part.width) return { label, part, left };
         at += part.width;
       }
-      return { label, part: label.parts[label.parts.length - 1] };
+      return { label, part: label.parts[label.parts.length - 1], left };
     }
     left += label.width;
   }

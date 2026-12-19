@@ -50,7 +50,7 @@ export function sectionHeader(t, { id, glyph, title, count, open, summary = null
 }
 
 export function remoteGroupHeader(t, remoteName, provider = "cloud", indent = 20) {
-  const glyph = ["github", "gitlab", "bitbucket"].includes(provider) ? provider : "cloud";
+  const glyph = ["github", "gitlab", "bitbucket", "azure"].includes(provider) ? provider : "cloud";
   return h_flex().h(22).flex_none().pl(indent).pr(8).gap(6).items_center()
     .child(svg(icon(glyph)).size(12).flex_none().text_color(t.muted))
     .child(div().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(remoteName));
