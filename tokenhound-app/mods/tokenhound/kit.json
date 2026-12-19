@@ -1,6 +1,6 @@
 {
   "app": "tokenhound-app",
-  "description": "The quotas of the TokenHound HUD (Claude, Codex, Copilot and more): a status bar item, a Dock panel and an optional sidebar section. It reads the hud.json file of TokenHound.",
+  "description": "The quotas of the TokenHound HUD (Claude, Codex, Copilot and more): a status bar item, a Dock panel and an optional sidebar section. A tick marks elapsed time on bars with a known quota period.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/tokenhound-app",
   "settings": [
     {

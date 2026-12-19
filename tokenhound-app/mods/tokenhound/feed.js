@@ -68,6 +68,14 @@ export const percent = (f) => `${Math.round(Number(f) * 100)}%`;
 /** True when the value is a number (a fraction can be null: TokenHound never invents a total). */
 export const hasFraction = (f) => typeof f === "number" && Number.isFinite(f);
 
+/** Share of this quota window already elapsed. Older feeds omit the duration. */
+export function elapsedFraction(row, now) {
+  if (!hasFraction(row?.usedFraction) || !Number.isFinite(row.periodSeconds) || row.periodSeconds <= 0) return null;
+  const period = row.periodSeconds * 1000;
+  const remaining = Date.parse(row.resetTimeUtc) - now;
+  return remaining > 0 && remaining <= period ? 1 - remaining / period : null;
+}
+
 /** The HUD level colors: green below 50%, yellow below 80%, orange from 80%. */
 export function levelColor(t, f) {
   if (!hasFraction(f)) return t.dim;

@@ -2,6 +2,8 @@
 
 The quotas of your coding agents, inside the Herdr app. The mod shows the same data as the [TokenHound](https://github.com/dougcunha/TokenHound) HUD: the session and weekly use of Claude Code, Codex, Copilot, Cursor, Antigravity, OpenCode and Cline, the reset countdowns, and which agent works now.
 
+A thin tick on each timed quota bar marks the share of the window that has elapsed. If the fill extends past the tick, usage is ahead of an even pace. The tick appears only when TokenHound supplies both the duration and the reset time.
+
 ![TokenHound panel](preview.png)
 
 One mod, `tokenhound`, with 3 places:

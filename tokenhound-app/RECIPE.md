@@ -14,6 +14,8 @@ All text uses the UI font. Colors are theme names, except the HUD levels: green 
 
 **Busy dot.** A `#10b981` circle that pulses: `.loop("opacity", { from: 0.35, to: 1, period: 1200 })`.
 
+**Pace marker.** On the panel and sidebar bars, draw a 2 px foreground tick at the fraction of the window elapsed. Use the row selected by `sessionRowKey` for the sidebar. Skip the tick outside the active window or without `periodSeconds` and `resetTimeUtc`.
+
 1. **Status bar item** (`props.part: "status"`), the full block height. `chrome` fill, 1 px top `border`, 10 px side padding, 10 px gap, 11.8 px text, `muted`. One entry for each visible provider: a 15 px icon, the session percent in the value color (`–` when null), and a 5 px busy dot when `isBusy`. With the setting `both`: `<session> · <week>`. When the state is not live, the entries are at 55% opacity after a 6 px state dot. With no data: the gauge icon (12 px, state color) and the state text. Hover: `hover` fill. A click opens the dialog. The tooltip says `Click to show the quotas.`, after the state hint when the data is not live.
 2. **Panel** (no `part`; a Dock panel or a pane) and **dialog** (`part: "dialog"`, 760 × 620).
    - **Header**, 10 px vertical and 12 px side padding, 1 px bottom `border`: the gauge icon (15 px, `accent`), `TokenHound` (13 px semibold), a state pill (20 px tall, radius 6, 11 px, a 6 px dot, fill = state color + `1f`), and at the right `Updated <age> ago` (11 px, `dim`).
