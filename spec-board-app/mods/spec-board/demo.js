@@ -47,14 +47,17 @@ function spec(slug, opts) {
     review_status: opts.review ?? null, pending_hil: opts.hil ?? null,
     next_action: { kind: "executar", instruction: opts.next ?? "", read: [] },
   };
-  const reviews = opts.review ? [{ dir: "codereview_01", num: 1, report: "codereview_01/codereview.md", tasks: [] }] : [];
+  const reviews = opts.review ? [{ dir: "codereview_01", num: 1, report: "codereview_01/codereview.md", tasks: [], files: [] }] : [];
   const s = {
     slug, dir: `prd-${slug}`, where, path: `${where.path}/tasks/prd-${slug}`, time: opts.time,
     docs: {
       prd: "prd.md", techspec: opts.status ? "techspec.md" : null, tasks: tasks.length ? "tasks.md" : null,
-      workflow: opts.status ? "workflow.md" : null, snapshot: null, brief: null, checkpoint: opts.status ? "checkpoint.json" : null,
+      workflow: opts.status ? "workflow.md" : null, snapshot: null, brief: null,
+      stories: null, uiMap: null, contract: null, tests: null, decisions: null,
+      checkpoint: opts.status ? "checkpoint.json" : null,
     },
-    designs: [], tasks, reviews, checkpoint: cp, total: tasks.length, doneCount: tasks.filter((t) => t.done).length,
+    designs: [], concepts: [], qas: [], tasks, reviews, extraDocs: [],
+    checkpoint: cp, total: tasks.length, doneCount: tasks.filter((t) => t.done).length,
     review: opts.review ?? null, lastReview: reviews[0] ?? null, others: [], demo: true,
   };
   s.status = statusOf(cp);

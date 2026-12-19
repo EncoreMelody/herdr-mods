@@ -8,6 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, appHome, shared, props, hc, notify, checking } from "herdr";
 import { tokens, matchEntry, segments } from "./fuzzy.js";
+import { sanitizeMarkdown } from "./markdown.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -712,7 +713,7 @@ export default class Files extends View {
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         this.text = text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text;
         this.rendered = isMarkdown(direct.path);
-        this.lineRange = lineRangeOf(this.text, direct.line);
+        this.lineRange = lineRangeOf(this.rendered ? this.renderedMd(this.text) : this.text, direct.line);
         if (!this.rendered) this.code = this.highlight(direct.path);
       } catch {
         this.fileError = "Cannot preview this file (binary, too large, or unreadable)";
@@ -856,8 +857,15 @@ export default class Files extends View {
     cx.notify();
   }
 
+  renderedMd(raw) {
+    if (this._mdCache?.raw === raw) return this._mdCache.out;
+    const out = sanitizeMarkdown(raw);
+    this._mdCache = { raw, out };
+    return out;
+  }
+
   stepDocMatch(delta, cx) {
-    const n = findDocMatches(this.text, this.docQuery).length;
+    const n = findDocMatches(this.rendered ? this.renderedMd(this.text) : this.text, this.docQuery).length;
     if (!n) return;
     this.docMatchIdx = (this.docMatchIdx + delta + n) % n;
     cx.notify();
@@ -982,7 +990,8 @@ export default class Files extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(this.dialog()); })
           .child(svg("mods/files-md/x.svg").size(13).text_color(t.muted)))))
       .when(Boolean(this.file) && this.rendered && this.text !== null && this.docSearchOpen, el => {
-        const matches = findDocMatches(this.text, this.docQuery);
+        const mdText = this.renderedMd(this.text);
+        const matches = findDocMatches(mdText, this.docQuery);
         const countText = matches.length ? `${(this.docMatchIdx % matches.length) + 1} / ${matches.length}` : this.docQuery.trim() ? "0 matches" : "";
         return h_flex().id("files-doc-findbar").h(36).flex_none().px(10).gap(6).items_center().bg(t.surface).border_b(1).border_color(t.border)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -997,8 +1006,9 @@ export default class Files extends View {
             .child(svg("mods/files-md/x.svg").size(12).text_color(t.dim)));
       })
       .when(Boolean(this.file) && this.rendered && this.text !== null && Boolean(this.docSelection), el => {
+        const mdText = this.renderedMd(this.text);
         const sel = this.docSelection;
-        const rawMd = sel.range ? this.text.slice(sel.range.start, sel.range.end) : sel.text;
+        const rawMd = sel.range ? mdText.slice(sel.range.start, sel.range.end) : sel.text;
         return h_flex().id("files-doc-selbar").h(32).flex_none().px(10).gap(6).items_center().bg(t.raised).border_b(1).border_color(t.border)
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(sel.text.replace(/\s+/g, " ").trim()))
           .child(div().id("files-sel-copy").px(8).py(2).rounded(5).cursor_pointer().text_size(11.5).bg(t.background).border_1().border_color(t.border)
@@ -1030,12 +1040,13 @@ export default class Files extends View {
             const hi = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent + "33" : t.selection;
             const matchHi = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent + "30" : t.selection;
             const activeHi = /^#[0-9a-f]{6}$/i.test(t.ansi3 || "") ? t.ansi3 + "55" : t.selection;
-            let md = TextView.markdown(`files-md-${this.direct?.path ?? this.file}`, this.text || "*This file is empty.*")
+            const mdText = this.renderedMd(this.text);
+            let md = TextView.markdown(`files-md-${this.direct?.path ?? this.file}`, mdText || "*This file is empty.*")
               .raw_html(false).w_full().text_size(13).text_color(t.foreground).selectable(true).scrollable(false)
               .on_selection_change((s, cx) => { this.docSelection = s; cx.notify(); });
             if (this.lineRange) md = md.highlight_range(this.lineRange.start, this.lineRange.end, hi);
             if (this.docSearchOpen && this.docQuery) {
-              const matches = findDocMatches(this.text, this.docQuery);
+              const matches = findDocMatches(mdText, this.docQuery);
               const cur = matches.length ? this.docMatchIdx % matches.length : -1;
               matches.forEach((m, i) => { md = md.highlight_range(m.start, m.end, i === cur ? activeHi : matchHi); });
             }

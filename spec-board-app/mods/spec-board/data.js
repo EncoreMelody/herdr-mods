@@ -2,6 +2,9 @@
 // and of its git worktrees, read from the files that the SDD skills write.
 
 import { exec, home, readTextFile } from "herdr";
+import { specsOf, parseTaskTitles, promoteDecisionLog } from "./specs.js";
+
+export { specsOf };
 
 // The machine of the shown space: null is this computer, else a name of `hc machine ls`.
 // Every program and every file read of the board runs there (see useMachine).
@@ -157,65 +160,6 @@ export function groupOf(slug) {
   return slug.match(/^(.+?)-\d{2}[a-z]?-/)?.[1] ?? null;
 }
 
-const lower = (s) => s.toLowerCase();
-
-/**
- * Builds the specs of one `tasks/` folder from its file list. A spec is a
- * folder `prd-<slug>` with at least one file.
- */
-function specsOf(where, files) {
-  const by = new Map();
-  for (const f of files) {
-    const parts = f.rel.split("/");
-    if (parts.length < 2 || !/^prd-/i.test(parts[0])) continue;
-    const dir = parts[0];
-    const s = by.get(dir) ?? { dir, files: [], time: 0 };
-    s.files.push({ rel: parts.slice(1).join("/"), time: f.time });
-    s.time = Math.max(s.time, f.time);
-    by.set(dir, s);
-  }
-  return [...by.values()].map((s) => {
-    const names = new Map(s.files.map((f) => [lower(f.rel), f.rel]));
-    const pick = (name) => names.get(name) ?? null;
-    const tasks = [];
-    for (const f of s.files) {
-      const m = f.rel.match(/^(done\/)?(task_(\d+)\.md)$/i);
-      if (m) tasks.push({ file: f.rel, name: m[2], num: Number(m[3]), done: Boolean(m[1]) });
-    }
-    tasks.sort((a, b) => a.num - b.num);
-    const reviews = new Map();
-    for (const f of s.files) {
-      const m = f.rel.match(/^(codereview_(\d+))\/(.+)$/i);
-      if (!m) continue;
-      const r = reviews.get(m[1]) ?? { dir: m[1], num: Number(m[2]), report: null, tasks: [] };
-      if (/^codereview\.md$/i.test(m[3])) r.report = f.rel;
-      const t = m[3].match(/^(done\/)?(task_(\d+)\.md)$/i);
-      if (t) r.tasks.push({ file: f.rel, name: t[2], num: Number(t[3]), done: Boolean(t[1]) });
-      reviews.set(m[1], r);
-    }
-    const designs = s.files.filter((f) => /^designreview_\d+\/designreview\.md$/i.test(f.rel)).map((f) => f.rel).sort();
-    return {
-      slug: s.dir.replace(/^prd-/i, ""),
-      dir: s.dir,
-      where, // the worktree: { path, branch, main }
-      path: join(where.path, "tasks", s.dir),
-      time: s.time,
-      docs: {
-        prd: pick("prd.md"),
-        techspec: pick("techspec.md"),
-        tasks: pick("tasks.md"),
-        workflow: pick("workflow.md"),
-        snapshot: pick("snapshot-contexto.md"),
-        brief: pick("brief.md"),
-        checkpoint: pick("checkpoint.json"),
-      },
-      designs,
-      tasks,
-      reviews: [...reviews.values()].sort((a, b) => a.num - b.num),
-    };
-  });
-}
-
 /** Reads and parses a checkpoint: undefined when there is none, null when it is not valid JSON. */
 async function readCheckpoint(spec) {
   if (!spec.docs.checkpoint) return undefined;
@@ -233,11 +177,7 @@ async function readCheckpoint(spec) {
 async function readTitles(spec) {
   if (!spec.docs.tasks) return {};
   const text = await readText(join(spec.path, spec.docs.tasks)).catch(() => null);
-  const titles = {};
-  for (const m of String(text ?? "").matchAll(/\[([^\]]+)\]\((?:done\/)?(task_\d+\.md)\)/gi)) {
-    titles[m[2].toLowerCase()] = m[1].replace(/^T\d+\s*[—–-]\s*/, "").trim();
-  }
-  return titles;
+  return parseTaskTitles(text);
 }
 
 /**
@@ -256,9 +196,15 @@ export async function scan(repo) {
   }
   await Promise.all(all.map(async (s) => {
     s.checkpoint = await readCheckpoint(s);
+    promoteDecisionLog(s);
     s.status = statusOf(s.checkpoint);
     const titles = await readTitles(s);
-    for (const t of s.tasks) t.title = titles[t.name.toLowerCase()] ?? null;
+    const applyTitles = (list) => {
+      for (const t of list) t.title = titles[t.name.toLowerCase()] ?? null;
+    };
+    applyTitles(s.tasks);
+    for (const r of s.reviews) applyTitles(r.tasks);
+    for (const q of s.qas) applyTitles(q.tasks);
     s.total = s.tasks.length;
     s.doneCount = s.tasks.filter((t) => t.done).length;
     const last = s.reviews.filter((r) => r.report).pop();

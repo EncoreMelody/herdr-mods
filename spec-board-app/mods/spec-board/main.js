@@ -19,6 +19,7 @@ import {
 } from "./actions.js";
 import { worktrees, maybeWorktrees } from "./core.js";
 import { demoSpecs } from "./demo.js";
+import { sanitizeMarkdown } from "./markdown.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
@@ -51,7 +52,10 @@ const STR = {
     tasksOf: "{done}/{total} tasks", noTaskYet: "No tasks yet", specs: "{n} specs",
     worktree: "worktree", alsoIn: "Also in: {list}",
     t_prd: "PRD", t_techspec: "TechSpec", t_tasks: "Tasks", t_reviews: "Reviews", t_workflow: "Workflow",
-    t_snapshot: "Snapshot", t_brief: "Brief", t_design: "Design review",
+    t_snapshot: "Snapshot", t_brief: "Brief", t_stories: "Stories", t_uiMap: "UI Map",
+    t_contract: "Contract", t_tests: "Tests", t_decisions: "Decisions", t_more: "More",
+    t_codeReview: "Code review", t_qa: "QA", t_design: "Design review", t_concept: "Concept",
+    lenses: "{n} lenses", filesCount: "{n} files", noExtraDocs: "No other documents.",
     plan: "Plan (tasks.md)", pending: "pending", doneWord: "done", correction: "{n} fix tasks",
     noReviews: "No code review yet.", noFile: "This spec has no {name} yet.",
     start: "Start", startWt: "Start in worktree", cont: "Continue", auto: "Continue in auto mode",
@@ -93,7 +97,10 @@ const STR = {
     tasksOf: "{done}/{total} tasks", noTaskYet: "Sem tasks ainda", specs: "{n} specs",
     worktree: "worktree", alsoIn: "Também em: {list}",
     t_prd: "PRD", t_techspec: "TechSpec", t_tasks: "Tasks", t_reviews: "Revisões", t_workflow: "Workflow",
-    t_snapshot: "Snapshot", t_brief: "Brief", t_design: "Revisão de design",
+    t_snapshot: "Snapshot", t_brief: "Brief", t_stories: "Histórias", t_uiMap: "Mapa UI",
+    t_contract: "Contrato", t_tests: "Testes", t_decisions: "Decisões", t_more: "Outros",
+    t_codeReview: "Code review", t_qa: "QA", t_design: "Revisão de design", t_concept: "Conceito",
+    lenses: "{n} lentes", filesCount: "{n} arquivos", noExtraDocs: "Sem outros documentos.",
     plan: "Plano (tasks.md)", pending: "pendente", doneWord: "concluída", correction: "{n} tasks de correção",
     noReviews: "Ainda sem revisão de código.", noFile: "Esta spec ainda não tem {name}.",
     start: "Iniciar", startWt: "Iniciar em worktree", cont: "Continuar", auto: "Continuar em modo auto",
@@ -170,6 +177,7 @@ export default class SpecBoard extends View {
     this.sheet = null;
     this.menu = null; // the mode menu of the open spec
     this.sortOpen = false;
+    this.openRounds = new Map();
     this.watched = new Set();
     this.watchGen = 0;
     this.demo = null;
@@ -181,7 +189,7 @@ export default class SpecBoard extends View {
       const sp = this.selected;
       const rel = this.doc ?? (sp ? this.tabsOf(sp).find((x) => x.id === this.tab)?.file : null);
       const raw = sp && rel ? this.texts.get(join(sp.path, rel)) : null;
-      const txt = typeof raw === "string" ? (rel.endsWith(".json") ? "```json\n" + raw + "\n```" : raw) : "";
+      const txt = typeof raw === "string" ? (rel.endsWith(".json") ? "```json\n" + raw + "\n```" : this.renderedMd(raw)) : "";
       this.stepDocMatch(1, txt, cx);
     });
     this.docSearchOpen = false;
@@ -910,11 +918,18 @@ export default class SpecBoard extends View {
     const tabs = [];
     if (d.brief) tabs.push({ id: "brief", file: d.brief });
     tabs.push({ id: "prd", file: d.prd });
+    if (d.stories) tabs.push({ id: "stories", file: d.stories });
+    if (d.uiMap) tabs.push({ id: "uiMap", file: d.uiMap });
     tabs.push({ id: "techspec", file: d.techspec });
+    if (d.contract) tabs.push({ id: "contract", file: d.contract });
+    if (d.tests) tabs.push({ id: "tests", file: d.tests });
     if (d.tasks || spec.tasks.length) tabs.push({ id: "tasks", count: spec.total });
-    if (spec.reviews.length || spec.designs.length) tabs.push({ id: "reviews", count: spec.reviews.length + spec.designs.length });
+    const reviewCount = spec.reviews.length + (spec.qas?.length ?? 0) + spec.designs.length + (spec.concepts?.length ?? 0);
+    if (reviewCount) tabs.push({ id: "reviews", count: reviewCount });
     if (d.workflow) tabs.push({ id: "workflow", file: d.workflow });
+    if (d.decisions) tabs.push({ id: "decisions", file: d.decisions });
     if (d.snapshot) tabs.push({ id: "snapshot", file: d.snapshot });
+    if (spec.extraDocs?.length) tabs.push({ id: "more", count: spec.extraDocs.length });
     return tabs;
   }
 
@@ -1012,9 +1027,17 @@ export default class SpecBoard extends View {
   tabBody(t, spec, tab) {
     if (tab.id === "tasks" && !this.doc) return this.taskList(t, spec);
     if (tab.id === "reviews" && !this.doc) return this.reviewList(t, spec);
+    if (tab.id === "more" && !this.doc) return this.extraList(t, spec);
     const rel = this.doc ?? tab.file;
     if (!rel) return v_flex().flex_1().child(this.message(t, this.s("noFile", { name: this.s(`t_${tab.id}`) })));
     return this.viewer(t, spec, rel, Boolean(this.doc));
+  }
+
+  extraList(t, spec) {
+    const rows = (spec.extraDocs ?? []).map((rel, i) =>
+      this.rowItem(t, `sb-extra-${i}`, "file-text", t.muted, rel, null, (cx) => { this.doc = rel; cx.notify(); }));
+    return v_flex().id("sb-extralist").flex_1().min_h(0).py(8).overflow_y_scrollbar()
+      .children(rows.length ? rows : [this.message(t, this.s("noExtraDocs"))]);
   }
 
   rowItem(t, id, iconName, color, title, right, onClick) {
@@ -1040,29 +1063,114 @@ export default class SpecBoard extends View {
       .children(rows.length ? rows : [this.message(t, this.s("noTaskYet"))]);
   }
 
+  isRoundOpen(key, defaultOpen) {
+    return this.openRounds.has(key) ? this.openRounds.get(key) : defaultOpen;
+  }
+
+  roundSection(t, label, count) {
+    return h_flex().mx(12).mt(8).mb(4).gap(8).items_center()
+      .child(div().text_size(11).font_semibold().text_color(t.muted).child(label))
+      .child(div().text_size(10).text_color(t.dim).child(String(count)))
+      .child(div().flex_1().h(1).bg(t.border));
+  }
+
+  roundToggle(t, id, label, expanded, onToggle) {
+    return h_flex().id(id).h(20).px(6).gap(4).items_center().rounded(6).cursor_pointer()
+      .bg(tint(t.foreground, "0f")).hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onToggle(cx); })
+      .child(div().text_size(10).text_color(t.muted).child(label))
+      .child(svg(icon(expanded ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.dim));
+  }
+
   reviewList(t, spec) {
     const rows = [];
-    for (const r of spec.reviews) {
-      if (!r.report) continue;
-      const path = join(spec.path, r.report);
-      const word = spec.demo ? spec.review : reviewStatus(this.texts.get(path));
-      this.text(path, this.cx);
-      const color = /REPROV|REJECT/.test(word ?? "") ? t.ansi1 : /RESSALV|RESERV/.test(word ?? "") ? t.blocked : word ? t.done : t.dim;
-      const right = h_flex().gap(6).items_center()
-        .when(r.tasks.length > 0, (e) => e.child(div().text_size(10).text_color(t.dim).child(this.s("correction", { n: r.tasks.length }))))
-        .when(Boolean(word), (e) => e.child(div().h(18).px(7).rounded(9).flex().items_center().text_size(10).font_semibold()
-          .bg(tint(color, "22")).text_color(color).child(word)));
-      rows.push(this.rowItem(t, `sb-rev-${r.num}`, "file-text", color, `Code review ${String(r.num).padStart(2, "0")}`, right,
-        (cx) => { this.doc = r.report; cx.notify(); }));
-      for (const task of r.tasks) {
-        rows.push(this.rowItem(t, `sb-rev-${r.num}-${task.num}`, task.done ? "check" : "chevron-right", task.done ? t.done : t.dim,
-          `   ${r.dir}/${task.name}`, null, (cx) => { this.doc = task.file; cx.notify(); }));
+    const pad = (n) => String(n).padStart(2, "0");
+    const baseOf = (rel) => rel.split("/").pop() || rel;
+    const lensLabel = (rel) => baseOf(rel).replace(/\.md$/i, "");
+    const statusBadge = (word, color) => div().h(18).px(7).rounded(9).flex().items_center().text_size(10).font_semibold()
+      .bg(tint(color, "22")).text_color(color).child(word);
+
+    const addTaskRounds = (items, prefix, titlePrefix) => {
+      const visible = items.filter((r) => r.report || r.tasks.length || r.files?.length);
+      if (!visible.length) return;
+      rows.push(this.roundSection(t, titlePrefix, visible.length));
+      for (const r of visible) {
+        const word = r.report ? (spec.demo ? spec.review : reviewStatus(this.texts.get(join(spec.path, r.report)))) : null;
+        if (r.report) this.text(join(spec.path, r.report), this.cx);
+        const color = /REPROV|REJECT/.test(word ?? "") ? t.ansi1 : /RESSALV|RESERV/.test(word ?? "") ? t.blocked : word ? t.done : t.dim;
+        const files = r.files ?? [];
+        const hasChildren = r.tasks.length > 0 || files.length > 0;
+        const key = `${spec.slug}/${r.dir}`;
+        const defaultOpen = r.tasks.some((x) => !x.done) || !r.report;
+        const expanded = hasChildren && this.isRoundOpen(key, defaultOpen);
+        const toggleLabel = r.tasks.length ? this.s("correction", { n: r.tasks.length }) : this.s("filesCount", { n: files.length });
+        const right = (hasChildren || word) ? h_flex().gap(6).items_center()
+          .when(hasChildren, (e) => e.child(this.roundToggle(t, `${prefix}-tog-${r.num}`, toggleLabel, expanded, (cx) => {
+            this.openRounds.set(key, !expanded);
+            cx.notify();
+          })))
+          .when(Boolean(word), (e) => e.child(statusBadge(word, color))) : null;
+        rows.push(this.rowItem(t, `${prefix}-${r.num}`, "file-text", color, `${titlePrefix} ${pad(r.num)}`, right, (cx) => {
+          if (r.report) { this.doc = r.report; cx.notify(); }
+          else if (hasChildren) { this.openRounds.set(key, !expanded); cx.notify(); }
+        }));
+        if (expanded) {
+          for (const task of r.tasks) {
+            const label = `T${pad(task.num)}${task.title ? ` — ${task.title}` : ""}`;
+            const pill = div().h(18).px(7).rounded(9).flex().items_center().text_size(10)
+              .bg(task.done ? tint(t.done, "22") : tint(t.foreground, "10")).text_color(task.done ? t.done : t.muted)
+              .child(this.s(task.done ? "doneWord" : "pending"));
+            rows.push(this.rowItem(t, `${prefix}-${r.num}-t-${task.num}`, task.done ? "check" : "file-text", task.done ? t.done : t.dim, label, pill,
+              (cx) => { this.doc = task.file; cx.notify(); }).pl(28));
+          }
+          files.forEach((rel, i) => rows.push(
+            this.rowItem(t, `${prefix}-${r.num}-f-${i}`, "file-text", t.dim, baseOf(rel), null,
+              (cx) => { this.doc = rel; cx.notify(); }).pl(28),
+          ));
+        }
       }
-    }
-    spec.designs.forEach((d, i) => rows.push(this.rowItem(t, `sb-design-${i}`, "file-text", t.accent, `${this.s("t_design")} ${d.split("/")[0].replace(/\D+/g, "")}`, null,
-      (cx) => { this.doc = d; cx.notify(); })));
+    };
+
+    const addLensRounds = (items, prefix, titlePrefix) => {
+      const visible = (items ?? []).filter((r) => r.report || r.lenses?.length);
+      if (!visible.length) return;
+      rows.push(this.roundSection(t, titlePrefix, visible.length));
+      for (const r of visible) {
+        const lenses = r.lenses ?? [];
+        const hasChildren = lenses.length > 0;
+        const key = `${spec.slug}/${r.dir}`;
+        const expanded = hasChildren && this.isRoundOpen(key, !r.report);
+        const right = hasChildren ? this.roundToggle(t, `${prefix}-tog-${r.num}`, this.s("lenses", { n: lenses.length }), expanded, (cx) => {
+          this.openRounds.set(key, !expanded);
+          cx.notify();
+        }) : null;
+        rows.push(this.rowItem(t, `${prefix}-${r.num}`, "file-text", t.accent, `${titlePrefix} ${pad(r.num)}`, right, (cx) => {
+          if (r.report) { this.doc = r.report; cx.notify(); }
+          else if (hasChildren) { this.openRounds.set(key, !expanded); cx.notify(); }
+        }));
+        if (expanded) {
+          lenses.forEach((lens, i) => rows.push(
+            this.rowItem(t, `${prefix}-${r.num}-l-${i}`, "chevron-right", t.dim, lensLabel(lens), null,
+              (cx) => { this.doc = lens; cx.notify(); }).pl(28),
+          ));
+        }
+      }
+    };
+
+    addTaskRounds(spec.reviews, "sb-rev", this.s("t_codeReview"));
+    addTaskRounds(spec.qas ?? [], "sb-qa", this.s("t_qa"));
+    addLensRounds(spec.designs, "sb-design", this.s("t_design"));
+    addLensRounds(spec.concepts, "sb-concept", this.s("t_concept"));
     return v_flex().id("sb-revlist").flex_1().min_h(0).py(8).overflow_y_scrollbar()
       .children(rows.length ? rows : [this.message(t, this.s("noReviews"))]);
+  }
+
+  renderedMd(raw) {
+    if (this._mdCache?.raw === raw) return this._mdCache.out;
+    const out = sanitizeMarkdown(raw);
+    this._mdCache = { raw, out };
+    return out;
   }
 
   viewer(t, spec, rel, sub) {
@@ -1085,7 +1193,7 @@ export default class SpecBoard extends View {
         .child(this.btn(t, "sb-cancel", this.s("cancel"), (cx) => { this.edit = null; cx.notify(); }, { compact: true }))
         .when(Boolean(this.edit?.error), (x) => x.child(this.btn(t, "sb-reload", this.s("reload"), (cx) => this.reloadEdit(cx), { compact: true })))
         .child(this.btn(t, "sb-save", this.s("save"), (cx) => this.saveEdit(cx), { compact: true, tone: "primary", symbol: "save" })));
-    const renderedText = typeof text === "string" ? (rel.endsWith(".json") ? "```json\n" + text + "\n```" : text) : "";
+    const renderedText = typeof text === "string" ? (rel.endsWith(".json") ? "```json\n" + text + "\n```" : this.renderedMd(text)) : "";
     const matches = !editing && typeof text === "string" && this.docSearchOpen && this.docQuery ? this.findDocMatches(renderedText, this.docQuery) : [];
     const findBar = !editing && typeof text === "string" && this.docSearchOpen ? h_flex().id("sb-doc-findbar").h(36).flex_none().px(10).gap(6).items_center().bg(t.surface).border_b_1().border_color(t.border)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
