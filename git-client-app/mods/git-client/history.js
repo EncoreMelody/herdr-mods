@@ -26,6 +26,13 @@ import { fileToolbar, fileEntries, statusIcon, viewAllFiles, TreeState } from ".
 const INITIAL_PAGE = 100, PAGE = 300, ROW_COMPACT = 24, ROW_FULL = 27, LANE_COMPACT = 12, LANE_FULL = 26, PAD = 6, PAD_FULL = 14, DIFF_ROW = 20;
 // The compact graph column (Full style): small dots on narrow lanes, the avatars in their own column after it.
 const LANE_COLUMN = 12, PAD_COLUMN = 8, AVATAR_COL = 30;
+const AVATAR_RADIUS = 12, AVATAR_BORDER = 2;
+
+function graphAvatar(commit, color, t) {
+  return div().size(AVATAR_RADIUS * 2).flex_none().rounded_full().bg(t.background).border(AVATAR_BORDER).border_color(color)
+    .flex().items_center().justify_center().overflow_hidden()
+    .child(renderAvatar(commit.author, commit.email, t, (AVATAR_RADIUS - AVATAR_BORDER) * 2, avatarsEnabled()));
+}
 const graphStyle = () => (shared("git-client.graphStyle") === "compact" ? "compact" : "full");
 const compactGraphColumn = () => shared("git-client.compactGraph") === true;
 const avatarsEnabled = () => shared("git-client.avatars") !== false;
@@ -1041,18 +1048,14 @@ export class History {
         : div().absolute().left(cx0 - 4.5).top(cy0 - 4.5).size(9).rounded(4.5).bg(color)];
     } else {
       const isMerge = commit.parents.length > 1;
-      const avatars = avatarsEnabled();
       nodeEl = [
-        commit.head ? div().absolute().left(cx0 - 12).top(cy0 - 12).size(24).rounded(12).bg(tint(color, "24")).border(1.5).border_color(tint(color, "99")) : null,
-        div().absolute().left(cx0 - 10).top(cy0 - 10).size(20).rounded(10).bg(t.background).border(2).border_color(color)
-          .flex().items_center().justify_center().overflow_hidden()
-          .child(renderAvatar(commit.author, commit.email, t, 16, avatars)),
-        isMerge ? div().absolute().left(cx0 + 3).top(cy0 + 3).size(9).rounded(4.5).bg(color).border_1().border_color(t.background)
+        graphAvatar(commit, color, t).absolute().left(cx0 - AVATAR_RADIUS).top(cy0 - AVATAR_RADIUS),
+        isMerge ? div().absolute().left(cx0 + 4).top(cy0 + 4).size(9).rounded(4.5).bg(color).border_1().border_color(t.background)
           .flex().items_center().justify_center().child(svg(icon("merge")).size(6).text_color(t.background)) : null,
       ].filter(Boolean);
     }
 
-    const connW = hasRefs && this.showRefsCol() ? Math.max(0, Math.round(cx0 - (column ? 5 : 10))) : 0;
+    const connW = hasRefs && this.showRefsCol() ? Math.max(0, Math.round(cx0 - (column ? 5 : AVATAR_RADIUS))) : 0;
     return div().relative().flex_none().w(width).h(rowH).overflow_hidden()
       .when(Boolean(marker), (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(marker)))
       .when(Boolean(ribbonEl), (e) => e.child(ribbonEl))
@@ -1091,9 +1094,7 @@ export class History {
   avatarCell(commit, color, t) {
     const rowH = this.rowH(), cell = div().relative().flex_none().w(AVATAR_COL).h(rowH).flex().items_center().justify_center();
     if (commit.uncommitted) return cell;
-    return cell.child(div().size(22).flex_none().rounded(11).bg(t.background).border(2).border_color(color)
-      .flex().items_center().justify_center().overflow_hidden()
-      .child(renderAvatar(commit.author, commit.email, t, 18, avatarsEnabled())));
+    return cell.child(graphAvatar(commit, color, t));
   }
 
   label(label, color, t, mono) {
