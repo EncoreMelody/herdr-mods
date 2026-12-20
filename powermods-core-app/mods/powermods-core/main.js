@@ -23,6 +23,7 @@ import {
 import { initReminderDialog, renderReminderDialog } from "./reminder-dialog.js";
 import { initAgentsDialog, renderAgentsDialog } from "./agents-dialog.js";
 import { pumpDailyRecorder } from "./daily-recorder.js";
+import { initDaemon, pumpDaemon, releaseDaemon, daemonTooltip } from "./daemon.js";
 import { KEY, rootSetting, filesSetting, globalCommands, migrateSettings } from "./paths.js";
 
 const MOD = "powermods-core";
@@ -60,7 +61,8 @@ export default class PowerModsCore extends View {
       pump(cx, this.copy);
       pumpIssueActions(cx, this.copy);
       pumpReminders(cx);
-      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); pumpDailyRecorder(cx); });
+      initDaemon(cx, this.copy);
+      cx.timer.every(500, (cx) => { pump(cx, this.copy); pumpIssueActions(cx, this.copy); pumpReminders(cx); pumpDailyRecorder(cx); pumpDaemon(cx, this.copy); });
       // `herdr-app do powermods-core.open` opens the dialog of the setup commands, `.worktrees` the
       // Worktrees tab of PowerMods, `.remind` / `.remind-done` act on the focused agent.
       cx.spawn(async () => {
@@ -108,9 +110,12 @@ export default class PowerModsCore extends View {
   }
 
   /** A trust dialog closed without an answer (Esc, a click beside it): the commands do not run. */
-  async close() {
+  async close(cx) {
     if (this.part === "trust" && this.job && this.job.trust === undefined) this.job.trust = false;
-    if (this.part === "status") leave(this.copy);
+    if (this.part === "status") {
+      leave(this.copy);
+      await releaseDaemon(this.copy, cx);
+    }
   }
 
   closeDialog() { const o = this.props.overlay ?? props()?.overlay; if (o) closeOverlay(o); }
@@ -156,7 +161,8 @@ export default class PowerModsCore extends View {
     const baseTip = totalRunning ? `PowerMods Core: ${parts.join(" · ")}. Click to see the worktrees.`
       : failed ? `PowerMods Core: the setup of ${failed.branch ?? "a worktree"} failed. Click to see the worktrees.`
       : "PowerMods Core: worktrees, background issue actions, and agent reminders. Click to see worktrees.";
-    const tip = !totalRunning && parts.length ? `${baseTip} (${parts.join(" · ")})` : baseTip;
+    const helperTip = daemonTooltip();
+    const tip = `${!totalRunning && parts.length ? `${baseTip} (${parts.join(" · ")})` : baseTip} ${helperTip}`;
     const dueTip = `Reminders due: ${due.map((r) => (r.note ? `${r.label} — ${r.note}` : r.label)).join(", ")}. Click to focus.`;
     return h_flex().id("pmc-status").size_full().pr(8).gap(4).items_center().justify_end()
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8)

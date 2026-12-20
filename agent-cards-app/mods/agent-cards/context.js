@@ -1,6 +1,8 @@
 // Real-time context window usage collector and parsers for agent-cards.
 // Supports Claude Code (`claude-code`), OpenAI Codex CLI (`codex`), and Antigravity CLI (`antigravity`).
-// Pure JS + injected `hc` / `exec` so unit tests run directly in Node without Herdr globals.
+// Pure JS + injected `hc` / `exec` / optional `daemon` so unit tests run directly in Node without Herdr globals.
+
+import { NODE_PROBE_SCRIPT } from "./context-probe-script.js";
 
 export const SUPPORTED_APPS = {
   "claude-code": "claude",
@@ -14,6 +16,8 @@ export const DEFAULT_CRIT_AT = 90;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,99}$/;
 const FRESH_MS = 60000;
 const INFO_TTL_MS = 20000;
+export const UNRESOLVED_STEPS_MS = [4000, 8000, 16000, 32000, 60000];
+export const FAIL_STEPS_MS = [20000, 40000, 60000];
 
 export function agentKind(app) {
   return SUPPORTED_APPS[app] ?? null;
@@ -372,7 +376,7 @@ export function sessionFromArgv(agent, info, now = Date.now()) {
     if (id) return id;
   }
   const { words, shell } = commandWords(info?.argv);
-  if (shell && info?.created_ms && now - Number(info.created_ms) > FRESH_MS) return "";
+  if (shell && !(info?.created_ms && now - Number(info.created_ms) <= FRESH_MS)) return "";
   return extractIdFromWords(agent, words);
 }
 
@@ -498,400 +502,8 @@ export function buildMetrics(address, agent, parsed, now = Date.now()) {
   };
 }
 
-// Batched Node probe executed once per machine via `exec("node", ["-e", NODE_PROBE_SCRIPT, json])`.
-// Reads only 32KB->128KB->512KB tails of JSONLs and opens Agy SQLite DBs strictly read-only.
-const NODE_PROBE_SCRIPT = `
-const fs = require("fs");
-const path = require("path");
-const os = require("os");
-const cp = require("child_process");
-
-const req = JSON.parse(process.argv[1] || "{}");
-const items = Array.isArray(req.items) ? req.items : [];
-const home = os.homedir();
-const norm = (p) => {
-  let s = String(p || "").trim();
-  if (!s) return "";
-  if (s.startsWith("file://")) {
-    try { s = decodeURIComponent(s.slice(7)); } catch { s = s.slice(7); }
-    if (/^\\/[A-Za-z]:[\\\\/]/.test(s)) s = s.slice(1);
-  }
-  return s.replace(/\\\\/g, "/").replace(/([^:/])\\/+$/, "$1").toLowerCase();
-};
-const safeList = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
-const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
-const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-
-function readTail(filePath, maxBytes) {
-  let fd = null;
-  try {
-    fd = fs.openSync(filePath, "r");
-    const size = fs.fstatSync(fd).size;
-    const len = Math.min(size, maxBytes);
-    if (len <= 0) return "";
-    const buf = Buffer.allocUnsafe(len);
-    const read = fs.readSync(fd, buf, 0, len, size - len);
-    return buf.toString("utf8", 0, read);
-  } catch {
-    return "";
-  } finally {
-    if (fd !== null) try { fs.closeSync(fd); } catch {}
-  }
-}
-
-function readFirstLine(filePath, maxBytes) {
-  let fd = null;
-  try {
-    fd = fs.openSync(filePath, "r");
-    const size = fs.fstatSync(fd).size;
-    const limit = Math.min(size, maxBytes || 262144);
-    const chunks = [];
-    let offset = 0;
-    while (offset < limit) {
-      const toRead = Math.min(32768, limit - offset);
-      const buf = Buffer.allocUnsafe(toRead);
-      const read = fs.readSync(fd, buf, 0, toRead, offset);
-      if (read <= 0) break;
-      const slice = read === toRead ? buf : buf.subarray(0, read);
-      const nl = slice.indexOf(10);
-      if (nl >= 0) {
-        chunks.push(slice.subarray(0, nl));
-        break;
-      }
-      chunks.push(slice);
-      offset += read;
-    }
-    return Buffer.concat(chunks).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== null) try { fs.closeSync(fd); } catch {}
-  }
-}
-
-function findOpenFiles(pids, predicate) {
-  if (!Array.isArray(pids) || !pids.length || process.platform === "win32") return [];
-  const found = [];
-  for (const pid of pids) {
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    if (process.platform === "linux") {
-      for (const name of safeList("/proc/" + pid + "/fd")) {
-        try {
-          const target = fs.readlinkSync("/proc/" + pid + "/fd/" + name);
-          if (predicate(target)) found.push(target);
-        } catch {}
-      }
-    } else if (process.platform === "darwin") {
-      try {
-        const out = cp.execFileSync("lsof", ["-Fn", "-p", String(pid)], { encoding: "utf8", timeout: 1500 });
-        for (const line of out.split(/\\r?\\n/)) {
-          if (line.startsWith("n")) {
-            const target = line.slice(1);
-            if (predicate(target)) found.push(target);
-          }
-        }
-      } catch {}
-    }
-  }
-  return found;
-}
-
-// ---- Claude Code ----
-const claudeItems = items.filter((i) => i.agent === "claude");
-const claudeOut = {};
-if (claudeItems.length) {
-  const roots = [];
-  const envDir = process.env.CLAUDE_CONFIG_DIR;
-  if (envDir && isDir(envDir)) roots.push(envDir);
-  for (const name of safeList(home)) {
-    if (!name.startsWith(".claude") || name.endsWith(".json") || name.includes(".bak")) continue;
-    const p = path.join(home, name);
-    if (!roots.includes(p) && (isDir(path.join(p, "projects")) || isDir(path.join(p, "sessions")))) roots.push(p);
-  }
-  const registry = [];
-  for (const root of roots) {
-    const sdir = path.join(root, "sessions");
-    for (const f of safeList(sdir)) {
-      if (!f.endsWith(".json")) continue;
-      try {
-        const r = JSON.parse(fs.readFileSync(path.join(sdir, f), "utf8"));
-        if (r && Number.isInteger(r.pid) && typeof r.sessionId === "string") registry.push({ ...r, root });
-      } catch {}
-    }
-  }
-  const projectEnc = (cwd) => String(cwd || "").replace(/[^A-Za-z0-9]/g, "-");
-  function findClaudeJsonl(sessionId, cwd, prefRoot) {
-    const file = sessionId + ".jsonl";
-    const order = prefRoot ? [prefRoot, ...roots.filter((r) => r !== prefRoot)] : roots;
-    const expected = cwd ? projectEnc(cwd).toLowerCase() : "";
-    for (const root of order) {
-      const pdir = path.join(root, "projects");
-      const dirs = safeList(pdir);
-      if (expected) {
-        const matched = dirs.filter((d) => d.toLowerCase() === expected);
-        for (const d of matched) {
-          const cand = path.join(pdir, d, file);
-          if (isFile(cand)) return cand;
-        }
-      }
-      for (const d of dirs) {
-        const cand = path.join(pdir, d, file);
-        if (isFile(cand)) return cand;
-      }
-    }
-    return null;
-  }
-  for (const item of claudeItems) {
-    // An explicit id wins. Then the live registry entry of the process (it can change after /clear),
-    // then the id that an earlier probe found, then the folder.
-    let sid = item.sessionId || null;
-    let prefRoot = null;
-    let scwd = item.cwd || null;
-    if (!sid) {
-      const byPid = registry.find((r) => (item.pids || []).includes(r.pid));
-      if (byPid) { sid = byPid.sessionId; prefRoot = byPid.root; scwd = byPid.cwd || scwd; }
-      else if (item.hint) { sid = item.hint; }
-      else {
-        const ncwd = norm(item.cwd);
-        const made = Number(item.createdMs) || 0;
-        const here = registry.filter((r) => norm(r.cwd) === ncwd && (!made || (r.startedAt || 0) >= made - 2000));
-        if (here.length === 1) { sid = here[0].sessionId; prefRoot = here[0].root; scwd = here[0].cwd || scwd; }
-      }
-    } else {
-      const known = registry.find((r) => r.sessionId === sid);
-      if (known) { prefRoot = known.root; scwd = known.cwd || scwd; }
-    }
-    if (!sid) continue;
-    const fp = findClaudeJsonl(sid, scwd, prefRoot);
-    if (!fp) continue;
-    let matchedLine = null;
-    for (const sz of [32768, 131072, 524288]) {
-      const tail = readTail(fp, sz);
-      if (!tail) break;
-      const lines = tail.split(/\\r?\\n/);
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const l = lines[i].trim();
-        if (!l || !l.includes('"assistant"') || !l.includes('"usage"')) continue;
-        try {
-          const d = JSON.parse(l);
-          if (d && d.type === "assistant" && d.isSidechain !== true && d.message && d.message.usage) {
-            matchedLine = l;
-            break;
-          }
-        } catch {}
-      }
-      if (matchedLine) break;
-    }
-    // Also without usage: a new session must replace the usage of the old one.
-    claudeOut[item.address] = { sessionId: sid, line: matchedLine };
-  }
-}
-
-// ---- Codex ----
-const codexItems = items.filter((i) => i.agent === "codex");
-const codexOut = {};
-const headers = [];
-if (codexItems.length) {
-  const codexRoot = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, "sessions") : path.join(home, ".codex", "sessions");
-  const known = new Map((req.headers || []).map((h) => [h.name, h]));
-  const sessions = [];
-  const nowMs = Date.now();
-  const pad = (n) => String(n).padStart(2, "0");
-  for (let d = 0; d < 7; d++) {
-    const dt = new Date(nowMs - d * 86400000);
-    const dir = path.join(codexRoot, String(dt.getFullYear()), pad(dt.getMonth() + 1), pad(dt.getDate()));
-    for (const name of safeList(dir)) {
-      if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
-      const fp = path.join(dir, name);
-      let mtimeMs = 0;
-      try { mtimeMs = fs.statSync(fp).mtimeMs || 0; } catch {}
-      // Rollout names are unique. The header is immutable, the modification time is not.
-      const hit = known.get(name);
-      if (hit) {
-        sessions.push({ ...hit, mtimeMs, filePath: fp });
-        continue;
-      }
-      const firstLine = readFirstLine(fp, 262144);
-      try {
-        const first = JSON.parse(firstLine);
-        const p = first && first.payload ? first.payload : {};
-        const id = p.session_id || p.id;
-        if (first && first.type === "session_meta" && id) {
-          const interactive = (p.originator || "codex-tui") === "codex-tui" && (p.thread_source || "user") === "user";
-          if (interactive) sessions.push({ name, id, cwd: p.cwd || "", startMs: Date.parse(p.timestamp || first.timestamp || "") || 0, mtimeMs, filePath: fp });
-        }
-      } catch {}
-    }
-  }
-  sessions.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (b.startMs - a.startMs));
-  // Bound the next command line on Windows. Always rediscover new files.
-  let budget = 3500;
-  for (const { name, id, cwd, startMs } of sessions) {
-    const header = { name, id, cwd, startMs };
-    budget -= JSON.stringify(header).length;
-    if (budget < 0) break;
-    headers.push(header);
-  }
-  // /clear, /new and /resume move a Codex terminal to another session in the same process, so an
-  // id from argv, a label or an earlier probe is only a hint. When one Codex terminal works in a
-  // folder, the session of that folder with the latest write wins. Codex writes a new session file
-  // at the first message after /clear, so the card changes at that moment.
-  const byId = (id) => (id ? sessions.find((s) => s.id === id) : null) || null;
-  const perFolder = new Map();
-  for (const item of codexItems) {
-    const f = norm(item.cwd);
-    if (f) perFolder.set(f, (perFolder.get(f) || 0) + 1);
-  }
-  const taken = new Set();
-  const resolved = new Map();
-  const claim = (item, sess) => { resolved.set(item.address, sess); taken.add(sess.id); };
-  // 1. An open session file of the process is certain (Codex versions that write in the TUI process).
-  for (const item of codexItems) {
-    const fds = findOpenFiles(item.pids, (p) => p.endsWith(".jsonl") && p.includes("codex"));
-    for (const f of fds) {
-      const hit = sessions.find((s) => s.filePath === f);
-      if (hit && !taken.has(hit.id)) { claim(item, hit); break; }
-    }
-  }
-  // 2. Folders with one Codex terminal: the latest session written since the terminal was made.
-  for (const item of codexItems) {
-    if (resolved.has(item.address)) continue;
-    const folder = norm(item.cwd);
-    if (!folder || perFolder.get(folder) !== 1) continue;
-    const hint = byId(item.sessionId) || byId(item.hint);
-    if (hint && norm(hint.cwd) !== folder) {
-      if (!taken.has(hint.id)) claim(item, hint);
-      continue;
-    }
-    const made = Number(item.createdMs) || 0;
-    const cands = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id));
-    const recent = made ? cands.filter((s) => s.mtimeMs >= made - 5000) : cands;
-    const pick = recent[0] || (hint && !taken.has(hint.id) ? hint : null) || (cands.length === 1 ? cands[0] : null);
-    if (pick) claim(item, pick);
-  }
-  // 3. Folders with more Codex terminals: keep the hint; else one session that started after the terminal.
-  for (const item of codexItems) {
-    if (resolved.has(item.address)) continue;
-    const hint = byId(item.sessionId) || byId(item.hint);
-    if (hint && !taken.has(hint.id)) { claim(item, hint); continue; }
-    const folder = norm(item.cwd);
-    const made = Number(item.createdMs) || 0;
-    if (!folder || !made) continue;
-    const valid = sessions.filter((s) => norm(s.cwd) === folder && !taken.has(s.id) && s.startMs >= made - 5000);
-    if (valid.length === 1) claim(item, valid[0]);
-  }
-  const peers = new Set(codexItems.filter((i) => i.matchOnly).map((i) => i.address));
-  for (const [addr, sess] of resolved.entries()) {
-    if (peers.has(addr)) continue;
-    let tokenLine = null;
-    let modelLine = null;
-    for (const sz of [32768, 131072, 524288]) {
-      const tail = readTail(sess.filePath, sz);
-      if (!tail) break;
-      const lines = tail.split(/\\r?\\n/);
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const l = lines[i].trim();
-        if (!l) continue;
-        if (!tokenLine && l.includes('"token_count"')) {
-          try {
-            const d = JSON.parse(l);
-            if (d && d.type === "event_msg" && d.payload && d.payload.type === "token_count" && d.payload.info && d.payload.info.last_token_usage) {
-              tokenLine = l;
-            }
-          } catch {}
-        } else if (!modelLine && l.includes('"turn_context"')) {
-          try {
-            const d = JSON.parse(l);
-            if (d && d.type === "turn_context" && d.payload && d.payload.model) modelLine = l;
-          } catch {}
-        }
-        if (tokenLine && modelLine) break;
-      }
-      if (tokenLine && (modelLine || sz >= 131072)) break;
-    }
-    // Also without a token count: a new session must replace the usage of the old one.
-    codexOut[addr] = { sessionId: sess.id, lines: tokenLine ? [modelLine, tokenLine].filter(Boolean) : [] };
-  }
-}
-
-// ---- Antigravity (agy) ----
-const agyItems = items.filter((i) => i.agent === "agy");
-const agyOut = {};
-const needsPythonAgy = [];
-if (agyItems.length) {
-  const agyRoots = [path.join(home, ".gemini", "antigravity-cli"), path.join(home, ".gemini", "antigravity")].filter(isDir);
-  let DatabaseSync = null;
-  try { DatabaseSync = require("node:sqlite").DatabaseSync; } catch { DatabaseSync = null; }
-  const enriched = agyItems.map((item) => {
-    let sid = item.sessionId || null;
-    if (!sid) {
-      const fds = findOpenFiles(item.pids, (p) => p.endsWith(".db") && p.includes("conversations"));
-      if (fds.length) sid = path.basename(fds[0], ".db");
-    }
-    return { ...item, sessionId: sid };
-  });
-  if (!DatabaseSync) {
-    needsPythonAgy.push(...enriched);
-  } else {
-    const summaries = [];
-    for (const root of agyRoots) {
-      const sdbPath = path.join(root, "conversation_summaries.db");
-      if (!isFile(sdbPath)) continue;
-      let db = null;
-      try {
-        db = new DatabaseSync(sdbPath, { readOnly: true });
-        const rows = db.prepare("SELECT conversation_id, workspace_uris, last_modified_time FROM conversation_summaries WHERE parent_conversation_id = '' AND killed = 0 ORDER BY last_modified_time DESC LIMIT 40").all();
-        for (const r of rows) {
-          let uris = [];
-          try { uris = JSON.parse(r.workspace_uris || "[]"); } catch {}
-          const ts = Date.parse(String(r.last_modified_time || "").replace(" ", "T")) || 0;
-          summaries.push({ id: r.conversation_id, workspaces: uris, updatedMs: ts, root });
-        }
-      } catch {} finally { if (db) try { db.close(); } catch {} }
-    }
-    const taken = new Set();
-    const resolved = new Map();
-    for (const item of enriched) {
-      if (item.sessionId) { resolved.set(item.address, item.sessionId); taken.add(item.sessionId); }
-    }
-    const unresolved = enriched.filter((i) => !resolved.has(i.address));
-    for (const item of unresolved) {
-      const folder = norm(item.cwd);
-      if (!folder) continue;
-      const sameCwd = unresolved.filter((o) => norm(o.cwd) === folder);
-      const cands = summaries.filter((s) => !taken.has(s.id) && s.workspaces.some((w) => norm(w) === folder));
-      if (!cands.length) continue;
-      const made = Number(item.createdMs) || 0;
-      const valid = made ? cands.filter((s) => s.updatedMs >= made - 5000) : [];
-      let pick = null;
-      if (sameCwd.length === 1) pick = valid.length ? valid[0] : (cands.length === 1 ? cands[0] : null);
-      else if (valid.length === 1) pick = valid[0];
-      if (pick) { resolved.set(item.address, pick.id); taken.add(pick.id); }
-    }
-    for (const [addr, sid] of resolved.entries()) {
-      for (const root of agyRoots) {
-        const dbPath = path.join(root, "conversations", sid + ".db");
-        if (!isFile(dbPath)) continue;
-        let db = null;
-        try {
-          db = new DatabaseSync(dbPath, { readOnly: true });
-          const rows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT 10").all();
-          const b64s = [];
-          for (const r of rows) {
-            if (r.data && r.data.length > 0 && r.data.length < 65536) {
-              b64s.push(Buffer.from(r.data).toString("base64"));
-            }
-          }
-          if (b64s.length) agyOut[addr] = { sessionId: sid, rows: b64s };
-          break;
-        } catch {} finally { if (db) try { db.close(); } catch {} }
-      }
-    }
-  }
-}
-
-process.stdout.write(JSON.stringify({ headers, claude: claudeOut, codex: codexOut, agy: agyOut, needsPythonAgy }));
-`;
+// `NODE_PROBE_SCRIPT` is imported from `./context-probe-script.js`, generated by
+// `node tools/sync-context-probe.mjs` from `powermods-core-app/mods/powermods-core/context-probe.mjs`.
 
 // Fallback Python script for Antigravity SQLite reads when a remote host has Node < 22.5 (no node:sqlite).
 const PY_AGY_SCRIPT = `
@@ -962,35 +574,126 @@ for addr, sid in resolved.items():
 sys.stdout.write(json.dumps(out))
 `;
 
+function terminalIdentity(info) {
+  if (!info || typeof info !== "object") return null;
+  if (info.pid == null && info.created_ms == null) return null;
+  return `${info.pid ?? ""}|${info.created_ms ?? ""}`;
+}
+
+function mergeTerminalInfo(cachedInfo, candidate) {
+  const base = cachedInfo && typeof cachedInfo === "object" ? { ...cachedInfo } : {};
+  if (!candidate || typeof candidate !== "object") return Object.keys(base).length ? base : null;
+  if (candidate.cwd != null) base.cwd = candidate.cwd;
+  if (candidate.pid != null) base.pid = candidate.pid;
+  if (candidate.created_ms != null) base.created_ms = candidate.created_ms;
+  if (candidate.foreground && typeof candidate.foreground === "object") base.foreground = candidate.foreground;
+  if (candidate.labels && typeof candidate.labels === "object") {
+    base.labels = { ...(base.labels && typeof base.labels === "object" ? base.labels : {}), ...candidate.labels };
+  }
+  if (Array.isArray(candidate.argv) && (candidate.created_ms != null || base.created_ms != null)) {
+    base.argv = candidate.argv;
+  }
+  return Object.keys(base).length ? base : null;
+}
+
 /**
- * Tracks real-time context metrics across local and remote machines using batched probes.
+ * Tracks real-time context window usage across local and remote machines using batched probes.
  */
 export class ContextTracker {
-  constructor({ hc, exec }) {
+  constructor({ hc, exec, daemon = null }) {
     this.hc = hc;
     this.exec = exec;
+    this.daemon = daemon;
     this.metrics = new Map(); // address -> ContextUsageMetrics
     this.infos = new Map(); // address -> { at, turn, info }
+    this.lookups = new Map(); // address -> { turn, unresolvedSteps, failSteps, nextAt, identity }
     this.resolved = new Map(); // address -> sessionId
     this.headers = new Map(); // machine -> recent immutable Codex headers
   }
 
-  async terminalInfo(candidate, now = Date.now()) {
-    const hit = this.infos.get(candidate.address);
-    const sameTurn = hit && hit.turn === candidate.turn;
-    const hasSession = hit && this.resolved.has(candidate.address);
-    if (hit && sameTurn && hasSession && now - hit.at < INFO_TTL_MS) return hit.info;
-    if (!this.hc) return null;
+  lookupState(address, turn) {
+    let state = this.lookups.get(address);
+    if (!state) {
+      state = { turn, unresolvedSteps: 0, failSteps: 0, nextAt: 0, identity: null };
+      this.lookups.set(address, state);
+    }
+    return state;
+  }
+
+  applyIdentity(address, state, info) {
+    const nextId = terminalIdentity(info);
+    if (!nextId) return false;
+    if (state.identity !== null && state.identity !== nextId) {
+      state.identity = nextId;
+      state.unresolvedSteps = 0;
+      state.failSteps = 0;
+      state.nextAt = 0;
+      this.resolved.delete(address);
+      return this.metrics.delete(address);
+    }
+    state.identity = nextId;
+    return false;
+  }
+
+  async terminalInfo(candidate, now = Date.now(), onReset = null) {
+    const addr = candidate.address;
+    const kind = candidate.kind ?? agentKind(candidate.app);
+    const state = this.lookupState(addr, candidate.turn);
+    const hit = this.infos.get(addr);
+    const mergedCached = mergeTerminalInfo(hit?.info ?? null, candidate);
+    const liveMerged = mergeTerminalInfo(null, candidate);
+
+    if (this.applyIdentity(addr, state, liveMerged)) onReset?.();
+
+    const turnChanged = state.turn !== candidate.turn;
+    if (turnChanged) {
+      state.turn = candidate.turn;
+      state.unresolvedSteps = 0;
+      state.failSteps = 0;
+      state.nextAt = 0;
+    }
+
+    const hasLiveCore = candidate.pid != null
+      && candidate.created_ms != null
+      && candidate.labels != null
+      && typeof candidate.labels === "object";
+    const hasLiveFg = candidate.foreground != null && typeof candidate.foreground === "object";
+    if (hasLiveCore && (hasLiveFg || (kind && explicitSessionId(kind, liveMerged, now)))) {
+      this.infos.set(addr, { at: now, turn: candidate.turn, info: liveMerged });
+      state.failSteps = 0;
+      return liveMerged;
+    }
+
+    if (!turnChanged && now < state.nextAt) return mergedCached;
+    if (!this.hc) return mergedCached;
+
     try {
-      const res = await this.hc(["get", candidate.address, "--json"]);
-      if (res?.code !== 0) return hit?.info ?? null;
-      const info = JSON.parse(res.stdout ?? "");
-      if (info && !info.error) {
-        this.infos.set(candidate.address, { at: now, turn: candidate.turn, info });
-        return info;
+      const res = await this.hc(["get", addr, "--json"]);
+      if (res?.code === 0) {
+        const info = JSON.parse(res.stdout ?? "");
+        if (info && typeof info === "object" && !info.error) {
+          this.infos.set(addr, { at: now, turn: candidate.turn, info });
+          const merged = mergeTerminalInfo(info, candidate);
+          if (this.applyIdentity(addr, state, merged)) onReset?.();
+          state.failSteps = 0;
+          const hasSess = this.resolved.has(addr) || Boolean(kind && explicitSessionId(kind, merged, now));
+          if (hasSess) {
+            state.unresolvedSteps = 0;
+            state.nextAt = now + INFO_TTL_MS;
+          } else {
+            const delay = UNRESOLVED_STEPS_MS[Math.min(state.unresolvedSteps, UNRESOLVED_STEPS_MS.length - 1)];
+            state.unresolvedSteps += 1;
+            state.nextAt = now + delay;
+          }
+          return merged;
+        }
       }
     } catch {}
-    return hit?.info ?? null;
+
+    const delay = FAIL_STEPS_MS[Math.min(state.failSteps, FAIL_STEPS_MS.length - 1)];
+    state.failSteps += 1;
+    state.nextAt = now + delay;
+    return mergedCached;
   }
 
   async runPythonAgyFallback(machine, items) {
@@ -1032,11 +735,14 @@ export class ContextTracker {
     for (const addr of [...this.infos.keys()]) {
       if (!activeAddrs.has(addr)) this.infos.delete(addr);
     }
+    for (const addr of [...this.lookups.keys()]) {
+      if (!activeAddrs.has(addr)) this.lookups.delete(addr);
+    }
     for (const addr of [...this.resolved.keys()]) {
       if (!activeAddrs.has(addr)) this.resolved.delete(addr);
     }
 
-    if (!active.length || !this.exec) return changed;
+    if (!active.length || (!this.exec && !this.daemon)) return changed;
 
     // Keep idle metrics. Codex session matching still needs all peers on a working Codex
     // machine so two terminals in one folder cannot claim each other's session.
@@ -1047,7 +753,14 @@ export class ContextTracker {
     const groups = new Map(); // machine (null = local) -> probe items
     await Promise.all(selected.map(async (c) => {
       const matchOnly = workingOnly && c.status !== "working";
-      const info = matchOnly ? this.infos.get(c.address)?.info : await this.terminalInfo(c, now);
+      let info;
+      if (matchOnly) {
+        const state = this.lookupState(c.address, c.turn);
+        info = mergeTerminalInfo(this.infos.get(c.address)?.info ?? null, c);
+        if (this.applyIdentity(c.address, state, info)) changed = true;
+      } else {
+        info = await this.terminalInfo(c, now, () => { changed = true; });
+      }
       const explicit = explicitSessionId(c.kind, info, now);
       const cachedSid = this.resolved.get(c.address) || null;
       // Claude and Codex get the earlier answer as a hint only: /clear moves the terminal to a new
@@ -1074,7 +787,16 @@ export class ContextTracker {
     // Records one probe answer. A session without usage yet removes the usage of an other session.
     const take = (addr, agent, sessionId, parsed) => {
       const sid = sessionId || null;
-      if (sid) this.resolved.set(addr, sid);
+      if (sid) {
+        const prevSid = this.resolved.get(addr) ?? null;
+        this.resolved.set(addr, sid);
+        const state = this.lookups.get(addr);
+        if (state && prevSid !== sid) {
+          state.unresolvedSteps = 0;
+          state.failSteps = 0;
+          state.nextAt = now + INFO_TTL_MS;
+        }
+      }
       const m = buildMetrics(addr, agent, parsed, now);
       if (m) {
         m.sessionId = sid;
@@ -1085,18 +807,31 @@ export class ContextTracker {
     };
     await Promise.all([...groups].map(async ([machine, groupItems]) => {
       let data = null;
-      try {
-        const items = { items: groupItems };
-        if (groupItems.some((i) => i.agent === "codex") && JSON.stringify(groupItems).length < 6000) {
-          items.headers = this.headers.get(machine);
+      const items = { items: groupItems };
+      if (groupItems.some((i) => i.agent === "codex") && JSON.stringify(groupItems).length < 6000) {
+        items.headers = this.headers.get(machine);
+      }
+      if (machine === null && this.daemon) {
+        try {
+          const d = typeof this.daemon === "function" ? this.daemon() : this.daemon;
+          if (d && typeof d.contextProbe === "function") {
+            const res = await d.contextProbe(items);
+            if (res && typeof res === "object" && !res.error) data = res;
+          }
+        } catch {
+          data = null;
         }
-        const res = await this.exec("node", ["-e", NODE_PROBE_SCRIPT, JSON.stringify(items)], {
-          on: machine,
-          timeout: 10000,
-        });
-        if (res?.code === 0 && res.stdout) data = JSON.parse(res.stdout);
-      } catch {
-        data = null;
+      }
+      if (!data && this.exec) {
+        try {
+          const res = await this.exec("node", ["-e", NODE_PROBE_SCRIPT, JSON.stringify(items)], {
+            on: machine,
+            timeout: 10000,
+          });
+          if (res?.code === 0 && res.stdout) data = JSON.parse(res.stdout);
+        } catch {
+          data = null;
+        }
       }
       if (!data) return;
       if (data.headers?.length) this.headers.set(machine, data.headers);

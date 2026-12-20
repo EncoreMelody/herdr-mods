@@ -249,6 +249,27 @@ Not in version 1:
 5. Change `issues`, `prs`, `spec-board`, `git-client` and `git-dash`.
 6. Increase `N` in `SETUP-PROMPT.md` and write `whats-new/<N>.md`.
 
+## Local helper daemon (API v3)
+
+See [`docs/powermods-local-daemon-plan-v3.md`](../docs/powermods-local-daemon-plan-v3.md)
+for the full design and review notes.
+
+`api.js` version 3 adds `globalThis.powermods.daemon` (`protocol: 1`,
+`available()`, `stats()`, `contextProbe(payload)`), keeping v1/v2 services
+unchanged. When `powermods-core.daemon` is enabled (default `true`), the status
+copy manages one shared `daemon-server.mjs` process bound to `127.0.0.1:0` with:
+
+- exclusive startup lock (`daemon.lock`) and atomic discovery file (`daemon.json`);
+- constant-time token check (`X-PowerMods-Token`), `Host` check, and `Origin` rejection;
+- lease-based lifecycle (20 s heartbeat, 90 s TTL, 10 s empty grace for layout switches);
+- stale-source self-detection (marks `stale: true`, refuses new leases, exits without grace after last release);
+- single-source context probe (`context-probe.mjs`), synced into `agent-cards-app/mods/agent-cards/context-probe-script.js` via `node tools/sync-context-probe.mjs [--check]`.
+
+Consumers read `globalThis.powermods?.daemon` directly (no changes to
+`client/core.js` or its 12 copies in this delivery) and fall back transparently
+to one-shot `exec()` for standalone installs, remote machines, failures, or when
+the setting is turned off.
+
 ## Request to the Herdr project
 
 Text to send to the Herdr project:

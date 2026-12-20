@@ -11,6 +11,7 @@ import { stage, STYLES } from "./robot.js";
 import { WaitingTracker } from "./waiting.js";
 import { subagents } from "./tree.js";
 import { ContextTracker, agentKind, normalizeThresholds, severityOf, formatContextTooltip } from "./context.js";
+import { localDaemon } from "./daemon.js";
 import { syncStyleSounds } from "./sounds.js";
 import { RepoTracker } from "./repo.js";
 import {
@@ -261,7 +262,7 @@ export default class AgentCards extends View {
     this.waitSig = null;
     this.waitBusy = false;
     // Context window usage collector for Claude Code, Codex and Antigravity.
-    this.contextTracker = new ContextTracker({ hc, exec });
+    this.contextTracker = new ContextTracker({ hc, exec, daemon: localDaemon });
     this.ctxSig = null;
     this.ctxBusy = false;
     this.ctxDue = false;
@@ -407,9 +408,24 @@ export default class AgentCards extends View {
       .map((a) => {
         const term = termMap.get(a.address);
         const cwd = term?.cwd ?? paneMap.get(a.pane)?.cwd ?? null;
-        return { address: a.address, app: a.app, status: a.status, turn: term?.turn ?? 0, cwd };
+        return {
+          address: a.address,
+          app: a.app,
+          status: a.status,
+          turn: term?.turn ?? 0,
+          cwd,
+          labels: term?.labels && typeof term.labels === "object" ? term.labels : null,
+          argv: Array.isArray(term?.argv) ? term.argv : null,
+          pid: term?.pid ?? null,
+          created_ms: term?.created_ms ?? null,
+          foreground: term?.foreground && typeof term.foreground === "object" ? term.foreground : null,
+        };
       });
-    const sig = `${includeRemote ? 1 : 0}|${candidates.map((c) => `${c.address}:${c.status}:${c.turn}:${c.cwd ?? ""}`).join("|")}`;
+    const sig = `${includeRemote ? 1 : 0}|${candidates.map((c) => {
+      const resumeSid = c.labels?.["resume.session"] ?? "";
+      const namerSid = c.labels?.["namer.session"] ?? "";
+      return `${c.address}:${c.status}:${c.turn}:${c.cwd ?? ""}:${resumeSid}:${namerSid}`;
+    }).join("|")}`;
     // A change of turn, folder or status also needs one last read for agents that just stopped.
     if (sig !== this.ctxSig) workingOnly = false;
     else if (!force) return;

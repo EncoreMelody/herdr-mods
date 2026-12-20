@@ -387,3 +387,331 @@ test("Codex: two terminals in one folder keep their own sessions", async () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- Phase 1A: bounded hc get lookups, live fields, identity & cleanup ----
+
+test("Phase 1A: failed hc get lookups back off 20s, 40s, 60s across 4s ticks (local and remote)", async () => {
+  let hcCalls = 0;
+  const tracker = new ContextTracker({
+    hc: async () => { hcCalls++; return { code: 1, stdout: "", stderr: "unreachable" }; },
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ claude: {}, codex: {}, agy: {}, needsPythonAgy: [] }) }),
+  });
+  const cand = [{ address: "dougc-bots/t12", app: "claude-code", status: "working", turn: 1, cwd: "/repo" }];
+  const t0 = 1_000_000;
+
+  await tracker.refresh(cand, { now: t0 });
+  assert.equal(hcCalls, 1);
+
+  // Within 20s: zero retries
+  for (const dt of [4000, 8000, 12000, 16000, 19999]) {
+    await tracker.refresh(cand, { now: t0 + dt });
+  }
+  assert.equal(hcCalls, 1);
+
+  // At +20s: second attempt (next backoff 40s)
+  await tracker.refresh(cand, { now: t0 + 20_000 });
+  assert.equal(hcCalls, 2);
+  await tracker.refresh(cand, { now: t0 + 59_999 });
+  assert.equal(hcCalls, 2);
+
+  // At +60s: third attempt (next backoff 60s)
+  await tracker.refresh(cand, { now: t0 + 60_000 });
+  assert.equal(hcCalls, 3);
+  await tracker.refresh(cand, { now: t0 + 119_999 });
+  assert.equal(hcCalls, 3);
+
+  // At +120s: fourth attempt (capped at 60s)
+  await tracker.refresh(cand, { now: t0 + 120_000 });
+  assert.equal(hcCalls, 4);
+  await tracker.refresh(cand, { now: t0 + 179_999 });
+  assert.equal(hcCalls, 4);
+  await tracker.refresh(cand, { now: t0 + 180_000 });
+  assert.equal(hcCalls, 5);
+});
+
+test("Phase 1A: unresolved successful hc get retries at 4s, 8s, 16s, 32s, 60s and resets on resolve", async () => {
+  let hcCalls = 0;
+  let resolveNext = false;
+  const sid = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const tracker = new ContextTracker({
+    hc: async () => {
+      hcCalls++;
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          pid: 100,
+          created_ms: 500,
+          cwd: "/repo",
+          labels: {},
+          foreground: { pid: 200, argv: ["pwsh"], cwd: "/repo" },
+        }),
+      };
+    },
+    exec: async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        claude: resolveNext ? {
+          t1: {
+            sessionId: sid,
+            line: JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-4-0", usage: { input_tokens: 40000 } } }),
+          },
+        } : {},
+        codex: {},
+        agy: {},
+        needsPythonAgy: [],
+      }),
+    }),
+  });
+  const cand = [{ address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo" }];
+  let t = 100_000;
+
+  // Attempt 1 -> +4s
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 1);
+  await tracker.refresh(cand, { now: t + 3999 });
+  assert.equal(hcCalls, 1);
+
+  // Attempt 2 at +4s -> +8s
+  t += 4000;
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 2);
+  await tracker.refresh(cand, { now: t + 7999 });
+  assert.equal(hcCalls, 2);
+
+  // Attempt 3 at +8s -> +16s
+  t += 8000;
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 3);
+  await tracker.refresh(cand, { now: t + 15_999 });
+  assert.equal(hcCalls, 3);
+
+  // Attempt 4 at +16s -> +32s
+  t += 16_000;
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 4);
+  await tracker.refresh(cand, { now: t + 31_999 });
+  assert.equal(hcCalls, 4);
+
+  // Attempt 5 at +32s -> +60s
+  t += 32_000;
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 5);
+  await tracker.refresh(cand, { now: t + 59_999 });
+  assert.equal(hcCalls, 5);
+
+  // Attempt 6 at +60s resolves session -> schedule resets to INFO_TTL_MS (20s)
+  t += 60_000;
+  resolveNext = true;
+  await tracker.refresh(cand, { now: t });
+  assert.equal(hcCalls, 6);
+  assert.equal(tracker.resolved.get("t1"), sid);
+
+  await tracker.refresh(cand, { now: t + 19_999 });
+  assert.equal(hcCalls, 6);
+  await tracker.refresh(cand, { now: t + 20_000 });
+  assert.equal(hcCalls, 7);
+});
+
+test("Phase 1A: late resume.session label bypasses hc get and probes immediately", async () => {
+  let hcCalls = 0;
+  let lastProbeItems = null;
+  const sid = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const tracker = new ContextTracker({
+    hc: async () => {
+      hcCalls++;
+      return { code: 0, stdout: JSON.stringify({ pid: 10, created_ms: 1000, cwd: "/repo", labels: {} }) };
+    },
+    exec: async (_cmd, args) => {
+      lastProbeItems = JSON.parse(args[2]).items;
+      return { code: 0, stdout: JSON.stringify({ claude: {}, codex: {}, agy: {}, needsPythonAgy: [] }) };
+    },
+  });
+  const t0 = 500_000;
+
+  // Initial lookup without label -> fails and enters 20s backoff
+  const c1 = [{ address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo", pid: 10, created_ms: 1000, labels: {} }];
+  await tracker.refresh(c1, { now: t0 });
+  assert.equal(hcCalls, 1);
+
+  // Late label appears 1s later -> live-first path skips hc get and sends sessionId immediately
+  const c2 = [{ address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo", pid: 10, created_ms: 1000, labels: { "resume.session": sid } }];
+  await tracker.refresh(c2, { now: t0 + 1000 });
+  assert.equal(hcCalls, 1);
+  assert.equal(lastProbeItems?.[0]?.sessionId, sid);
+});
+
+test("Phase 1A: shell-wrapped argv requires fresh created_ms", () => {
+  const sid = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const shellArgv = ["pwsh.exe", "-NoExit", "-Command", `& 'agy' '--conversation' '${sid}'`];
+  assert.equal(sessionFromArgv("agy", { argv: shellArgv }, 100_000), "");
+  assert.equal(sessionFromArgv("agy", { argv: shellArgv, created_ms: 10_000 }, 100_000), "");
+  assert.equal(sessionFromArgv("agy", { argv: shellArgv, created_ms: 90_000 }, 100_000), sid);
+});
+
+test("Phase 1A: changed turn allows immediate lookup, recovery resets backoff, identity change drops session, removal cleans up", async () => {
+  let hcCalls = 0;
+  let shouldFail = true;
+  let replyInfo = { pid: 10, created_ms: 1000, cwd: "/repo", labels: {} };
+  const sid = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const tracker = new ContextTracker({
+    hc: async () => {
+      hcCalls++;
+      if (shouldFail) return { code: 1, stdout: "" };
+      return { code: 0, stdout: JSON.stringify(replyInfo) };
+    },
+    exec: async () => ({ code: 0, stdout: JSON.stringify({ claude: {}, codex: {}, agy: {}, needsPythonAgy: [] }) }),
+  });
+
+  const t0 = 200_000;
+  await tracker.refresh([{ address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo" }], { now: t0 });
+  assert.equal(hcCalls, 1);
+
+  // Still in 20s fail backoff, but turn changed -> allowed immediately & recovers
+  shouldFail = false;
+  await tracker.refresh([{ address: "t1", app: "claude-code", status: "working", turn: 2, cwd: "/repo" }], { now: t0 + 1000 });
+  assert.equal(hcCalls, 2);
+  assert.equal(tracker.lookups.get("t1")?.failSteps, 0);
+
+  // Identity change (new pid + created_ms) drops resolved session and metrics
+  tracker.resolved.set("t1", sid);
+  tracker.metrics.set("t1", { address: "t1", sessionId: sid, usedTokens: 1000, maxTokens: 200000, percentage: 0.5 });
+  replyInfo = { pid: 99, created_ms: 250_000, cwd: "/repo", labels: {} };
+  const dropped = await tracker.refresh(
+    [{ address: "t1", app: "claude-code", status: "working", turn: 3, cwd: "/repo", pid: 99, created_ms: 250_000, labels: {}, foreground: { pid: 100, argv: ["claude"], cwd: "/repo" } }],
+    { now: t0 + 2000 },
+  );
+  assert.equal(dropped, true);
+  assert.equal(tracker.resolved.has("t1"), false);
+  assert.equal(tracker.metrics.has("t1"), false);
+
+  // Removal cleans up all maps
+  await tracker.refresh([], { now: t0 + 3000 });
+  assert.equal(tracker.infos.size, 0);
+  assert.equal(tracker.lookups.size, 0);
+  assert.equal(tracker.resolved.size, 0);
+  assert.equal(tracker.metrics.size, 0);
+});
+
+// ---- Phase 3: optional local helper daemon integration & fallback ----
+
+test("Phase 3: local candidate uses daemon.contextProbe with zero exec calls; remote always bypasses daemon", async () => {
+  const daemonCalls = [];
+  const execCalls = [];
+  const sidLocal = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const sidRemote = "01a20581-88ab-7303-8e92-ac0742379990";
+  const tracker = new ContextTracker({
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ pid: 1, cwd: "/repo", created_ms: 1000, labels: {} }) }),
+    daemon: () => ({
+      contextProbe: async (payload) => {
+        daemonCalls.push(payload);
+        return {
+          headers: [],
+          claude: {
+            t1: {
+              sessionId: sidLocal,
+              line: JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-4-0", usage: { input_tokens: 60000 } } }),
+            },
+          },
+          codex: {},
+          agy: {},
+          needsPythonAgy: [],
+        };
+      },
+    }),
+    exec: async (cmd, args, opts) => {
+      execCalls.push({ cmd, machine: opts?.on ?? null });
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          headers: [],
+          claude: {},
+          codex: {
+            "ubuntu/t2": {
+              sessionId: sidRemote,
+              lines: [JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 40000 }, model_context_window: 200000 } } })],
+            },
+          },
+          agy: {},
+          needsPythonAgy: [],
+        }),
+      };
+    },
+  });
+
+  await tracker.refresh([
+    { address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo", pid: 1, created_ms: 1000, labels: {}, foreground: { pid: 2, argv: ["claude"], cwd: "/repo" } },
+    { address: "ubuntu/t2", app: "codex", status: "working", turn: 1, cwd: "/work", pid: 3, created_ms: 1000, labels: {}, foreground: { pid: 4, argv: ["codex"], cwd: "/work" } },
+  ], { now: 5000 });
+
+  assert.equal(daemonCalls.length, 1);
+  assert.deepEqual(daemonCalls[0].items.map((i) => i.address), ["t1"]);
+  assert.deepEqual(execCalls, [{ cmd: "node", machine: "ubuntu" }]);
+  assert.equal(tracker.metrics.get("t1")?.percentage, 30);
+  assert.equal(tracker.metrics.get("ubuntu/t2")?.percentage, 20);
+});
+
+test("Phase 3: daemon failure/null falls back cleanly to exec NODE_PROBE_SCRIPT and preserves needsPythonAgy", async () => {
+  const execCalls = [];
+  const sid = "dad79568-3e2f-46f6-8875-2ee984d4b750";
+  const tracker = new ContextTracker({
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ pid: 1, cwd: "/repo", created_ms: 1000, labels: {} }) }),
+    daemon: () => ({ contextProbe: async () => null }),
+    exec: async (cmd, args, opts) => {
+      execCalls.push({ cmd, machine: opts?.on ?? null });
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          headers: [],
+          claude: {
+            t1: {
+              sessionId: sid,
+              line: JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-4-0", usage: { input_tokens: 20000 } } }),
+            },
+          },
+          codex: {},
+          agy: {},
+          needsPythonAgy: [],
+        }),
+      };
+    },
+  });
+
+  await tracker.refresh([
+    { address: "t1", app: "claude-code", status: "working", turn: 1, cwd: "/repo", pid: 1, created_ms: 1000, labels: {}, foreground: { pid: 2, argv: ["claude"], cwd: "/repo" } },
+  ], { now: 5000 });
+  assert.equal(execCalls.length, 1);
+  assert.equal(tracker.metrics.get("t1")?.percentage, 10);
+
+  // When daemon returns needsPythonAgy, Python fallback still runs
+  const pyCalls = [];
+  const pyTracker = new ContextTracker({
+    hc: async () => ({ code: 0, stdout: "{}" }),
+    daemon: () => ({
+      contextProbe: async () => ({
+        headers: [],
+        claude: {},
+        codex: {},
+        agy: {},
+        needsPythonAgy: [{ address: "a1", agent: "agy", sessionId: "agy-1", cwd: "/repo" }],
+      }),
+    }),
+    exec: async (cmd) => {
+      pyCalls.push(cmd);
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          a1: {
+            sessionId: "agy-1",
+            rows: [Buffer.from(makeAgyF1Blob({ uncached: 1000, cached: 9000, model: "gemini-4-neon" })).toString("base64")],
+          },
+        }),
+      };
+    },
+  });
+
+  await pyTracker.refresh([
+    { address: "a1", app: "antigravity", status: "working", turn: 1, cwd: "/repo", pid: 5, created_ms: 1000, labels: {}, foreground: { pid: 6, argv: ["agy"], cwd: "/repo" } },
+  ], { now: 5000 });
+  assert.equal(pyCalls[0], "python3");
+  assert.equal(pyTracker.metrics.get("a1")?.percentage, 1);
+});

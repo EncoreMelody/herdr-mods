@@ -9,8 +9,9 @@ import { catalog } from "./bases.js";
 import { git } from "./paths.js";
 import { issueActionsAlive } from "./issue-actions.js";
 import { remindersAlive, openReminderDialog, completeReminder } from "./reminders.js";
+import { DAEMON_PROTOCOL, available as daemonAvailable, daemonStats, contextProbe } from "./daemon.js";
 
-export const VERSION = 2;
+export const VERSION = 3;
 
 const bases = (repo, on) => catalog((args) => git(repo, args, on, 60000));
 
@@ -22,5 +23,6 @@ export function register() {
     worktree: { bases, create, remove, list, locate, pathFor, preview },
     issueActions: { alive: issueActionsAlive },
     reminders: { alive: remindersAlive, open: openReminderDialog, complete: completeReminder },
+    daemon: { protocol: DAEMON_PROTOCOL, available: daemonAvailable, stats: daemonStats, contextProbe },
   };
 }

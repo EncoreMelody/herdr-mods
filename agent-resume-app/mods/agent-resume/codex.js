@@ -12,11 +12,14 @@
 
 import * as fs from "fs/promises";
 import { exec, home } from "herdr";
-import { readHeaders } from "./headers.js";
+import { loadCodexHeaders, BAD_META_STEPS_MS } from "./headers.js";
+
+export { BAD_META_STEPS_MS, loadCodexHeaders };
 
 const NAME = /^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-([0-9a-f-]{36})\.jsonl$/i;
 const DAYS = 2; // today and yesterday
 const meta = new Map(); // file path -> { id, cwd, startMs, interactive } (a file never changes its first line)
+const badMeta = new Map(); // file path -> { nextAt, step } (retry backoff for unparseable headers)
 
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -27,27 +30,20 @@ export function sameFolder(a, b) {
   return !!a && !!b && norm(a) === norm(b);
 }
 
-function remember(path, first) {
-  const p = first?.payload;
-  if (first?.type !== "session_meta" || !p?.id) return;
-  meta.set(path, {
-    id: p.id,
-    cwd: p.cwd,
-    startMs: Date.parse(p.timestamp) || 0,
-    interactive: p.originator === "codex-tui" && (p.thread_source ?? "user") === "user",
-  });
-}
-
 // The interactive Codex sessions of the last DAYS days, newest first.
-export async function codexSessions() {
-  const root = `${home()}/.codex/sessions`;
+export async function codexSessions(opts = {}) {
+  const now = opts.now ?? Date.now();
+  const root = opts.root ?? `${home()}/.codex/sessions`;
+  const readdirFn = opts.readdir ?? fs.readdir;
+  const execFn = opts.exec ?? exec;
+  const readFileFn = opts.readFile ?? fs.readFile;
   const files = new Set();
   for (let d = 0; d < DAYS; d++) {
-    const day = new Date(Date.now() - d * 86400000);
+    const day = new Date(now - d * 86400000);
     const dir = `${root}/${day.getFullYear()}/${pad(day.getMonth() + 1)}/${pad(day.getDate())}`;
     let names;
     try {
-      names = await fs.readdir(dir);
+      names = await readdirFn(dir);
     } catch {
       continue;
     }
@@ -56,9 +52,7 @@ export async function codexSessions() {
       files.add(`${dir}/${name}`);
     }
   }
-  for (const path of meta.keys()) if (!files.has(path)) meta.delete(path);
-  // Retry incomplete files next time. Read only the first record of new rollouts.
-  await readHeaders([...files].filter((p) => !meta.has(p)), exec, fs.readFile, remember);
+  await loadCodexHeaders(files, { execFn, readFileFn, cache: meta, badCache: badMeta, now });
   return [...meta.values()].filter((s) => s.interactive).sort((a, b) => b.startMs - a.startMs);
 }
 

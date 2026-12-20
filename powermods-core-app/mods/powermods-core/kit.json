@@ -1,6 +1,6 @@
 {
   "app": "powermods-core-app",
-  "description": "Shared services for the mods of the kit: git worktrees (verified remote bases, one folder and setup across Issues, PRs, Spec Board and Git), global agent startup flags and accounts, background Issue Action tracking, and timed Agent Reminders.",
+  "description": "Shared services for the mods of the kit: git worktrees (verified remote bases, one folder and setup across Issues, PRs, Spec Board and Git), global agent startup flags and accounts, background Issue Action tracking, timed Agent Reminders, and an optional local helper daemon that caches agent context probes.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/powermods-core-app",
   "required": true,
   "settings": [
@@ -45,6 +45,14 @@
       "default": true,
       "label": "Reminder alert sound",
       "hint": "Play Herdr's blocked alert sound once when an agent reminder becomes due."
+    },
+    {
+      "id": "daemon",
+      "type": "bool",
+      "key": "powermods-core.daemon",
+      "default": true,
+      "label": "Local helper daemon",
+      "hint": "Run one shared local Node.js helper on 127.0.0.1 (random port, token auth, exits after 90s idle) to cache local agent context probes and avoid spawning node -e every 4s. Turn off to always use one-shot exec calls."
     }
   ]
 }

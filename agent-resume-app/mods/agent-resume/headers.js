@@ -25,6 +25,41 @@ process.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map((path) => {
 })));
 `;
 
+export const BAD_META_STEPS_MS = [15000, 30000, 60000];
+
+/** Filters candidate rollout files using the header cache and bad-header retry backoff. */
+export async function loadCodexHeaders(files, { execFn, readFileFn, cache, badCache, now = Date.now() }) {
+  for (const path of [...cache.keys()]) if (!files.has(path)) cache.delete(path);
+  for (const path of [...badCache.keys()]) if (!files.has(path)) badCache.delete(path);
+  const due = [...files].filter((p) => {
+    if (cache.has(p)) return false;
+    const bad = badCache.get(p);
+    return !bad || now >= bad.nextAt;
+  });
+  if (due.length === 0) return due;
+  const parsed = new Set();
+  await readHeaders(due, execFn, readFileFn, (path, first) => {
+    const p = first?.payload;
+    if (first?.type !== "session_meta" || !p?.id) return;
+    cache.set(path, {
+      id: p.id,
+      cwd: p.cwd,
+      startMs: Date.parse(p.timestamp) || 0,
+      interactive: p.originator === "codex-tui" && (p.thread_source ?? "user") === "user",
+    });
+    badCache.delete(path);
+    parsed.add(path);
+  });
+  for (const p of due) {
+    if (parsed.has(p)) continue;
+    const prev = badCache.get(p);
+    const step = prev ? prev.step + 1 : 0;
+    const delay = BAD_META_STEPS_MS[Math.min(step, BAD_META_STEPS_MS.length - 1)];
+    badCache.set(p, { nextAt: now + delay, step });
+  }
+  return due;
+}
+
 export async function readHeaders(paths, exec, readFile, remember) {
   for (let i = 0; i < paths.length;) {
     const batch = [];
