@@ -41,6 +41,26 @@ export function parseRefs(text) {
   return out;
 }
 
+// Tags as folders split on "/": "app/11.2" sits in the folder "app" (named "11.2" there). Folders keep the
+// order of their newest tag, the tags keep their order. Each folder counts all the tags under it.
+export function buildTagTree(tags = []) {
+  const root = { dirs: new Map(), tags: [] };
+  for (const tag of tags) {
+    const parts = String(tag?.name ?? "").split("/").filter(Boolean);
+    if (!parts.length) continue;
+    let node = root, path = "";
+    for (const part of parts.slice(0, -1)) {
+      path = path ? `${path}/${part}` : part;
+      let dir = node.dirs.get(part);
+      if (!dir) { dir = { name: part, path, dirs: new Map(), tags: [], count: 0 }; node.dirs.set(part, dir); }
+      dir.count++;
+      node = dir;
+    }
+    node.tags.push({ tag, leaf: parts[parts.length - 1] });
+  }
+  return root;
+}
+
 // The branches that already hold a commit: `git for-each-ref --contains <hash>` over the local and the
 // remote branches. A branch whose tip is in another branch is merged there: deleting it loses no commit.
 export const containArgs = (hash) => ["for-each-ref", "--format=%(refname)", "--contains", hash, "refs/heads", "refs/remotes"];

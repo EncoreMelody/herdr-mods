@@ -8,6 +8,7 @@ import { refsArgs, mergedRefsArgs, defaultBranchTarget, computeMergedMap, parseR
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
 import { sectionHeader, remoteGroupHeader } from "./ui.js";
+import { tagTreeRows, TAG_STEP } from "./tags-tree.js";
 import {
   emptyBranchSelection,
   isBranchPicked,
@@ -315,6 +316,16 @@ export class Branches {
         .child("merged")));
   }
 
+  /** The Tags section as a tree of "/" folders (tags-tree.js); a tag in a folder shows the rest of its name. */
+  tagRows(tags, t) {
+    const { rows, cut } = tagTreeRows(tags, {
+      t, id: "gb-t", indent: 24, filtering: Boolean(this.text), limit: SHOWN, rowHeight: ROW,
+      leafRow: (b, leaf, depth, i) => this.row(`gb-t-${i}`, "tag", t.ansi3, leaf, b.subject, ago(b.time), { kind: "tag", name: b.name }, t)
+        .pl(24 + depth * TAG_STEP).when(depth > 0, (e) => e.tooltip(b.name)),
+    });
+    return cut && tags.length > SHOWN ? [...rows, ...this.more(tags.length, t)] : rows;
+  }
+
   more(n, t) { return n > SHOWN ? [div().h(ROW).flex_none().pl(24).flex().items_center().text_size(11).text_color(t.dim).child(`and ${n - SHOWN} more: filter to find them`)] : []; }
 
   render(t, cx = null) {
@@ -378,8 +389,7 @@ export class Branches {
           actions: [this.smallButton("gb-new-tag", "plus", "New tag at HEAD", () => this.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)],
         }))
         .when(open.tags, (el) => el.child(v_flex().w_full().pb(6)
-          .children(tags.slice(0, SHOWN).map((b, i) => this.row(`gb-t-${i}`, "tag", t.ansi3, b.name, b.subject, ago(b.time), { kind: "tag", name: b.name }, t)))
-          .children(this.more(tags.length, t))))
+          .children(this.tagRows(tags, t))))
         // Remotes
         .child(this.header(SECTIONS[4], remotes.length, t, {
           actions: [this.smallButton("gb-add-remote", "plus", "Add remote", () => this.dialog({ type: "addRemote" }), t)],

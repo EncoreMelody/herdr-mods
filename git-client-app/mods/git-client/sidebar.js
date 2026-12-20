@@ -9,6 +9,7 @@ import { ago, samePath, submoduleBranchState } from "./refs.js";
 import { perform, openDialog } from "./act.js";
 import { icon } from "./menu.js";
 import { sectionHeader, remoteGroupHeader } from "./ui.js";
+import { tagTreeRows, TAG_STEP } from "./tags-tree.js";
 import { isBranchPicked, selectedBranches } from "./selection.js";
 
 const ROW = 26, SUB_ROW = 40, SHOWN = 200;
@@ -55,6 +56,22 @@ export class Sidebar {
       .when(!bg, (e) => e.border_1().border_color(color + "44"))
       .child(text);
     return tip ? el.tooltip(tip) : el;
+  }
+
+  /** The Tags section as a tree of "/" folders (tags-tree.js); a tag in a folder shows the rest of its name. */
+  tagRows(tags, t, h, branches) {
+    const { rows, cut } = tagTreeRows(tags, {
+      t, id: "gsb-t", indent: INDENT, filtering: Boolean(this.text), limit: SHOWN, rowHeight: ROW,
+      leafRow: (b, leaf, depth, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(INDENT + depth * TAG_STEP).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+        .hover((st) => st.bg(t.hover))
+        .when(depth > 0, (e) => e.tooltip(b.name))
+        .on_click((_e, cx) => h.scrollToCommit(b.hash, b.name, cx))
+        .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "tag", name: b.name }, e); })
+        .child(svg(icon("tag")).size(12).flex_none().text_color(t.ansi3))
+        .child(div().flex_1().min_w(0).truncate().child(leaf))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(b.time))),
+    });
+    return cut && tags.length > SHOWN ? [...rows, ...branches.more(tags.length, t)] : rows;
   }
 
   changesRow(t, cx) {
@@ -379,15 +396,7 @@ export class Sidebar {
         .child(this.sectionHeader("tags", "tag", "Tags", tags.length, t, {
           actions: [this.smallButton("gsb-new-tag", "plus", "New tag at HEAD", () => branches.dialog({ type: "newTag", base: "HEAD", what: h.current ?? "HEAD" }), t)],
         }))
-        .when(this.open.tags, (el) => el.child(v_flex().w_full().pb(6)
-          .children(tags.slice(0, SHOWN).map((b, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(INDENT).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => h.scrollToCommit(b.hash, b.name, cx))
-            .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); branches.menu({ kind: "tag", name: b.name }, e); })
-            .child(svg(icon("tag")).size(12).flex_none().text_color(t.ansi3))
-            .child(div().flex_1().min_w(0).truncate().child(b.name))
-            .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(b.time)))))
-          .children(branches.more(tags.length, t))))
+        .when(this.open.tags, (el) => el.child(v_flex().w_full().pb(6).children(this.tagRows(tags, t, h, branches))))
         // Remotes (collapsed by default)
         .child(this.sectionHeader("remotes", "cloud", "Remotes", remotes.length, t, {
           actions: [this.smallButton("gsb-add-remote", "plus", "Add remote", () => branches.dialog({ type: "addRemote" }), t)],
