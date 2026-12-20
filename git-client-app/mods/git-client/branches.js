@@ -318,15 +318,16 @@ export class Branches {
 
   /** The Tags section as a tree of "/" folders (tags-tree.js); a tag in a folder shows the rest of its name. */
   tagRows(tags, t) {
-    const { rows, cut } = tagTreeRows(tags, {
+    const { rows, hidden } = tagTreeRows(tags, {
       t, id: "gb-t", indent: 24, filtering: Boolean(this.text), limit: SHOWN, rowHeight: ROW,
       leafRow: (b, leaf, depth, i) => this.row(`gb-t-${i}`, "tag", t.ansi3, leaf, b.subject, ago(b.time), { kind: "tag", name: b.name }, t)
         .pl(24 + depth * TAG_STEP).when(depth > 0, (e) => e.tooltip(b.name)),
     });
-    return cut && tags.length > SHOWN ? [...rows, ...this.more(tags.length, t)] : rows;
+    return hidden ? [...rows, this.moreHint(hidden, t)] : rows;
   }
 
-  more(n, t) { return n > SHOWN ? [div().h(ROW).flex_none().pl(24).flex().items_center().text_size(11).text_color(t.dim).child(`and ${n - SHOWN} more: filter to find them`)] : []; }
+  more(n, t) { return n > SHOWN ? [this.moreHint(n - SHOWN, t)] : []; }
+  moreHint(count, t) { return div().h(ROW).flex_none().pl(24).flex().items_center().text_size(11).text_color(t.dim).child(`and ${count} more: filter to find them`); }
 
   render(t, cx = null) {
     const h = this.host.history, d = this.data, prs = this.host.prs;

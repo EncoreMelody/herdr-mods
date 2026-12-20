@@ -60,7 +60,7 @@ export class Sidebar {
 
   /** The Tags section as a tree of "/" folders (tags-tree.js); a tag in a folder shows the rest of its name. */
   tagRows(tags, t, h, branches) {
-    const { rows, cut } = tagTreeRows(tags, {
+    const { rows, hidden } = tagTreeRows(tags, {
       t, id: "gsb-t", indent: INDENT, filtering: Boolean(this.text), limit: SHOWN, rowHeight: ROW,
       leafRow: (b, leaf, depth, i) => h_flex().id(`gsb-t-${i}`).h(ROW).flex_none().pl(INDENT + depth * TAG_STEP).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
         .hover((st) => st.bg(t.hover))
@@ -71,7 +71,7 @@ export class Sidebar {
         .child(div().flex_1().min_w(0).truncate().child(leaf))
         .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ago(b.time))),
     });
-    return cut && tags.length > SHOWN ? [...rows, ...branches.more(tags.length, t)] : rows;
+    return hidden ? [...rows, branches.moreHint(hidden, t)] : rows;
   }
 
   changesRow(t, cx) {

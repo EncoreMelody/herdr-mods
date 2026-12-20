@@ -61,6 +61,28 @@ export function buildTagTree(tags = []) {
   return root;
 }
 
+// What the Tags tree shows in at most `limit` rows: folders first, then tags, opening the folders in `open`
+// (every folder while `filtering`). items: { dir, depth, open } for a folder, { tag, leaf, depth } for a tag.
+// hidden: the tags past the limit, which no click can reach (a closed folder's tags are not hidden).
+export function tagTreePlan(tags, { open = new Set(), filtering = false, limit = Infinity } = {}) {
+  const items = [];
+  let hidden = 0;
+  const walk = (node, depth) => {
+    for (const dir of node.dirs.values()) {
+      if (items.length >= limit) { hidden += dir.count; continue; }
+      const isOpen = filtering || open.has(dir.path);
+      items.push({ dir, depth, open: isOpen });
+      if (isOpen) walk(dir, depth + 1);
+    }
+    for (const x of node.tags) {
+      if (items.length >= limit) { hidden++; continue; }
+      items.push({ ...x, depth });
+    }
+  };
+  walk(buildTagTree(tags), 0);
+  return { items, hidden };
+}
+
 // The branches that already hold a commit: `git for-each-ref --contains <hash>` over the local and the
 // remote branches. A branch whose tip is in another branch is merged there: deleting it loses no commit.
 export const containArgs = (hash) => ["for-each-ref", "--format=%(refname)", "--contains", hash, "refs/heads", "refs/remotes"];
