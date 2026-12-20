@@ -1,11 +1,10 @@
-// "Resolve with agent": a dialog, opened with props { role: "agent", ctx, op, files, theirs }, that starts a
-// coding agent in a new tab of the shown space, in the repository, with a prompt about the conflicts.
+// Start a merge from the graph or resolve conflicts in an operation already in progress.
 // Based on the agent dialog of the issues mod (herdr-mods).
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, knownAgents, run, notify, spaces, shared, setShared } from "herdr";
 import { icon } from "./menu.js";
-import { conflictPrompt } from "./git.js";
+import { conflictPrompt, mergePrompt } from "./git.js";
 import { agentStart, globalAgentArgs, globalAgentArgsRaw } from "./core.js";
 
 // The known agents per machine, kept in shared("git-client.agents"): knownAgents() starts a shell, so the
@@ -26,7 +25,9 @@ export class AgentDialog {
   init(cx) {
     const p = props();
     this.on = p.ctx?.on ?? null;
-    this.prompt = TextareaState.new({ value: conflictPrompt({ op: p.op, files: p.files ?? [], current: p.ctx?.current, theirs: p.theirs, root: p.ctx?.root }), rows: 12 });
+    const value = p.merge ? mergePrompt(p.merge, p.ctx)
+      : conflictPrompt({ op: p.op, files: p.files ?? [], current: p.ctx?.current, theirs: p.theirs, root: p.ctx?.root });
+    this.prompt = TextareaState.new({ value, rows: 12 });
     this.agents = cachedAgents(this.on) ?? [];
     this.useGlobalArgs = true;
     this.pick();
@@ -55,10 +56,15 @@ export class AgentDialog {
     const p = props(), prompt = this.prompt.value().trim();
     if (!this.agent || !prompt) return;
     const space = spaces().find((s) => s.active);
+    if ((space?.machine ?? null) !== this.on) {
+      notify({ title: "Open a space on the repository’s machine first", level: "warning" });
+      return;
+    }
     setShared(LAST, this.agent.name);
     const argv = [...this.agent.run, ...(this.useGlobalArgs ? globalAgentArgs(this.agent.key) : [])];
-    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name: `Resolve ${p.op}`, ...agentStart(argv, prompt) });
-    notify({ title: `Started ${this.agent.name}`, body: `Resolve the ${p.op} conflicts`, level: "success", timeout: 4000 });
+    const name = p.merge ? `Merge ${p.merge.what} into ${p.merge.branch}` : `Resolve ${p.op}`;
+    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name, ...agentStart(argv, prompt) });
+    notify({ title: `Started ${this.agent.name}`, body: p.merge ? name : `Resolve the ${p.op} conflicts`, level: "success", timeout: 4000 });
     closeOverlay(p.overlay);
   }
 
@@ -83,7 +89,7 @@ export class AgentDialog {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_bold().child("Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_bold().child(p.merge ? "Merge with agent" : "Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().text_color(t.muted).child(`The agent starts in a new tab of this space, in ${p.ctx?.root ?? "the repository"}.`))
       .child(h_flex().items_center().gap(8).child(div().flex_1().text_size(11.5).text_color(t.dim).child("Agent"))
         .child(h_flex().id("ga-refresh").size(24).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))

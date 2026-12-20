@@ -537,9 +537,40 @@ const currentName = (ctx) => ctx.current ?? "HEAD";
 const section = (...items) => items.filter(Boolean);
 const item = (label, icon, action) => ({ label, icon, action });
 
+const refPrefixes = { branch: "refs/heads/", remote: "refs/remotes/", tag: "refs/tags/" };
+
+// Merge updates the drop target. Rebase updates the dragged branch instead.
+export function canDropRef(from, to) {
+  return Boolean(from && to && (from.kind === "branch" || to.kind === "branch")
+    && Object.hasOwn(refPrefixes, from.kind) && Object.hasOwn(refPrefixes, to.kind)
+    && (from.kind !== to.kind || from.name !== to.name));
+}
+
+function dropMenu(from, to) {
+  if (!canDropRef(from, to)) return [];
+  const action = (type, branch, other) => ({
+    type, branch: branch.name, branchHash: branch.hash,
+    ref: refPrefixes[other.kind] + other.name, refHash: other.hash,
+    what: other.kind === "tag" ? `tag ${other.name}` : other.name,
+  });
+  const items = [];
+  if (to.kind === "branch") {
+    const merge = action("merge", to, from);
+    items.push(item(`Merge ${merge.what} into ${to.name}…`, "merge", merge),
+      item("Merge with agent…", "sparkles", { ...merge, type: "mergeAgent" }),
+      item(`Fast-forward ${to.name} to ${merge.what}…`, "push", { ...merge, type: "fastForward" }));
+  }
+  if (from.kind === "branch") {
+    const rebase = action("rebase", from, to);
+    items.push(item(`Rebase ${from.name} onto ${rebase.what}…`, "rebase", rebase));
+  }
+  return items;
+}
+
 // The right-click menu for a commit, a label part or the uncommitted row:
 // Git Graph's menus, minus what needs VS Code. Sections are separated.
 export function menuFor(target, ctx) {
+  if (target.kind === "refDrop") return dropMenu(target.from, target.to);
   const cur = currentName(ctx), c = target.commit;
   let sections;
   if (target.kind === "file") {
@@ -812,6 +843,7 @@ const ignoreFile = (where) => (where === "exclude" ? ".git/info/exclude" : ".git
 const many = (paths) => (paths.length === 1 ? paths[0] : `${paths.length} files`);
 export function dialogFor(action, ctx) {
   const cur = currentName(ctx), a = action;
+  const onBranch = (verb) => a.branch && a.branch !== ctx.current ? `Switch to ${a.branch} and ${verb.toLowerCase()}` : verb;
   switch (a.type) {
     case "discard": {
       const untrackedN = a.untracked?.length ?? 0;
@@ -901,13 +933,15 @@ export function dialogFor(action, ctx) {
       };
     }
     case "deleteTag": return { title: "Delete tag", detail: `Delete the local tag ${a.name}?`, confirm: "Delete", danger: true };
-    case "merge": return { title: "Merge", detail: `Merge ${a.what} into ${cur}?`,
+    case "fastForward": return { title: "Fast-forward",
+      detail: `${onBranch("Fast-forward")} ${a.branch} to ${a.what}? Git will stop if the branches have diverged.`, confirm: "Fast-forward" };
+    case "merge": return { title: "Merge", detail: `${onBranch("Merge")} ${a.what} into ${a.branch ?? cur}?`,
       checks: [
         { id: "noff", label: "Create a merge commit even if it could fast-forward", value: false },
         { id: "noCommit", label: "Do not commit (leave merge changes staged)", value: false },
         { id: "squash", label: "Squash commits (--squash, leave staged)", value: false },
       ], confirm: "Merge" };
-    case "rebase": return { title: "Rebase", detail: `Rebase ${cur} on ${a.what}?`, confirm: "Rebase" };
+    case "rebase": return { title: "Rebase", detail: `${onBranch("Rebase")} ${a.branch ?? cur} on ${a.what}?`, confirm: "Rebase" };
     case "cherryPick": return { title: "Cherry pick", detail: `Apply commit ${a.short} on top of ${cur}?${mergeNote(a)}`,
       checks: [{ id: "noCommit", label: "Do not commit (leave changes staged)", value: false }], confirm: "Cherry pick" };
     case "revert": return { title: "Revert", detail: `Add a commit to ${cur} that undoes ${a.short}?${mergeNote(a)}`,
@@ -1002,7 +1036,10 @@ export function commandsFor(a, v = {}, ctx = {}) {
   if (hashes.includes(a.type) && !objectId(a.hash)) throw new Error("Invalid commit identity");
   if (a.type === "undoCommit" && (!objectId(a.hash) || !objectId(a.parent))) throw new Error("Invalid commit identity");
   if (names.includes(a.type) && !refName(a.name)) throw new Error("Invalid ref name");
-  if (["merge", "rebase"].includes(a.type) && !refName(a.ref)) throw new Error("Invalid ref name");
+  if (["merge", "rebase", "fastForward"].includes(a.type)) {
+    if (!refName(a.ref)) throw new Error("Invalid ref name");
+    if (a.branch != null && (!refName(a.branch) || !objectId(a.branchHash) || !objectId(a.refHash))) throw new Error("Invalid graph reference");
+  }
   if (a.type === "deleteRemoteBranch" && (!refName(a.remote) || !refName(a.branch))) throw new Error("Invalid remote branch");
   if (["checkoutRemote", "createBranch", "addTag", "renameBranch", "stashBranch"].includes(a.type) && !refName(String(v.name ?? "").trim())) throw new Error("Invalid ref name");
   if (["push", "pushTag"].includes(a.type) && (!refName(v.remote) || !ctx.remotes?.includes(v.remote))) throw new Error("Invalid remote");
@@ -1118,6 +1155,7 @@ export function commandsFor(a, v = {}, ctx = {}) {
     }
     case "deleteTag": return [["tag", "-d", a.name]];
     case "merge": return [v.squash ? ["merge", "--squash", a.ref] : ["merge", ...(v.noCommit ? ["--no-ff", "--no-commit"] : ["--no-edit", ...(v.noff ? ["--no-ff"] : [])]), a.ref]];
+    case "fastForward": return [["merge", "--ff-only", a.ref]];
     case "rebase": return [["rebase", a.ref]];
     case "cherryPick": return [["cherry-pick", ...(v.noCommit ? ["--no-commit"] : []), ...(a.merge ? ["-m", "1"] : []), a.hash]];
     case "revert": return [["revert", ...(v.noCommit ? ["--no-commit"] : ["--no-edit"]), ...(a.merge ? ["-m", "1"] : []), a.hash]];
@@ -1157,6 +1195,7 @@ export function doneText(a, v = {}) {
     }
     case "deleteTag": return `Deleted tag ${a.name}`;
     case "merge": return v.squash ? `Squashed ${a.what} (staged, not committed)` : v.noCommit ? `Merged ${a.what} (staged, not committed)` : `Merged ${a.what}`;
+    case "fastForward": return `Fast-forwarded ${a.branch} to ${a.what}`;
     case "rebase": return `Rebased on ${a.what}`;
     case "cherryPick": return v.noCommit ? `Cherry-picked ${a.short} (staged, not committed)` : `Cherry-picked ${a.short}`;
     case "revert": return v.noCommit ? `Reverted ${a.short} (staged, not committed)` : `Reverted ${a.short}`;
@@ -1289,6 +1328,16 @@ export function diffRows(text) {
     if (kind === " ") { old++; return { kind, number: next++, text: line.slice(1) || " " }; }
     return { kind: "", text: line };
   });
+}
+
+export function mergePrompt(action, ctx) {
+  return [
+    `Merge ${action.ref} into refs/heads/${action.branch} in ${ctx.root}.`,
+    `Verify the source still points to ${action.refHash} and the destination to ${action.branchHash}.`,
+    "Stop and ask if either tip changed, the worktree is dirty, or another Git operation is in progress.",
+    `Check out ${action.branch} if needed. Merge without rebasing or squashing. Resolve conflicts preserving the intent of both sides. Ask me if a resolution is ambiguous.`,
+    "Run relevant tests, finish the merge if checks pass, and summarize the result. Do not push or discard any local changes.",
+  ].join("\n");
 }
 
 // The first prompt of "Resolve with agent": the operation, the files in conflict and what the agent must not do.

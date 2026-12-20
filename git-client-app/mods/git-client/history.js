@@ -8,7 +8,7 @@ import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle, InputState, Input, v_resizable, h_resizable, resizable_panel } from "gpui-base";
 import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
 import { layoutLanes } from "./lanes.js";
-import { READ, STATUS, TRACKING, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel,
+import { READ, STATUS, TRACKING, UNCOMMITTED, LABEL, REFS_COL, logArgs, commitArgs, parseFilter, parseLog, parseStatus, parseBranch, parseShowRef, sameBranchInfo, shouldReloadDependents, shouldAcceptChangeEvent, withUncommitted, labelsOf, hitLabel, canDropRef,
   remoteProvidersMap, refsColumnLayout, hitRefsColumn, refHintRows, parseTracking, textWidth, menuFor, menuHeight, fileArgs, joinFiles, diffArgs, diffRows, compareFileArgs, compareDiffArgs } from "./git.js";
 import { classifyRefresh, samePath, parseRemotes } from "./refs.js";
 import { perform, openDialog, atEvent } from "./act.js";
@@ -197,6 +197,7 @@ export class History {
   key() { return JSON.stringify(this.host.location()); }
 
   reset() {
+    this.press = this.refDrag = this.refsHint = null;
     Object.assign(this, folderState());
     this.watchToken++; this.watching = null;
   }
@@ -490,8 +491,95 @@ export class History {
     });
   }
 
+  // The virtual list reports a key only for clicks. During a drag, use the live scroll
+  // offset and the same label geometry as the context menu, including inline remotes.
+  refAt(x, y) {
+    const { width, height } = this.listScroll.viewport_size();
+    if (x < 0 || x >= width || y < 0 || y >= height) return null;
+    const idx = Math.floor((y + this.listScroll.offset().y) / this.listRow());
+    const commit = this.commits[idx];
+    if (!commit || commit.uncommitted) return null;
+    const labels = this.labels.get(commit.hash);
+    if (!labels?.length) return null;
+    const refs = this.refsWidth();
+    let part = refs ? hitRefsColumn(labels, x, refs)?.part
+      : hitLabel(labels, x, this.leadWidth(), this.labelLimit())?.part;
+    if (!part && this.graphShown()) {
+      const node = refs + this.graphPad() + (this.rows[idx].lane + 0.5) * this.laneStep();
+      if (x >= refs && x < refs + this.graphWidth() && Math.abs(x - node) <= this.laneStep() / 2) part = labels[0].parts[0];
+    }
+    return part && part.kind !== "head" ? { kind: part.kind, name: part.name, hash: commit.hash } : null;
+  }
+
+  pressGraph(e, cx) {
+    this.host.focusPane = "graph";
+    const x = (e.local_position?.x ?? 0) / this.unit(), m = e.modifiers;
+    this.press = { x, count: e.click_count, modifiers: m, pos: atEvent(e) };
+    this.refDrag = null;
+    if (!e.local_position || this.filter || this.drag || m?.control || m?.platform || m?.shift || m?.alt) return;
+    const from = this.refAt(x, e.local_position.y / this.unit());
+    if (from) {
+      this.refDrag = { from, start: e.position };
+      this.setRefsHint(null, cx);
+    }
+  }
+
+  moveRef(e, cx) {
+    const d = this.refDrag;
+    if (!d) return;
+    if (e.pressed_button !== "left" || this.filter) return this.cancelRefDrag(cx);
+    if (!d.active && Math.hypot(e.position.x - d.start.x, e.position.y - d.start.y) < 5 * this.unit()) return;
+    d.active = true;
+    this.press = null;
+    d.x = e.local_position.x / this.unit();
+    d.y = e.local_position.y / this.unit();
+    this.scrollRefDrag(d, cx);
+    cx.notify();
+  }
+
+  scrollRefDrag(d, cx) {
+    if (d.scrolling) return;
+    const { width, height } = this.listScroll.viewport_size();
+    if (d.x < 0 || d.x >= width || d.y < 0 || d.y >= height) return;
+    const direction = () => d.y < 10 ? -1 : d.y > height - 10 ? 1 : 0;
+    if (!direction()) return;
+    d.scrolling = true;
+    cx.timer.after(110, (cx) => {
+      d.scrolling = false;
+      if (d !== this.refDrag) return;
+      const step = direction();
+      if (!step || d.x < 0 || d.x >= width || d.y < 0 || d.y >= height) return;
+      const top = this.listScroll.offset().y;
+      const i = Math.floor((top + (step > 0 ? height - 1 : 0)) / this.listRow()) + step;
+      if (i < 0 || i >= this.commits.length) return;
+      this.listScroll.scroll_to_item(i);
+      this.scrollRefDrag(d, cx);
+      cx.notify();
+    });
+  }
+
+  cancelRefDrag(cx) {
+    this.refDrag = null;
+    this.press = null;
+    cx.notify();
+  }
+
+  dropRef(e, cx) {
+    const d = this.refDrag;
+    this.refDrag = null;
+    if (!d?.active) return;
+    cx.notify();
+    if (!e.local_position || this.filter || !this.ctx) return;
+    const to = this.refAt(e.local_position.x / this.unit(), e.local_position.y / this.unit());
+    const target = { kind: "refDrop", from: d.from, to };
+    const items = menuFor(target, this.ctx);
+    if (items.length) openOverlay({ mod: "git-client", kind: "popup", at: atEvent(e), width: 360,
+      height: menuHeight(items), props: { role: "menu", target, ctx: this.ctx } });
+  }
+
   // A left press, then on release the list names the row: together, a click on a label.
   clicked(key, cx) {
+    if (!this.press) return;
     const press = this.press; this.press = null;
     if (key === "more") return this.loadMore(cx);
     const idx = this.index.get(key);
@@ -1177,7 +1265,9 @@ export class History {
       // the list's box follows the pointer and draws the Refs column's hint itself.
       .on_mouse_move((e, cx) => this.trackRefsHint(e, cx))
       .on_hover((on, cx) => { if (!on) this.setRefsHint(null, cx); })
-      .on_mouse_down("left", (e) => { this.host.focusPane = "graph"; this.press = { x: (e.local_position?.x ?? 0) / this.unit(), count: e.click_count, modifiers: e.modifiers, pos: atEvent(e) }; })
+      .on_mouse_down("left", (e, cx) => this.pressGraph(e, cx))
+      .on_window_mouse_move((e, cx) => this.moveRef(e, cx))
+      .on_window_mouse_up("left", (e, cx) => this.dropRef(e, cx))
       .child(v_virtual_list(listId, count, this.listRow(), (i) => this.commits[i]?.hash ?? "more",
         (range, cx) => {
           // Scrolling to the end loads the next page, as Git Graph does; the row also takes a click.
@@ -1204,7 +1294,26 @@ export class History {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); this.listScroll.scroll_to_item(0, "top"); this.scheduleScrollCheck(cx); })
           .child("↑ Top")))
-      .when(Boolean(this.refsHint), (e) => e.child(this.refsHintBox(t)));
+      .when(Boolean(this.refsHint), (e) => e.child(this.refsHintBox(t)))
+      .when(Boolean(this.refDrag?.active), (e) => e.child(this.dragHint(t)));
+  }
+
+  dragHint(t) {
+    const d = this.refDrag, { width, height } = this.listScroll.viewport_size();
+    const to = this.refAt(d.x, d.y);
+    const valid = canDropRef(d.from, to);
+    const text = valid ? `${d.from.name} → ${to.name}` : `Drag ${d.from.name} onto another branch or tag`;
+    const w = Math.min(width - 8, textWidth(text, 12) + 42);
+    const x = Math.max(4, Math.min(width - w - 4, d.x + 12));
+    const y = Math.max(0, Math.min(height - 28, d.y + 44 < height ? d.y + 14 : d.y - 40));
+    return div().absolute().inset_0().overflow_hidden()
+      .when(valid, (e) => e.child(div().absolute().left(0).right(0)
+        .top(this.index.get(to.hash) * this.listRow() - this.listScroll.offset().y).h(this.listRow())
+        .bg(tint(t.accent, "20")).border_1().border_color(t.accent)))
+      .child(h_flex().absolute().left(x).top(y).w(w).h(28).px(8).gap(6).items_center().rounded(6)
+        .bg(t.popover).border_1().border_color(valid ? t.accent : t.border).shadow_md()
+        .child(svg(icon(valid ? "merge" : "branch")).size(14).flex_none().text_color(valid ? t.accent : t.muted))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(text)));
   }
 
   // A ref under the pointer shows its hint: its full name, its icons, and where it stands against its upstream.

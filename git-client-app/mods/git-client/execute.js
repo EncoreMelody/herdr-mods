@@ -86,6 +86,10 @@ export async function executeAction(action, values, ctx, exec, io = null) {
       return { ok: false, stale: true, message: "The repository's branch or HEAD changed. Close this action, refresh the panel, and review it again." };
     }
   }
+  if (action.branch != null && ["merge", "rebase", "fastForward"].includes(action.type)) {
+    const problem = await prepareGraphBranch(action, ctx, git);
+    if (problem) return problem;
+  }
   // Staging everything would mark unresolved conflicts resolved and commit their markers.
   if (action.type === "commit" && values.all) {
     const unmerged = await git([...READ, "ls-files", "--unmerged"]);
@@ -110,6 +114,30 @@ export async function executeAction(action, values, ctx, exec, io = null) {
     }
   }
   return { ok: true };
+}
+
+// A graph drop can involve two branches other than HEAD. Check both tips before switching.
+async function prepareGraphBranch(action, ctx, git) {
+  const { branch, branchHash, ref, refHash } = action;
+  const local = "refs/heads/" + branch;
+  const tips = await git([...READ, "rev-parse", "--revs-only", local, ref + "^{commit}"]);
+  const [branchTip, refTip] = tips.stdout.trim().split(/\r?\n/);
+  if (tips.code !== 0 || branchTip !== branchHash || refTip !== refHash) {
+    return { ok: false, stale: true, message: "A graph reference changed. Refresh the graph and drag again." };
+  }
+  if (branch === ctx.current) return null;
+  const status = await git([...READ, "status", "--porcelain"]);
+  if (status.code !== 0 || status.stdout) {
+    return { ok: false, message: "A clean working tree is required to switch branches. Commit or stash your changes first." };
+  }
+  const switched = await git(["switch", "--no-guess", "--", branch]);
+  if (switched.code !== 0) return fail(action, gitError(switched));
+  const current = await git([...READ, "symbolic-ref", "-q", "HEAD"]);
+  const head = await git([...READ, "rev-parse", "--verify", "HEAD"]);
+  if (current.code !== 0 || current.stdout.trim() !== local || head.code !== 0 || head.stdout.trim() !== branchHash) {
+    return { ok: false, stale: true, message: "HEAD changed while switching branches. Refresh the graph and try again." };
+  }
+  return null;
 }
 
 async function submoduleGit(ctx, path, exec) {

@@ -69,6 +69,10 @@ async function viaCore(action, values, ctx, { quiet }) {
 
 // Opens the action's dialog; false when it has none and should run at once.
 export function openDialog(action, ctx) {
+  if (action.type === "mergeAgent") {
+    openOverlay({ mod: "git-client", kind: "dialog", width: 640, height: 560, props: { role: "agent", ctx, merge: action } });
+    return true;
+  }
   if (action.type === "addWorktree") {
     openOverlay({ mod: "git-client", kind: "dialog", width: 480, height: 540, props: { role: "worktree", action, ctx } });
     return true;

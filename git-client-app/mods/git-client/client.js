@@ -778,6 +778,7 @@ export class Client {
           if (handled) { cx.stop_propagation(); return; }
         }
         if (e.key !== "escape") return;
+        if (this.history.refDrag) { this.history.cancelRefDrag(cx); cx.stop_propagation(); return; }
         const dialog = dialogId();
         // A text field has the keyboard: Esc leaves it. In a dialog, an empty field closes the dialog.
         if (this.typing) {

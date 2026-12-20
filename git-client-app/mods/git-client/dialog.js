@@ -91,7 +91,7 @@ export class Dialog {
       }
       showTab("changes");
       openOverlay({ mod: "git-client", kind: "dialog", width: 640, height: 560,
-        props: { role: "agent", ctx, op: "merge", files, theirs: this.action.ref } });
+        props: { role: "agent", ctx: { ...ctx, current: this.action.branch ?? ctx.current }, op: "merge", files, theirs: this.action.ref } });
       closeOverlay(overlay);
     });
   }
