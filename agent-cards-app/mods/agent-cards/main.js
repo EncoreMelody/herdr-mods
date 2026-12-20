@@ -523,7 +523,7 @@ export default class AgentCards extends View {
       .border(1)
       .text_size(11)
       .tooltip("Show all machines")
-      .when(allActive, (el) => el.bg(t.surface).border_color(t.input).font_medium().text_color(t.foreground))
+      .when(allActive, (el) => el.bg(t.surface).border_color(t.input).text_color(t.foreground))
       .when(!allActive, (el) => el.border_color("#00000000").text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_click((_e, cx) => {
         setShared(KEY_MACHINES, []);
@@ -566,7 +566,7 @@ export default class AgentCards extends View {
           cx.notify();
         })
         .child(svg(iconPath).size(10.5).flex_none().text_color(iconColor))
-        .child(div().text_size(11).when(picked, (e) => e.font_semibold()).when(!picked, (e) => e.font_medium()).text_color(textColor).child(label))
+        .child(div().text_size(11).text_color(textColor).child(label))
         .when(count > 0, (el) => el.child(div().text_size(10).text_color(picked ? accentColor : t.dim).child(String(count))))
         .when(hasBlocked, (el) => el.child(div().size(5).flex_none().rounded(3).bg(t.blocked)));
     });
@@ -600,7 +600,7 @@ export default class AgentCards extends View {
       .border_color(color + "66")
       .tooltip(`Runs on ${machine}`)
       .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none().text_color(color))
-      .child(div().truncate().text_size(10.5).font_semibold().text_color(color).child(machine));
+      .child(div().truncate().text_size(10.5).text_color(color).child(machine));
   }
 
   // The git repository of the agent's folder, next to the status pill. A worktree shows the name of
@@ -619,12 +619,12 @@ export default class AgentCards extends View {
       .bg(t.hover)
       .tooltip(`Repository ${repo.name} · ${repo.top}`)
       .child(svg("mods/agent-cards/repo.svg").size(11).flex_none().text_color(t.dim))
-      .child(div().min_w(0).truncate().text_size(10.5).font_medium().text_color(t.muted).child(repo.name));
+      .child(div().min_w(0).truncate().text_size(10.5).text_color(t.muted).child(repo.name));
   }
 
   pill(t, status) {
     const color = t[status] ?? t.dim;
-    const text = div().text_size(10.5).font_semibold().text_color(color);
+    const text = div().text_size(10.5).text_color(color);
     return h_flex()
       .flex_none()
       .h(18)
@@ -661,7 +661,7 @@ export default class AgentCards extends View {
       .tooltip(formatContextTooltip(ctx))
       .child(div().w(24).h(4).rounded(2).bg(barBg).overflow_hidden()
         .when(fillPx > 0, (bar) => bar.child(div().h(4).w(fillPx).rounded(2).bg(barFill))))
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(`${Math.round(pct)}%`));
+      .child(div().text_size(10.5).text_color(color).child(`${Math.round(pct)}%`));
   }
 
   // A small status mark for a sub-agent row.
@@ -768,7 +768,7 @@ export default class AgentCards extends View {
           openReminderDialog(a, info.name);
         })
         .child(svg("mods/agent-cards/clock.svg").size(11.5).flex_none().text_color(t.accent))
-        .child(div().flex_none().text_size(11).font_semibold().text_color(t.accent).child(`in ${formatRemaining(rem.dueAt, now)}`))
+        .child(div().flex_none().text_size(11).text_color(t.accent).child(`in ${formatRemaining(rem.dueAt, now)}`))
         .when(Boolean(rem.note), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(rem.note)))
         .when(!rem.note, (el) => el.child(div().flex_1()))
         .child(div()
@@ -802,7 +802,7 @@ export default class AgentCards extends View {
       .child(svg("mods/agent-cards/clock.svg").size(12).flex_none().text_color(alertColor).loop("opacity", { from: 0.4, to: 1, period: 1000 }))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(5).items_center()
-          .child(div().flex_none().text_size(11).font_semibold().text_color(alertColor).child("Reminder"))
+          .child(div().flex_none().text_size(11).font_bold().text_color(alertColor).child("Reminder"))
           .child(div().flex_none().text_size(10.5).text_color(t.muted).child(formatOverdue(rem.dueAt, now))))
         .when(Boolean(rem.note), (el) => el.child(div().truncate().text_size(11.5).text_color(t.foreground).child(rem.note))))
       .child(h_flex().flex_none().gap(4).items_center()
@@ -814,7 +814,6 @@ export default class AgentCards extends View {
           .rounded(5)
           .bg(withAlpha(t.foreground, "12"))
           .text_size(10.5)
-          .font_medium()
           .text_color(t.foreground)
           .cursor_pointer()
           .hover((s) => s.bg(withAlpha(t.foreground, "20")))
@@ -834,7 +833,6 @@ export default class AgentCards extends View {
           .items_center()
           .bg(withAlpha(alertColor, "2e"))
           .text_size(10.5)
-          .font_semibold()
           .text_color(alertColor)
           .cursor_pointer()
           .hover((s) => s.bg(withAlpha(alertColor, "48")))
@@ -1097,7 +1095,7 @@ export default class AgentCards extends View {
       .child(h_flex().gap(6).items_center()
         .child(pic)
         .child(h_flex().flex_1().min_w(0).gap(4).items_center()
-          .child(div().truncate().font_medium().text_color(t.foreground).child(item.spaceName))
+          .child(div().truncate().text_color(t.foreground).child(item.spaceName))
           .when(Boolean(item.tabLabel), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`· ${item.tabLabel}`))))
         .child(h_flex().flex_none().gap(2).items_center()
           .child(div()
@@ -1141,7 +1139,7 @@ export default class AgentCards extends View {
           .rounded(9)
           .items_center()
           .bg(t.hover)
-          .child(div().text_size(10.5).font_medium().text_color(t.muted).child(item.progName)))
+          .child(div().text_size(10.5).text_color(t.muted).child(item.progName)))
         .when(Boolean(item.branch), (el) => el.child(h_flex().flex_1().min_w(0).gap(3).items_center().text_color(t.dim).tooltip(`Branch: ${item.branch}`)
           .child(svg("mods/workspace-chrome/git-branch.svg").size(10.5).flex_none())
           .child(div().truncate().text_size(10.5).child(item.branch))))
@@ -1167,7 +1165,7 @@ export default class AgentCards extends View {
         if (collapsed) toggleCollapse("agents", "spaces", COLLAPSED_PX);
         if (this.view !== id) { this.view = id; cx.notify(); }
       })
-      .child(div().text_size(11.5).font_medium().text_color(active ? t.foreground : t.dim).child(label))
+      .child(div().text_size(11.5).text_color(active ? t.foreground : t.dim).child(label))
       .when(count > 0, (el) => el.child(div().text_size(10.5).text_color(active ? t.muted : t.dim).child(String(count))))
       .when(alert, (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.blocked)));
   }
@@ -1265,7 +1263,7 @@ export default class AgentCards extends View {
         .child(v_flex().flex_1().min_w(0).gap(3)
           .child(h_flex().gap(6).items_center()
             .when(Boolean(icon(a.program, 14, t.foreground)), (el) => el.child(icon(a.program, 14, t.foreground)))
-            .child(div().flex_1().min_w(0).truncate().font_medium().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
+            .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(info.name))
             .when(Boolean(since) && !hovered && !isHidden, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))))
             .when(hovered && Boolean(a.wait), (el) => el.child(this.notWaiting(t, a)))
             .when(hovered, (el) => el.child(this.remindButton(t, a, info, rem)))
@@ -1404,7 +1402,7 @@ export default class AgentCards extends View {
         div().id("ac-spacer").flex_1(),
         ...(needs.length && rest.length ? [h_flex().id("ac-divider").flex_none().mx(4).gap(8).items_center()
           .child(div().flex_1().h(1).bg(t.input))
-          .child(div().flex_none().text_size(10.5).font_medium().text_color(t.dim).child("Other agents"))
+          .child(div().flex_none().text_size(10.5).text_color(t.dim).child("Other agents"))
           .child(div().flex_1().h(1).bg(t.input))] : []),
         ...rest.map(draw),
       ];

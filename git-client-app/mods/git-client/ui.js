@@ -21,7 +21,7 @@ export function countBadge(t, count, color = null) {
 
 export function sectionTitle(t, title, count, color) {
   return [
-    div().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(title),
+    div().min_w(0).truncate().text_size(12).text_color(t.foreground).child(title),
     countBadge(t, count, count ? color : null),
   ];
 }
@@ -42,18 +42,18 @@ export function sectionHeader(t, { id, glyph, title, count, open, summary = null
       .on_click((_e, cx) => onToggle?.(cx))
       .child(chevron(t, open))
       .when(Boolean(glyph), (e) => e.child(svg(icon(glyph)).size(13).flex_none().text_color(open ? t.accent : t.muted)))
-      .child(div().min_w(0).truncate().text_size(10.5).font_bold().text_color(open ? t.foreground : t.muted).child(String(title).toUpperCase()))
+      .child(div().min_w(0).truncate().text_size(10.5).text_color(open ? t.foreground : t.muted).child(String(title).toUpperCase()))
       .when(Boolean(summary), (e) => e.child(summary))
       .child(div().flex_1())
       .children(actions)
-      .child(div().flex_none().pl(4).text_size(11).font_semibold().text_color(positive ? t.accent : t.dim).child(String(count))));
+      .child(div().flex_none().pl(4).text_size(11).text_color(positive ? t.accent : t.dim).child(String(count))));
 }
 
 export function remoteGroupHeader(t, remoteName, provider = "cloud", indent = 20) {
   const glyph = ["github", "gitlab", "bitbucket", "azure"].includes(provider) ? provider : "cloud";
   return h_flex().h(22).flex_none().pl(indent).pr(8).gap(6).items_center()
     .child(svg(icon(glyph)).size(12).flex_none().text_color(t.muted))
-    .child(div().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(remoteName));
+    .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(remoteName));
 }
 
 export function segment(t, id, active, large = false) {

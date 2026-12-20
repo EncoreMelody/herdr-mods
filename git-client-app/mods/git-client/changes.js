@@ -582,7 +582,7 @@ export class Changes {
         .child(h_flex().flex_1().min_w(0)
           .when(!tree && parts.length > 0, (el) => el.child(div().flex_none().max_w_full().truncate().text_color(t.dim).child(parts.join("/") + "/")))
           .child(div().min_w(0).truncate().child(name))))
-      .when(!vertical, (e) => e.child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).font_semibold().bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
+      .when(!vertical, (e) => e.child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
         .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
           .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(parts.join("/")))))
       .when(!hovered && Boolean(stat), (e) => e
@@ -601,7 +601,7 @@ export class Changes {
     const sectionLabel = { unstaged: "changes", staged: "staged", conflict: "conflicts" }[side] ?? "";
     const allUntracked = side === "unstaged" && selected.every((f) => f.untracked);
     const chipBtn = (id, label, tone, onClick) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer()
-      .text_size(11).font_medium()
+      .text_size(11)
       .bg(tone === "primary" ? t.solid : t.raised)
       .border_1().border_color(tone === "primary" ? t.solid : tone === "danger" ? t.ansi1 + "55" : t.border)
       .text_color(tone === "primary" ? t.solid_foreground : tone === "danger" ? t.ansi1 : t.foreground)
@@ -614,7 +614,7 @@ export class Changes {
       .child(label);
     return h_flex().id("gc-sel-bar").h(32).flex_none().px(10).gap(6).items_center()
       .bg(t.accent + "14").border_b(1).border_color(t.border)
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.foreground).child(`${n} selected`))
+      .child(div().flex_none().text_size(11.5).text_color(t.foreground).child(`${n} selected`))
       .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(sectionLabel))
       .when(n < total, (el) => el.child(linkBtn("gc-sel-all", "All", (cx) => this.selectAllIn(side, cx))))
       .child(linkBtn("gc-sel-clear", "Clear", (cx) => this.clearSelection(cx)))
@@ -662,7 +662,7 @@ export class Changes {
     return h_flex().flex_none().mx(8).mt(8).px(10).py(8).gap(8).items_center().rounded(8).border_1().border_color(conflicts ? t.ansi1 : t.blocked).bg((conflicts ? t.ansi1 : t.blocked) + "14")
       .child(svg(icon("alert")).size(14).flex_none().text_color(conflicts ? t.ansi1 : t.blocked))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(12).font_semibold().truncate().child(`${name} in progress`))
+        .child(div().text_size(12).font_bold().truncate().child(`${name} in progress`))
         .child(div().text_size(11).text_color(t.muted).truncate().child(conflicts ? `${plural(conflicts, "file")} in conflict. Fix them, then stage them.` : "No conflicts left. Continue to finish it.")))
       .when(conflicts > 0 && !this.ctx()?.on, (e) => e.child(button("gc-op-mergetool", "Merge tool", false, true, (cx) => this.resolveInMergeTool(cx))
         .tooltip("Resolve the files in conflict in the merge tool of your git config (git mergetool)")))
@@ -697,7 +697,7 @@ export class Changes {
           .on_click((_e, cx) => this.generate(cx))
           .child(svg(icon("sparkles")).size(13).text_color(t.accent)).child(this.generating ? "Writing…" : "AI"))
         .child(h_flex().id("gc-commit").h(28).px(12).flex_none().items_center().rounded(7).text_size(12)
-          .font_semibold().bg(enabled ? t.accent : t.raised).text_color(enabled ? t.accent_foreground : t.muted)
+          .bg(enabled ? t.accent : t.raised).text_color(enabled ? t.accent_foreground : t.muted)
           .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88))).on_click((_e, cx) => this.commit(cx))
           .child(this.commitLabel())));
   }
@@ -754,7 +754,7 @@ export class Changes {
     const theirsLabel = theirs?.ref ? `Accept theirs (${theirs.ref})` : "Accept theirs";
     const btn = (id, label, color, tip, action) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5)
       .border_1().border_color(color ? color + "55" : t.border).bg(color ? color + "16" : t.raised)
-      .text_size(11).font_medium().text_color(color ?? t.foreground).cursor_pointer().tooltip(tip)
+      .text_size(11).text_color(color ?? t.foreground).cursor_pointer().tooltip(tip)
       .hover((s) => s.bg(color ? color + "28" : t.hover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => action(cx))

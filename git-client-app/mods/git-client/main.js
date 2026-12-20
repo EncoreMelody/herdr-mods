@@ -72,7 +72,7 @@ class DiffDialog {
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .child(h_flex().h(42).flex_none().px(14).gap(10).items_center().border_b(1).border_color(t.border)
         .child(svg(icon("changes")).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(p.title ?? "Diff"))
+        .child(div().flex_1().min_w(0).truncate().font_bold().child(p.title ?? "Diff"))
         .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.muted).child(p.side ?? ""))
         .when(!this.imageView || this.imageView.hasPair(), (e) => e.child(h_flex().flex_none().h(26).p(2).gap(2).rounded(6).border_1().border_color(t.border).child(seg("unified", "Unified")).child(seg("split", "Split"))))
         .child(div().id("gcw-close").size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()

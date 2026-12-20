@@ -74,7 +74,7 @@ export class AgentDialog {
     };
     const button = (id, text, primary, enabled, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? (enabled ? t.solid : t.raised) : t.raised)
-      .text_color(primary ? (enabled ? t.solid_foreground : t.dim) : t.foreground).text_size(12.5).font_medium()
+      .text_color(primary ? (enabled ? t.solid_foreground : t.dim) : t.foreground).text_size(12.5)
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88))).on_click(() => { if (enabled) action(); }).child(text);
     return v_flex().id("git-client-agent").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.8)
       .on_key_down((e, cx) => {
@@ -83,7 +83,7 @@ export class AgentDialog {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_bold().child("Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().text_color(t.muted).child(`The agent starts in a new tab of this space, in ${p.ctx?.root ?? "the repository"}.`))
       .child(h_flex().items_center().gap(8).child(div().flex_1().text_size(11.5).text_color(t.dim).child("Agent"))
         .child(h_flex().id("ga-refresh").size(24).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))

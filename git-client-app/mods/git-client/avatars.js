@@ -107,7 +107,7 @@ export function renderAvatar(name, email, t, size = 16, enabled = true) {
   const color = tints[authorTintIndex(email || name, tints.length)] ?? t.accent;
   const fallback = div().size(size).flex_none().rounded_full().bg(tint(color, "36"))
     .flex().items_center().justify_center().text_size(Math.max(7, Math.round(size * 0.46)))
-    .font_semibold().text_color(color).child(authorInitials(name));
+    .text_color(color).child(authorInitials(name));
   if (!enabled) return fallback;
   const id = avatarCacheId(email);
   if (!id || !ready.has(id)) return fallback;

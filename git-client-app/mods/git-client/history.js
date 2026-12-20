@@ -869,7 +869,7 @@ export class History {
       .bg(current || primary.kind === "head" ? edge : tint(edge, "28"))
       // The UI font (proportional): narrower than the terminal's monospace one.
       .when(Boolean(lead), (e) => e.child(svg(icon(lead)).size(10).flex_none().text_color(fg)))
-      .when(!compact, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(REFS_COL.FONT).when(current, (el) => el.font_semibold()).text_color(fg).child(text)))
+      .when(!compact, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(REFS_COL.FONT).text_color(fg).child(text)))
       .children(trail.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
     const connY = Math.round(rowH / 2), connW = Math.max(0, refsW - connectorStartX);
     return cell
@@ -878,7 +878,7 @@ export class History {
       .when(Boolean(badgeText), (e) => e.child(
         h_flex().absolute().left(badgeX).top(top).w(badgeW).h(20).items_center().justify_center().rounded(4)
           .bg(tint(edge, "24")).border_1().border_color(tint(edge, "66"))
-          .text_size(10).font_semibold().text_color(t.foreground).child(badgeText)));
+          .text_size(10).text_color(t.foreground).child(badgeText)));
   }
 
   // The built geometry of a row (its lanes' paths, its ribbon). Paths and backgrounds are immutable and can be
@@ -1019,7 +1019,7 @@ export class History {
         return h_flex().w(part.width).h_full().flex_none().px(LABEL.PAD).gap(3).items_center().overflow_hidden()
           .when(i > 0, (e) => e.border_l(1).border_color(edge).bg(current ? t.background + "33" : edge + "1f"))
           .when(Boolean(part.lead), (e) => e.child(svg(icon(part.lead)).size(10).flex_none().text_color(fg)))
-          .when(Boolean(part.text), (e) => e.child(div().flex_none().text_size(LABEL.FONT).when(current, (e) => e.font_semibold()).text_color(fg).child(part.text)))
+          .when(Boolean(part.text), (e) => e.child(div().flex_none().text_size(LABEL.FONT).text_color(fg).child(part.text)))
           .children((part.trail ?? []).map((g) => svg(icon(g)).size(10).flex_none().text_color(fg)));
       }));
   }
@@ -1052,12 +1052,12 @@ export class History {
       // Badges sit after subject so label x-offsets (measured from graphWidth) stay exact.
       .child(h_flex().flex_1().min_w(0).h_full().gap(LABEL.GAP).items_center().overflow_hidden()
         .when(!showRefs, (e) => e.children(labels.map((l) => this.label(l, color, t, mono))))
-        .when(this.shows("message"), (e) => e.child(div().flex_1().min_w(0).truncate().text_color(fg).when(commit.head, (e) => e.font_semibold()).child(commit.subject)))
+        .when(this.shows("message"), (e) => e.child(div().flex_1().min_w(0).truncate().text_color(fg).child(commit.subject)))
         .when(isBase || isTarget, (e) => {
           const badgeColor = isBase ? t.ansi1 : t.ansi2;
           return e.child(h_flex().flex_none().h(16).px(5).items_center().rounded(4)
             .bg(badgeColor + "24").border_1().border_color(badgeColor + "66")
-            .text_size(10).font_semibold().text_color(badgeColor)
+            .text_size(10).text_color(badgeColor)
             .child(isBase ? "From" : "To"));
         }))
       // The same columns as the header (trailing()): the header menu hides them in both.
@@ -1070,7 +1070,7 @@ export class History {
 
   toolbar(t) {
     const scope = (id, text, on, action) => div().id(id).h(22).px(9).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
-      .bg(on ? t.accent + "20" : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_semibold())
+      .bg(on ? t.accent + "20" : t.background).text_color(on ? t.accent : t.muted)
       .hover((s) => s.text_color(t.foreground)).on_click(action).child(text);
     return h_flex().h(34).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border)
       .child(h_flex().p(2).gap(2).rounded(7).bg(t.background).border_1().border_color(t.border)
@@ -1148,7 +1148,7 @@ export class History {
       : graphHead;
     // The rows' gap after their leading cells: the graph's resize handle, or a plain gap without a graph.
     const gap = !leading ? null : this.graphShown() && !this.filter ? handle(this.graphKey()) : div().w(LABEL.GAP).flex_none();
-    return h_flex().id("gc-col-head").h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).font_semibold().text_color(t.muted)
+    return h_flex().id("gc-col-head").h(24).flex_none().pr(10).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(11).text_color(t.muted)
       // A right-click on the header: the menu that shows or hides the columns and the compact graph column.
       .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); this.columnsMenu(e); })
       .when(Boolean(leading), (e) => e.child(leading)).when(Boolean(gap), (e) => e.child(gap))
@@ -1255,7 +1255,7 @@ export class History {
           .child(h_flex().flex_none().h(18).px(5).gap(4).items_center().rounded(4)
             .border_1().border_color(filled ? edge : tint(edge, "88")).bg(filled ? edge : tint(edge, "28"))
             .when(Boolean(r.lead), (e) => e.child(svg(icon(r.lead)).size(10).flex_none().text_color(fg)))
-            .child(div().flex_none().whitespace_nowrap().text_size(11).when(Boolean(r.head), (e) => e.font_semibold()).text_color(fg).child(r.text))
+            .child(div().flex_none().whitespace_nowrap().text_size(11).text_color(fg).child(r.text))
             .children(r.trail.map((g) => svg(icon(g)).size(10).flex_none().text_color(fg))))
           .when(Boolean(r.note), (e) => e.child(div().flex_none().whitespace_nowrap().text_size(11).text_color(t.muted).child(r.note)));
       }));
@@ -1266,9 +1266,9 @@ export class History {
     return v_flex().p(7).gap(2).rounded(6).bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().gap(6).items_center()
         .child(h_flex().flex_none().h(16).px(5).items_center().rounded(4).bg(color + "24").border_1().border_color(color + "66")
-          .text_size(10).font_semibold().text_color(color).child(role))
+          .text_size(10).text_color(color).child(role))
         .child(div().flex_none().font_family(mono).text_size(11).text_color(t.accent).child(hash.slice(0, 8)))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(c?.subject ?? "Commit")))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(c?.subject ?? "Commit")))
       .when(Boolean(c?.author), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(`${c.author} · ${ago(c.time)}`)));
   }
 
@@ -1388,7 +1388,7 @@ export class History {
     const meta = (k, v, color) => h_flex().gap(8).text_size(11.5).child(div().w(64).flex_none().text_color(t.dim).child(k)).child(div().min_w(0).truncate().text_color(color ?? t.muted).child(v));
     // The history already has the header: it shows at once, and what git adds lands below it.
     const head = v_flex().gap(4)
-      .child(div().font_semibold().child(commit.subject))
+      .child(div().font_bold().child(commit.subject))
       .child(meta("Commit", commit.hash, t.accent).font_family(mono))
       .child(meta("Parents", commit.parents.map((p) => p.slice(0, 8)).join(", ") || "none"))
       .child(meta("Author", `${commit.author} <${commit.email}>`))
@@ -1426,7 +1426,7 @@ export class History {
     return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).px(28).pb(40)
       .child(div().size(46).rounded(12).bg(t.raised).border_1().border_color(t.border).flex().items_center().justify_center()
         .child(svg(icon(glyph)).size(22).text_color(s === "error" ? t.ansi1 : t.muted)))
-      .child(div().text_size(14).font_semibold().text_color(t.foreground).child(title))
+      .child(div().text_size(14).font_bold().text_color(t.foreground).child(title))
       .when(Boolean(body), (e) => e.child(div().max_w(280).text_center().text_size(12).text_color(t.muted).child(body)));
   }
 
@@ -1547,7 +1547,7 @@ export class History {
       : v_flex().id("gcw-details-left").size_full().min_h(0).border_r(1).border_color(t.border)
         .child(v_flex().id("gcw-details-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).px(12).py(10).gap(4)
           .child(v_flex().gap(4)
-            .child(div().font_semibold().text_size(12.5).child(commit.subject))
+            .child(div().font_bold().text_size(12.5).child(commit.subject))
             .child(meta("Commit", commit.hash.slice(0, 12), t.accent).font_family(mono))
             .child(meta("Parents", commit.parents.map((p) => p.slice(0, 8)).join(", ") || "none"))
             .child(meta("Author", `${commit.author} <${commit.email}>`))

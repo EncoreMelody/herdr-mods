@@ -124,7 +124,7 @@ export class WorktreeDialog {
     const previewPath = maybeWorktrees()?.preview({ repo: ctx?.root ?? "repo", branch: previewBranch }) ?? "(PowerMods Core is not running)";
 
     const tab = (id, value, label) => h_flex().id(id).flex_1().h(26).items_center().justify_center().rounded(6).cursor_pointer()
-      .text_size(12).font_medium()
+      .text_size(12)
       .when(this.mode === value, (e) => e.bg(t.selected).text_color(t.foreground))
       .when(this.mode !== value, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_click((_e, cx) => this.setMode(value, cx))
@@ -132,7 +132,7 @@ export class WorktreeDialog {
 
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).cursor_pointer()
       .hover((st) => st.opacity(0.88)).on_click(action).child(text);
 
     return v_flex().id("git-client-worktree").track_focus(this.handle).size_full().min_h(0).p(18)
@@ -144,7 +144,7 @@ export class WorktreeDialog {
         cx.stop_propagation();
       })
       .child(h_flex().flex_none().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("New worktree"))
+        .child(div().flex_1().text_size(15).font_bold().child("New worktree"))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(h_flex().flex_none().mt(10).p(3).gap(3).rounded(8).bg(t.background).border_1().border_color(t.border)
         .child(tab("gwt-mode-new", "new", "New branch"))
@@ -174,7 +174,7 @@ export class WorktreeDialog {
           .bg(t.ansi1 + "14").border_1().border_color(t.ansi1 + "44")
           .child(div().w_full().min_w(0).text_size(12).text_color(t.ansi1).child(this.error.summary))
           .when(Boolean(this.error.hint), (b) => b.child(div().w_full().min_w(0).text_size(11).text_color(t.muted).child(this.error.hint)))
-          .when(Boolean(this.error.detail), (b) => b.child(div().id("gwt-error-more").pt(2).text_size(11).font_medium().text_color(t.accent).cursor_pointer()
+          .when(Boolean(this.error.detail), (b) => b.child(div().id("gwt-error-more").pt(2).text_size(11).text_color(t.accent).cursor_pointer()
             .hover((s) => s.opacity(0.85)).on_click(() => openErrorDialog(this.error, ctx)).child("Full output…"))))))
       .child(h_flex().flex_none().pt(12).gap(8).justify_end()
         .child(button("gwt-cancel", "Cancel", false, () => closeOverlay(p.overlay)))

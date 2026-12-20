@@ -278,7 +278,7 @@ export class PullRequests {
       .child(div().size(indent == null ? 8 : 13).flex_none().flex().items_center().justify_center().child(div().size(8).rounded(4).bg(dotColor)))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(5).items_center()
-          .child(div().flex_none().text_size(11).font_semibold().text_color(dotColor).child(`#${pr.number}`))
+          .child(div().flex_none().text_size(11).text_color(dotColor).child(`#${pr.number}`))
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(pr.title)))
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(metaText))

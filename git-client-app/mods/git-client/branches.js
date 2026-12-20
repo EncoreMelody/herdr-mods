@@ -289,13 +289,13 @@ export class Branches {
       .child(label);
     return h_flex().id("gb-sel-bar").h(32).flex_none().px(10).gap(6).items_center()
       .bg(t.accent + "14").border_b(1).border_color(t.border)
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.foreground).child(`${n} selected`))
+      .child(div().flex_none().text_size(11.5).text_color(t.foreground).child(`${n} selected`))
       .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(scope))
       .when(canAll, (el) => el.child(linkBtn("gb-sel-all", "All", (cx) => this.selectAllKind(onlyL ? "local" : "remote", cx))))
       .child(linkBtn("gb-sel-clear", "Clear", (cx) => this.clearSelection(cx)))
       .child(div().flex_1())
       .child(h_flex().id("gb-sel-delete").h(22).px(8).gap(4).flex_none().items_center().rounded(5).cursor_pointer()
-        .text_size(11).font_medium().bg(t.raised).border_1().border_color(t.ansi1 + "55").text_color(t.ansi1)
+        .text_size(11).bg(t.raised).border_1().border_color(t.ansi1 + "55").text_color(t.ansi1)
         .hover((s) => s.opacity(0.88))
         .on_click((_e, cx) => { cx.stop_propagation(); this.deleteSelected(); })
         .child(svg(icon("trash")).size(11).flex_none())
@@ -359,7 +359,7 @@ export class Branches {
           .children(local.slice(0, SHOWN).map((b, i) => this.row(`gb-l-${i}`, b.current ? "check" : "branch", b.current ? t.accent : t.muted,
             b.name, b.upstream ? `→ ${b.upstream}` : "", ago(b.time), { kind: "branch", name: b.name, upstream: b.upstream, gone: b.gone }, t,
             this.badges(b, i, track(b), t), { kind: "local", name: b.name, selectable: !b.current })
-            .when(b.current, (r) => r.font_semibold())))
+            .when(b.current, (r) => r.font_bold())))
           .children(this.more(local.length, t))))
         // Remote, grouped by remote
         .child(this.header(SECTIONS[1], remote.length, t))

@@ -192,7 +192,7 @@ export class Stash {
           .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(x.time)))))))
       .when(Boolean(s), (e) => e
         .child(h_flex().h(40).flex_none().px(10).gap(6).items_center().border_t(1).border_b(1).border_color(t.border)
-          .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().child(s.ref))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).child(s.ref))
           .child(this.button("gs-apply", "Apply", "check", false, false, (cx) => this.run({ type: "stashApply", ref: s.ref }, cx), t))
           .child(this.button("gs-pop", "Pop", "stash", true, false, (cx) => this.run({ type: "stashPop", ref: s.ref }, cx), t))
           .child(this.button("gs-branch", "Branch…", "branch", false, false, (cx) => this.run({ type: "stashBranch", ref: s.ref, message: s.message }, cx), t))
@@ -218,7 +218,7 @@ export class Stash {
       .child(v_flex().flex_none().px(10).py(8).gap(6).border_b(1).border_color(t.border)
         .child(h_flex().gap(6).items_center()
           .child(svg(icon("stash")).size(12).flex_none().text_color(t.muted))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(s.message || "(no message)"))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).child(s.message || "(no message)"))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(s.ref)))
         .child(h_flex().gap(6).items_center()
           .when(Boolean(s.branch), (e) => e.child(div().max_w(120).truncate().text_size(11).text_color(t.muted).child(s.branch)))

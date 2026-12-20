@@ -207,7 +207,7 @@ const tint = (color, alpha = "24") => (/^#[0-9a-f]{6}$/i.test(color || "") ? col
 // status uses. (The same as machineChip in mods/kanban/ui.js.)
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
-  return h_flex().id("tab-machine").h(26).px(8).gap(5).flex_none().max_w(160).items_center().rounded(7).text_size(12).font_semibold()
+  return h_flex().id("tab-machine").h(26).px(8).gap(5).flex_none().max_w(160).items_center().rounded(7).text_size(12)
     .bg(tint(color, "26")).border(1).border_color(tint(color, "66")).text_color(color)
     .tooltip(`This space runs on ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(12).flex_none())
@@ -244,7 +244,7 @@ function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { tooltip 
   const glyph = String(symbolPath).endsWith(".svg")
     ? svg(symbolPath).size(13).flex_none().text_color(color)
     : image(symbolPath).size(13).flex_none();
-  return h_flex().id(id).h(24).px(iconOnly ? 6 : 8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).font_semibold().cursor_pointer()
+  return h_flex().id(id).h(24).px(iconOnly ? 6 : 8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).cursor_pointer()
     .bg(tint(color, "22")).border_1().border_dashed().border_color(tint(color, "77")).text_color(color)
     .hover((s) => s.bg(tint(color, "36")))
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
@@ -257,7 +257,7 @@ function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { tooltip 
 
 // The mode button at the left of the Panels softDock: Auto / Side / Modal. The same as modeButton in mods/kanban/ui.js.
 function modeButton(t, id, label, dialogNow, onClick, { tooltip = "", iconOnly = false } = {}) {
-  return h_flex().id(id).h(22).px(iconOnly ? 5 : 7).gap(4).flex_none().items_center().rounded(6).text_size(11).font_semibold().cursor_pointer()
+  return h_flex().id(id).h(22).px(iconOnly ? 5 : 7).gap(4).flex_none().items_center().rounded(6).text_size(11).cursor_pointer()
     .bg(dialogNow ? tint(t.accent, "2b") : tint(t.foreground, "0f"))
     .text_color(dialogNow ? t.accent : t.muted)
     .hover((s) => s.bg(dialogNow ? tint(t.accent, "40") : t.hover))
@@ -639,7 +639,7 @@ export default class Tabs extends View {
     const glyph = !path ? div().size(13) : path.endsWith(".svg") ? svg(path).size(13).text_color(t.accent) : image(path).size(13);
     return h_flex().id("panel-head").size_full().pl(12).pr(4).gap(7).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_bold().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
       .when(Boolean(id), (e) => e.child(iconButton(t, "head-dialog", "dialog", () => run(`tabs-dock.dialog-${id}`), { tooltip: this.s("toDialog"), size: 22, glyph: 13 })));
   }
 
@@ -662,7 +662,7 @@ export default class Tabs extends View {
       .track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeDialog(); } })
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(String(p.label ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_bold().text_color(t.foreground).child(String(p.label ?? "")))
       .child(move)
       .child(iconButton(t, "dlg-close", "close", () => this.closeDialog(), { tooltip: this.s("closeDialog"), glyph: 13 }));
   }
@@ -721,7 +721,7 @@ export default class Tabs extends View {
     // A row of another section (an entry's "section" in panels.json) starts after a line.
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("gm-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(String(p.title ?? "")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).text_color(t.dim).child(String(p.title ?? "")))
       .children(items.flatMap((it) => (it.sep ? [sepRow(), row(it)] : [row(it)])));
   }
 
@@ -784,9 +784,9 @@ export default class Tabs extends View {
     const inDialog = openDlg?.id && liveDialogs().has(openDlg.id) ? openDlg.panel : null;
     const isPanelOn = (id) => Boolean((panel && !panel.hidden && body?.active === id) || inDialog === id);
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(9).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).text_color(t.dim).child(label);
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
-    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10).font_semibold()
+    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10)
       .bg(bg).text_color(fg).child(label);
     const monoFont = settings().font_family ?? "JetBrains Mono";
     const kbd = (text) => div().h(18).px(5).flex_none().flex().items_center().rounded(4).text_size(10).font_family(monoFont)
@@ -950,7 +950,7 @@ export default class Tabs extends View {
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); fn(); }))
       .child(svg(`mods/tabs-dock/${name}.svg`).size(14).text_color(enabled ? (color || t.muted) : t.border));
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).text_color(t.dim).child(label);
     const pinnedRow = (it, i) => h_flex().id(`bm-p-${it.id}`).w_full().h(MENU_ROW).pl(10).pr(2).gap(8).flex_none().items_center().rounded(6)
       .text_size(13).text_color(t.foreground).hover((s) => s.bg(tint(t.foreground, "0a")))
       .child(panelGlyph(it.icon, 15, t.accent))
@@ -967,7 +967,7 @@ export default class Tabs extends View {
     const changed = raw !== null && raw !== undefined;
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("bm-root").w_full().max_h(540).overflow_y_scrollbar().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("buttonsTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).text_color(t.dim).child(this.s("buttonsTitle")))
       .child(secHead(this.s("pinnedSection")))
       .when(pinnedRows.length === 0, (e) => e.child(h_flex().w_full().h(MENU_ROW).px(10).items_center().text_size(12).text_color(t.dim).child(this.s("noPinned"))))
       .children(pinnedRows.map(pinnedRow))
@@ -990,10 +990,10 @@ export default class Tabs extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); fn(); })
       .child(svg(`mods/tabs-dock/${icon}.svg`).size(15).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(label))
-      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_semibold()
+      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5)
         .bg(tint(t.accent, "1f")).text_color(t.accent).child(String(badge))));
     return v_flex().id("gear-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("gearTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).text_color(t.dim).child(this.s("gearTitle")))
       .child(row("herdr", "settings", this.s("gearHerdr"), () => go(() => run("app.settings"))))
       .child(row("density", "density", this.s("gearDensity"), () => setShared(KEY_DENSITY, nextDensity), this.s(`density_${density}`)))
       .child(row("buttons", "buttons", this.s("gearButtons"), () => go(() => run("tabs-dock.buttons"))))

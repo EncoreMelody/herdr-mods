@@ -8,7 +8,7 @@ A Git client in one Herdr panel: a **Changes** tab that stages files and hunks a
 
 Top to bottom, in a panel of any width (the side panel is 368 px):
 
-1. **Tab bar**, 40 px, a border under it: 5 tabs (Changes, History, Branches, Stash, Submodules) of 30 px (14 px icon, 12.5 px label, rounded 7 px; the shown one `selected` and semibold). **Changes** and **Stash** have a count pill (`raised`, 10.5 px): the changed files, the stashes. Under 420 px wide, the tabs show only the icon, with the name as a tooltip. At the right: a Refresh icon button.
+1. **Tab bar**, 40 px, a border under it: 5 tabs (Changes, History, Branches, Stash, Submodules) of 30 px (14 px icon, 12.5 px label, rounded 7 px; the shown one `selected`). **Changes** and **Stash** have a count pill (`raised`, 10.5 px): the changed files, the stashes. Under 420 px wide, the tabs show only the icon, with the name as a tooltip. At the right: a Refresh icon button.
 2. **Branch bar**, 34 px: a pill (`accent` at 15% alpha, `accent` text) with a branch icon and the branch (or `detached at <hash>`), its tooltip `branch → upstream`; `↑n` in `ansi2` and `↓n` in `ansi1`; `gone` when the upstream is gone. At the right, only when the repository has a remote: Fetch (`cloud-down`), Pull (`pull`, with the behind count) and Push (`push-line`, with the ahead count), 26 px each.
 3. **The tab.**
 
@@ -68,6 +68,7 @@ Top to bottom, in a panel of any width (the side panel is 368 px):
 
 ## Watch out
 
+- Use only the normal weight and `font_bold()` (700), and bold only for titles and real highlights. `font_semibold()` and `font_medium()` can draw a slanted face: with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weights 500 and 600 resolve to an italic instance, while 400 and 700 stay upright.
 - `exec` has no input: a patch for `git apply` needs a file (here) or an argument of `sh -c` (another machine).
 - Build a hunk patch from the raw `git diff` output, never from the shown rows: they cut long lines and long diffs.
 - A combined diff (a conflict, `@@@`) has no hunks that `git apply` takes: show it, do not offer hunk actions.

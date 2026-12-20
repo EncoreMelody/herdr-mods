@@ -85,9 +85,9 @@ export class DiffView {
       const tip = [side.badge, side.ref, side.hash, side.subject].filter(Boolean).join(" · ");
       return h_flex().flex_1().min_w(0).gap(6).items_center().overflow_hidden().tooltip(tip)
         .when(Boolean(side.badge), (e) => e.child(h_flex().flex_none().h(16).px(5).items_center().rounded(4)
-          .bg(color + "24").border_1().border_color(color + "66").text_size(10).font_semibold().text_color(color)
+          .bg(color + "24").border_1().border_color(color + "66").text_size(10).text_color(color)
           .child(side.badge)))
-        .when(Boolean(side.ref), (e) => e.child(div().flex_none().max_w(160).truncate().text_size(11).font_semibold().text_color(t.foreground).child(side.ref)))
+        .when(Boolean(side.ref), (e) => e.child(div().flex_none().max_w(160).truncate().text_size(11).text_color(t.foreground).child(side.ref)))
         .when(Boolean(side.hash), (e) => e.child(div().flex_none().font_family(mono).text_size(10.5).text_color(t.accent).child(side.hash)))
         .when(Boolean(side.subject), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(side.subject)));
     };

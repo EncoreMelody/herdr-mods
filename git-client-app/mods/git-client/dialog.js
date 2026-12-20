@@ -132,7 +132,7 @@ export class Dialog {
     const label = (text) => div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child(text);
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? (danger ? t.ansi1 : t.solid) : t.input).bg(primary ? (danger ? t.ansi1 : t.solid) : t.raised)
-      .text_color(primary ? (danger ? t.background : t.solid_foreground) : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .text_color(primary ? (danger ? t.background : t.solid_foreground) : t.foreground).text_size(12.5).cursor_pointer()
       .hover((st) => st.opacity(0.88)).on_click(action).child(text);
     return v_flex().id("git-client-dialog").track_focus(this.handle).size_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).text_size(12.8)
       .on_key_down((e, cx) => {
@@ -141,7 +141,7 @@ export class Dialog {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(15).font_semibold().child(s.title)).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(15).font_bold().child(s.title)).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(v_flex().id("gd-body").flex_1().min_h(0).overflow_y_scrollbar()
         .when(Boolean(s.detail), (el) => el.child(div().pt(8).text_color(t.muted).child(s.detail)))
         .children(this.inputs.map(({ field, state }, i) => v_flex()
@@ -161,7 +161,7 @@ export class Dialog {
               })
               .child(div().size(14).flex_none().rounded(7).border_1().border_color(on ? (o.danger ? t.ansi1 : t.accent) : t.input).flex().items_center().justify_center()
                 .when(on, (e) => e.child(div().size(6).rounded(3).bg(o.danger ? t.ansi1 : t.accent))))
-              .child(div().min_w(0).truncate().font_medium().child(o.label))
+              .child(div().min_w(0).truncate().child(o.label))
               .when(Boolean(o.detail), (e) => e.child(div().text_size(11.5).text_color(o.danger ? t.ansi1 : t.dim).child(o.detail)));
           });
           el = el.child(label(s.choice.label));
@@ -190,9 +190,9 @@ export class Dialog {
             .child(div().w_full().min_w(0).text_size(12).text_color(color).child(err.summary))
             .when(Boolean(err.hint), (box) => box.child(div().w_full().min_w(0).text_size(11.5).text_color(t.muted).child(err.hint)))
             .when(Boolean(err.detail || err.worktree), (box) => box.child(h_flex().pt(4).gap(12).items_center()
-              .when(Boolean(err.detail), (row) => row.child(div().id("gd-error-more").text_size(11.5).font_medium().text_color(t.accent).cursor_pointer()
+              .when(Boolean(err.detail), (row) => row.child(div().id("gd-error-more").text_size(11.5).text_color(t.accent).cursor_pointer()
                 .hover((st) => st.opacity(0.85)).on_click(() => openErrorDialog(err, props().ctx)).child("Full output…")))
-              .when(Boolean(err.worktree), (row) => row.child(div().id("gd-error-wt").text_size(11.5).font_medium().text_color(t.accent).cursor_pointer()
+              .when(Boolean(err.worktree), (row) => row.child(div().id("gd-error-wt").text_size(11.5).text_color(t.accent).cursor_pointer()
                 .hover((st) => st.opacity(0.85)).on_click(() => { openWorktree(err.worktree, props().ctx?.on); closeOverlay(props().overlay); }).child("Open worktree"))))));
         }))
       .child(h_flex().flex_none().pt(16).gap(8).justify_end()

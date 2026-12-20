@@ -27,7 +27,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11)
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -486,7 +486,7 @@ export class Client {
       .children(TABS.map((tab) => {
         const on = this.tab === tab.id, n = counts[tab.id];
         return h_flex().id(`gc-tab-${tab.id}`).h(30).px(labelsOnly ? 5 : narrow ? 8 : 10).gap(6).flex_none().items_center().rounded(7).cursor_pointer()
-          .text_size(12.5).text_color(on ? t.accent : t.muted).when(on, (e) => e.bg(t.accent + "20").font_semibold())
+          .text_size(12.5).text_color(on ? t.accent : t.muted).when(on, (e) => e.bg(t.accent + "20"))
           .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .when(narrow, (e) => e.tooltip(tab.label))
           .on_click((_e, cx) => this.setTab(tab.id, cx))
@@ -520,7 +520,7 @@ export class Client {
       .when(Boolean(h.on), (e) => e.child(machineChip(t, h.on)))
       .child(h_flex().h(22).px(7).gap(5).min_w(0).items_center().rounded(6).bg(t.accent + "26").text_color(t.accent)
         .tooltip(info.upstream ? `${where} → ${info.upstream}${info.gone ? " (gone)" : ""}` : `${where} (no upstream)`)
-        .child(svg(icon(h.current ? "branch" : "commit")).size(12).flex_none()).child(div().min_w(0).truncate().text_size(11.5).font_semibold().child(where)))
+        .child(svg(icon(h.current ? "branch" : "commit")).size(12).flex_none()).child(div().min_w(0).truncate().text_size(11.5).child(where)))
       .when(info.ahead > 0, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`↑${info.ahead}`)))
       .when(info.behind > 0, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`↓${info.behind}`)))
       .when(info.gone, (e) => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child("gone")))
@@ -545,7 +545,7 @@ export class Client {
 
     const collapsed = this.sidebarCollapsed();
     const crumb = (id, label, onClick, isLast) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(6)
-      .text_size(12).when(isLast, (e) => e.font_semibold().text_color(t.foreground))
+      .text_size(12).when(isLast, (e) => e.text_color(t.foreground))
       .when(!isLast, (e) => e.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick))
       .child(div().max_w(180).truncate().child(label));
 
@@ -572,7 +572,7 @@ export class Client {
         .child(h_flex().h(22).px(7).gap(5).min_w(0).items_center().rounded(6).bg(t.accent + "26").text_color(t.accent)
           .tooltip(info.upstream ? `${where} → ${info.upstream}${info.gone ? " (gone)" : ""}` : `${where} (no upstream)`)
           .child(svg(icon(h.current ? "branch" : "commit")).size(12).flex_none())
-          .child(div().min_w(0).truncate().text_size(11.5).font_semibold().child(where)))
+          .child(div().min_w(0).truncate().text_size(11.5).child(where)))
         .when(info.ahead > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`↑${info.ahead}`)))
         .when(info.behind > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`↓${info.behind}`)))
         .when(info.gone, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi1).child("gone"))))
@@ -600,7 +600,7 @@ export class Client {
     const showHint = this.inspector === "commit" && !cmp && Boolean(this.history.selected);
     return h_flex().h(28).flex_none().px(10).gap(6).items_center().bg(t.chrome).border_t(1).border_b(1).border_color(t.border)
       .child(svg(icon(info.icon)).size(12).flex_none().text_color(t.accent))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_semibold().text_color(t.foreground).child(info.title))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.foreground).child(info.title))
       .when(Boolean(cmp), (e) => e.child(div().id("gc-compare-swap").h(20).px(7).flex().items_center().rounded(5).border_1().border_color(t.border)
         .bg(t.raised).text_size(10.5).text_color(t.muted).cursor_pointer().tooltip("Swap comparison direction")
         .hover((s) => s.bg(t.hover).text_color(t.foreground))

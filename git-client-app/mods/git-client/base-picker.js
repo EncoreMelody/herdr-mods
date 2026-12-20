@@ -41,11 +41,11 @@ function branchCard(t, b, pick, showSource) {
       .on_click((_e, cx) => pick(b, cx)))
     .child(icon(showSource ? (b.remote ? "server" : "monitor") : "git-branch", b.highlight ? t.accent : t.muted, 15))
     .child(v_flex().flex_1().min_w(0).gap(1)
-      .child(div().truncate().text_size(12).font_medium().text_color(t.foreground).child(showSource ? source(b) : shortName(b)))
+      .child(div().truncate().text_size(12).text_color(t.foreground).child(showSource ? source(b) : shortName(b)))
       .child(h_flex().items_center().gap(6).text_size(10.5).text_color(t.muted)
         .child(div().flex_none().font_family("Menlo").child(b.oid.slice(0, 8)))
         .when(Boolean(scope || showSource), (e) => e.child(div().truncate().text_color(t.dim).child("· " + (showSource ? b.name : scope))))))
-    .when(Boolean(status), (e) => e.child(div().flex_none().text_size(10.5).font_medium().text_color(color).child(status)));
+    .when(Boolean(status), (e) => e.child(div().flex_none().text_size(10.5).text_color(color).child(status)));
 }
 
 export class BasePicker {
@@ -149,7 +149,7 @@ export class BasePicker {
       const color = selected ? t.accent : t.muted;
       tabs.child(h_flex().id("wt-source-" + (key === null ? "local" : "remote-" + key))
         .items_center().gap(5).px(7).h(26).rounded(6).min_w(0).text_color(color)
-        .when(selected, (e) => e.bg(t.selected).font_semibold())
+        .when(selected, (e) => e.bg(t.selected))
         .when(!items.length, (e) => e.opacity(0.55))
         .when(items.length > 0, (e) => e.cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click((_e, cx) => { this.active = key; this.limit = 60; cx.notify(); }))
@@ -231,7 +231,7 @@ export class BasePicker {
       .border_1().border_color(pending ? t.ansi3 : t.border).bg(t.background).tooltip(detail(selected))
       .child(icon(pending ? "clock" : "circle-check", pending ? t.ansi3 : t.accent, 15))
       .child(v_flex().min_w(0).flex_1().gap(1)
-        .child(div().truncate().font_semibold().text_color(t.foreground).child(shortName(selected)))
+        .child(div().truncate().text_color(t.foreground).child(shortName(selected)))
         .child(div().truncate().text_size(10.5).text_color(t.muted)
           .child([source(selected), selected.oid.slice(0, 8), selected.offline && "Cached", scope].filter(Boolean).join(" · "))))
       .when(Boolean(existing || this.picked?.ref === selected.ref), (e) => e.child(change))
