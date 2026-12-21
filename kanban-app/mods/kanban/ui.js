@@ -38,7 +38,7 @@ export function columnChip(t, id, { label, color, count, on, tooltip, compact = 
     .on_click((_e, cx) => onClick(cx))
     .child(div().size(7).rounded(4).flex_none().when(on, (e) => e.bg(color)).when(!on, (e) => e.border_1().border_color(t.dim)))
     .when(!compact, (e) => e.child(div().when(!on, (e) => e.line_through()).child(label)))
-    .child(div().h(16).px(6).rounded(8).flex().items_center().text_size(10).font_semibold()
+    .child(div().h(16).px(6).rounded(8).flex().items_center().text_size(10).font_medium()
       .bg(on ? tint(color, "33") : tint(t.foreground, "14")).text_color(on ? color : t.dim).child(String(count)));
 }
 
@@ -55,7 +55,7 @@ export function hiddenAgentsChip(t, id, { label, count, on, alert = false, compa
     .on_click((_e, cx) => onClick(cx))
     .child(svg(icon("eye-off")).size(12).flex_none().text_color(on ? color : t.dim))
     .when(!compact, (e) => e.child(div().child(label)))
-    .child(div().h(16).px(6).rounded(8).flex().items_center().text_size(10).font_semibold()
+    .child(div().h(16).px(6).rounded(8).flex().items_center().text_size(10).font_medium()
       .bg(on ? tint(color, "33") : tint(t.foreground, "14")).text_color(on ? color : t.dim).child(String(count)))
     .when(alert, (e) => e.child(div().size(6).rounded(3).flex_none().bg(t.blocked)));
 }
@@ -105,7 +105,7 @@ export const remoteColor = (t) => t.ansi5 || t.accent;
  *  in the remote color, with a border so it stands out from the other pills. */
 export function machineChip(t, id, machine, { height = 20, text = 11 } = {}) {
   const color = remoteColor(t);
-  return h_flex().id(id).h(height).px(7).gap(4).flex_none().max_w(160).items_center().rounded(6).text_size(text).font_semibold()
+  return h_flex().id(id).h(height).px(7).gap(4).flex_none().max_w(160).items_center().rounded(6).text_size(text).font_medium()
     .bg(tint(color, "26")).border_1().border_color(tint(color, "66")).text_color(color)
     .tooltip(`Runs on ${machine}`)
     .child(svg(icon("server")).size(11).flex_none())
@@ -164,7 +164,7 @@ export function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { t
   const glyph = String(symbolPath).endsWith(".svg")
     ? svg(symbolPath).size(13).flex_none().text_color(color)
     : image(symbolPath).size(13).flex_none();
-  return h_flex().id(id).h(24).px(iconOnly ? 6 : 8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).font_semibold().cursor_pointer()
+  return h_flex().id(id).h(24).px(iconOnly ? 6 : 8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).font_medium().cursor_pointer()
     .bg(tint(color, "22")).border_1().border_dashed().border_color(tint(color, "77")).text_color(color)
     .hover((s) => s.bg(tint(color, "36")))
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
@@ -177,7 +177,7 @@ export function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { t
 
 /** The mode button at the left of the Panels softDock: Auto / Side / Modal. */
 export function modeButton(t, id, label, dialogNow, onClick, { tooltip = "", iconOnly = false } = {}) {
-  return h_flex().id(id).h(22).px(iconOnly ? 5 : 7).gap(4).flex_none().items_center().rounded(6).text_size(11).font_semibold().cursor_pointer()
+  return h_flex().id(id).h(22).px(iconOnly ? 5 : 7).gap(4).flex_none().items_center().rounded(6).text_size(11).font_medium().cursor_pointer()
     .bg(dialogNow ? tint(t.accent, "2b") : tint(t.foreground, "0f"))
     .text_color(dialogNow ? t.accent : t.muted)
     .hover((s) => s.bg(dialogNow ? tint(t.accent, "40") : t.hover))
@@ -217,7 +217,7 @@ export function divider(t, inner = false) {
 export function button(t, id, label, onClick, { primary = false, symbol, tooltip = "", iconOnly = false } = {}) {
   const bare = iconOnly && Boolean(symbol);
   const tip = tooltip || (bare ? label : "");
-  return h_flex().id(id).h(32).px(bare ? 9 : 14).gap(7).flex_none().max_w(200).items_center().rounded(9).text_size(12).font_semibold()
+  return h_flex().id(id).h(32).px(bare ? 9 : 14).gap(7).flex_none().max_w(200).items_center().rounded(9).text_size(12).font_medium()
     .when(Boolean(tip), (e) => e.tooltip(tip))
     .border_1().border_color(primary ? t.accent : t.border)
     .bg(primary ? tint(t.accent, "26") : tint(t.foreground, "0f"))

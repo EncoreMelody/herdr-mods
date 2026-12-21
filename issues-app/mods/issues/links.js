@@ -440,7 +440,7 @@ export function initials(name) {
   return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "").slice(0, 2)).toUpperCase();
 }
 export function avatar(name, t, size = 18) {
-  const base = div().size(size).flex_none().rounded_full().flex().items_center().justify_center().text_size(Math.round(size / 2)).font_semibold();
+  const base = div().size(size).flex_none().rounded_full().flex().items_center().justify_center().text_size(Math.round(size / 2)).font_medium();
   if (!name) return base.border_1().border_color(t.border);
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -523,7 +523,7 @@ export function button(t, id, label, onClick, { kind = "plain", icon: name = "",
   const primary = kind === "primary" && !disabled, link = kind === "link";
   const color = disabled ? t.dim : primary || link ? t.accent : t.muted;
   return h_flex().id(id).h(small ? 24 : 30).px(link ? 2 : small ? 9 : 14).gap(6).flex_none().items_center().rounded(small ? 6 : 8)
-    .text_size(small ? 11 : 12).font_semibold().text_color(color)
+    .text_size(small ? 11 : 12).font_medium().text_color(color)
     .when(!link, (e) => e.border_1().border_color(primary ? t.accent : t.border).bg(primary ? tint(t.accent, "26") : t.background))
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
     .when(!disabled, (e) => e.cursor_pointer().hover((s) => (link ? s.opacity(0.8) : s.bg(primary ? tint(t.accent, "40") : t.hover))).on_click((_e, cx) => onClick(cx)))
@@ -536,7 +536,7 @@ export function button(t, id, label, onClick, { kind = "plain", icon: name = "",
 export function programTile(t, program, size = 28) {
   const glyph = Math.round(size * 0.56);
   const drawn = !program?.icon
-    ? div().text_size(Math.round(size * 0.45)).font_semibold().text_color(t.foreground).child(String(program?.name ?? "?").slice(0, 1).toUpperCase())
+    ? div().text_size(Math.round(size * 0.45)).font_medium().text_color(t.foreground).child(String(program?.name ?? "?").slice(0, 1).toUpperCase())
     : program.tint ? svg(program.icon).size(glyph).text_color(program.color ?? "#ffffff") : image(program.icon).size(glyph);
   return h_flex().size(size).flex_none().rounded(Math.round(size * 0.28)).items_center().justify_center()
     .bg(program?.tile ?? t.raised).border_1().border_color(tint("#ffffff", "14"))
@@ -547,7 +547,7 @@ export function programTile(t, program, size = 28) {
 export function chip(t, id, label, on, onClick) {
   return h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(13).text_size(12).cursor_pointer()
     .border_1().border_color(on ? t.accent : t.border).bg(on ? tint(t.accent, "22") : t.background)
-    .text_color(on ? t.accent : t.muted).when(on, (e) => e.font_semibold())
+    .text_color(on ? t.accent : t.muted).when(on, (e) => e.font_medium())
     .hover((s) => s.bg(on ? tint(t.accent, "33") : t.hover)).on_click((_e, cx) => onClick(cx)).child(label);
 }
 
@@ -560,7 +560,7 @@ export function segmented(id, options, current, pick, t, withAll = true) {
       const on = current === value;
       return div().id(`${id}-${value ?? "all"}`).h_full().px(12).flex().items_center().text_size(12).cursor_pointer()
         .when(n > 0, (e) => e.border_l(1).border_color(t.border))
-        .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_semibold())
+        .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_medium())
         .hover((s) => s.bg(on ? tint(t.accent, "33") : t.hover))
         .on_click((_e, cx) => { pick(value, cx); cx.notify(); }).child(label);
     }));

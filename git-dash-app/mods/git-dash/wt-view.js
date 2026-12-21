@@ -276,7 +276,7 @@ export class WtTab {
       .on_click((_e, cx) => cx.stop_propagation())
       .child(main)
       .when(Boolean(res), (e) => e.child(v_flex().gap(2).p(8).rounded(8).bg(tint(res.ok ? t.ansi2 : t.ansi1, "14"))
-        .child(div().text_size(11).font_semibold().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
+        .child(div().text_size(11).font_medium().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
         .children(tail.map((line) => div().w_full().truncate().font_family(mono()).text_size(10).text_color(t.muted).child(line)))
         .when(!res.ok && Boolean(res.failed?.argv), (x) => x.child(h_flex().pt(4).child(
           smallButton(t, key("wt-retry"), this.s("retry"), (cx) => this.host.openTerminal({ path: res.failed.cwd }, "tab", cx, res.failed.argv),
@@ -292,7 +292,7 @@ export class WtTab {
       .child(h_flex().gap(8).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(color))
         .child(svg(icon("branch")).size(12).flex_none().text_color(t.ansi4))
-        .child(div().flex_shrink_1().min_w(0).truncate().font_family(mono()).text_size(12).font_semibold()
+        .child(div().flex_shrink_1().min_w(0).truncate().font_family(mono()).text_size(12).font_medium()
           .child(w.branch || this.s("detached")))
         .child(div().flex_1())
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸")))
@@ -305,7 +305,7 @@ export class WtTab {
   groupHeader(g, t, n) {
     return h_flex().h(30).flex_none().px(14).gap(8).items_center().bg(t.raised).border_b(1).border_color(t.border)
       .child(svg(icon("repos")).size(13).flex_none().text_color(t.accent))
-      .child(div().flex_shrink_1().min_w(0).truncate().text_size(12).font_semibold().child(g.name))
+      .child(div().flex_shrink_1().min_w(0).truncate().text_size(12).font_medium().child(g.name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(g.mainBranch ? `${g.mainBranch} · ${g.main}` : g.main))
       .child(pill(t, { label: String(n) }));
   }

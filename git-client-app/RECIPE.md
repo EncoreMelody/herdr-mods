@@ -68,7 +68,7 @@ Top to bottom, in a panel of any width (the side panel is 368 px):
 
 ## Watch out
 
-- Use only the normal weight and `font_bold()` (700), and bold only for titles and real highlights. `font_semibold()` and `font_medium()` can draw a slanted face: with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weights 500 and 600 resolve to an italic instance, while 400 and 700 stay upright.
+- Use the normal weight, `font_medium()` (500) for emphasis and `font_bold()` (700) only for titles and real highlights. Never `font_semibold()` (600): with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weight 600 can resolve to an italic instance.
 - `exec` has no input: a patch for `git apply` needs a file (here) or an argument of `sh -c` (another machine).
 - Build a hunk patch from the raw `git diff` output, never from the shown rows: they cut long lines and long diffs.
 - A combined diff (a conflict, `@@@`) has no hunks that `git apply` takes: show it, do not offer hunk actions.

@@ -13,7 +13,7 @@ A popup, 760 px wide, at the top of the window (56 px down), `popover` backgroun
 60 px tall, 16 px side padding, 12 px gap, 1 px bottom `border`.
 
 - At the left, a 34 px tile with radius 10. In the list view and the settings it is the `accent` color with a book icon (`repo.svg`, 18 px, `accent_foreground`). In the choices view it is the repository's letter tile (see below), with a back button (30 px, `back.svg`) before it.
-- A title (15 px, semibold) and a subtitle (11.5 px, `dim`): `Open a repository` and `61 repositories in 2 folders`; the repository name and its full path; `Settings` and `Repo Launcher`.
+- A title (15 px, medium) and a subtitle (11.5 px, `dim`): `Open a repository` and `61 repositories in 2 folders`; the repository name and its full path; `Settings` and `Repo Launcher`.
 - At the right of the list view: the **Reuse open space** switch (12 px label, then a 30×18 switch, `accent` when on, a white 14 px knob that slides in 140 ms), a 1 px divider, a Refresh button (`refresh.svg`; it turns while a search runs) and a Settings button (`settings.svg`).
 - At the right of the choices view: a star button. A favorite has the filled star in `#f5a524`.
 
@@ -24,36 +24,36 @@ A popup, 760 px wide, at the top of the window (56 px down), `popover` backgroun
    - **Section titles**, 30 px: an 11 px icon and the title in capitals (10.5 px, bold, `dim`), then the count. Without a query: **Favorites** (filled star, title in `#f5a524`), **Recent** (the 5 last opened that are not favorites), **Repositories** (all the others, A to Z, case-insensitive). With a query: one section **Results**, best match first.
    - **Repository rows**, 50 px, 8 px from the sides, radius 10, 10 px padding, 12 px gap:
      - A 32 px letter tile (radius 9, white bold letter). Its color is the color of the open space of the repository (the same `space.colors` as the Spaces sidebar), else a color from the repository name: `#22a99a`, `#e3814f`, `#5b8def`, `#8b7cf6`, `#3fae6a`, `#d9649a`.
-     - The name (13.5 px, semibold) with the matched letters in `accent` and bold. After it, when a space is open, the branch of that space (11 px, `dim`, `branch.svg`).
+     - The name (13.5 px, medium) with the matched letters in `accent` and bold. After it, when a space is open, the branch of that space (11 px, `dim`, `branch.svg`).
      - Below, the parent folder (11 px, `dim`), with `~` for the home folder and native slashes. Letters matched in the path are in `accent`.
      - The open-space pill, when the repository has an open space: 20 px, radius 10, the space name (at most 130 px) and ` +N` for more spaces. Working: a turning spinner in `working`. Blocked: a dot and text in `blocked`. Done: in `done`. Else a dot and text in the space color. The fill is the same color at 12% alpha.
      - A 28 px star button: outline star in `dim`, or the filled star in `#f5a524`.
      - The selected row has a 1 px `accent` border at 50% alpha, an `accent` fill at 11% alpha and a `↵` key cap at the end. A favorite row that is not selected has a `#f5a524` fill at 5% alpha.
-3. **Empty states** (300 px tall, centered): a 54 px circle in `accent` at 10% alpha with a 24 px icon, a 14 px semibold title and a 12 px `dim` line.
+3. **Empty states** (300 px tall, centered): a 54 px circle in `accent` at 10% alpha with a 24 px icon, a 14 px medium title and a 12 px `dim` line.
    - No root folder: `Add the folders that hold your repositories` and an **Add folder…** button (`accent` fill).
    - First search: a turning spinner and `Looking for repositories…`.
    - Nothing found: `No repositories found` and a **Refresh** button.
    - No match: `No repository matches “<query>”`.
-4. **Footer**, 38 px, `chrome` fill, 1 px top `border`: key caps (18 px, radius 5, `raised`, 10.5 px semibold) with their labels (11 px, `dim`): `↑ ↓ move`, `↵ choose`, `Ctrl+Enter terminal`, `Ctrl+S favorite`; at the right, `Scanned 3 min ago` or `Scanning…`.
+4. **Footer**, 38 px, `chrome` fill, 1 px top `border`: key caps (18 px, radius 5, `raised`, 10.5 px medium) with their labels (11 px, `dim`): `↑ ↓ move`, `↵ choose`, `Ctrl+Enter terminal`, `Ctrl+S favorite`; at the right, `Scanned 3 min ago` or `Scanning…`.
 
 ### Choices view
 
 ![Choices view](preview-choices.png)
 
-1. **Destination card**, 16 px from the sides, 12 px padding, radius 11. With an open space and reuse on, its fill and border are the space color at 8% and 25% alpha. It shows a `layers.svg` icon and one line: `Opens in the space <name> in a new tab.` (the name in semibold), `… in a split to the right.`, or `Terminal goes to the space <name>. An agent opens in a new tab there.`. Without a space: `Opens in a new space.` At the right, the Reuse switch. A second line, `Space:`, has a chip for **New space** (`plus.svg`) and for each target space (a dot in the space color, the name, `repo.svg` for a space of the repository); the picked chip has the space color at 16% fill and 60% border, and the chips wrap. When the target is a space, a third line: `Open as:` and a segmented control **New tab** / **Split right** / **Go to space** (30 px, `raised` track, the active choice on `background` with a small shadow).
-2. **Choices**, 52 px rows, same look as the repository rows: a 34 px program tile (the program's `tile` color and icon from `knownAgents()`; the terminal uses `icons/shell.svg` on `raised`), the name (13.5 px, semibold), and for an account a pill with `user.svg` and the account label (`default` in `accent`, others in `ansi5`). Below (11 px, `dim`): the account e-mail and the command with its extra arguments (`claude --dangerously-skip-permissions`). At the right, the key cap `1` to `9`.
+1. **Destination card**, 16 px from the sides, 12 px padding, radius 11. With an open space and reuse on, its fill and border are the space color at 8% and 25% alpha. It shows a `layers.svg` icon and one line: `Opens in the space <name> in a new tab.` (the name in medium), `… in a split to the right.`, or `Terminal goes to the space <name>. An agent opens in a new tab there.`. Without a space: `Opens in a new space.` At the right, the Reuse switch. A second line, `Space:`, has a chip for **New space** (`plus.svg`) and for each target space (a dot in the space color, the name, `repo.svg` for a space of the repository); the picked chip has the space color at 16% fill and 60% border, and the chips wrap. When the target is a space, a third line: `Open as:` and a segmented control **New tab** / **Split right** / **Go to space** (30 px, `raised` track, the active choice on `background` with a small shadow).
+2. **Choices**, 52 px rows, same look as the repository rows: a 34 px program tile (the program's `tile` color and icon from `knownAgents()`; the terminal uses `icons/shell.svg` on `raised`), the name (13.5 px, medium), and for an account a pill with `user.svg` and the account label (`default` in `accent`, others in `ansi5`). Below (11 px, `dim`): the account e-mail and the command with its extra arguments (`claude --dangerously-skip-permissions`). At the right, the key cap `1` to `9`.
    - Order: **Terminal**, then each installed agent in the order of `knownAgents()`. An agent with more than one account has one row per account (the default account first).
 3. **Footer**: `↑ ↓ move`, `↵ open`, `1–9 pick`, `Tab space`, `Ctrl+E reuse`; at the right `⌫ back` and `Esc close`.
 
 ### Settings view
 
-A body 560 px tall that scrolls, 16 px padding, 12 px between cards. Each card: `background` fill, 1 px `border`, radius 12, 14 px padding, a 13 px semibold title and an 11.5 px `dim` line.
+A body 560 px tall that scrolls, 16 px padding, 12 px between cards. Each card: `background` fill, 1 px `border`, radius 12, 14 px padding, a 13 px medium title and an 11.5 px `dim` line.
 
 1. **Repository folders**: one 40 px row per root folder (`folder.svg` in `accent`, or `blocked` when the folder is missing; the path; a pill `52 repos` or `not found`; a trash button). Below: **Add folder…** (primary), **Refresh**, and `Scanned …` at the right.
 2. **Open space**: the reuse switch, and `Open there as` with the same segmented control (at 50% opacity when reuse is off).
 3. **Shortcut**: a keyboard icon and the key caps of the current keys (`Ctrl+P`), or `No shortcut`. A **Change** button. While it waits, a pulsing `Press the new keys…` box and **Cancel**. When the keys run another action, a red card: `Ctrl+Shift+P runs “app.palette” now.` with **Cancel** and **Replace**. A note: the key goes to `keys.json` and a Ctrl+letter key stops reaching the programs in the terminals.
 4. **Agent arguments**: one row per installed agent: a 26 px tile, the name (110 px), and a 32 px field that shows the command in the terminal font, then the arguments field. Below: **Refresh agents** (`refresh.svg`; `Checking…` while it runs) and `Checked …` at the right. With no agent: `Looking for installed agents…` during a check, else `No installed agents found.`
-5. **Accounts**: one 44 px row per account: the agent tile, the label (semibold) and the e-mail (`muted`), the line `CLAUDE_CONFIG_DIR=~\.claude-work` (`dim`), and a pill `detected` or `added` (with a trash button). Below: **Add Claude Code account…** and **Add Codex account…**.
+5. **Accounts**: one 44 px row per account: the agent tile, the label (medium) and the e-mail (`muted`), the line `CLAUDE_CONFIG_DIR=~\.claude-work` (`dim`), and a pill `detected` or `added` (with a trash button). Below: **Add Claude Code account…** and **Add Codex account…**.
 6. Footer: `Changes are saved at once.` and `Esc close`.
 
 ### Status bar item

@@ -710,7 +710,7 @@ export class JiraChecklist {
       return box([
         div().text_size(fs.tiny).text_color(t.muted).child(`Move to ${f.tr.to} requires:`),
         ...f.fields.map((x) => v_flex().gap(4)
-          .child(div().text_size(fs.meta).font_semibold().child(x.name))
+          .child(div().text_size(fs.meta).font_medium().child(x.name))
           .child(x.kind === "choice"
             ? chooseList(t, {
                 id: `chk-mv-${x.id}`,
@@ -829,7 +829,7 @@ export class JiraChecklist {
     return v_flex().gap(2)
       .child(h_flex().gap(8).items_center().min_h(24).text_size(fs.meta)
         .child(icon(item.ok ? "check" : "alert", item.ok ? t.ansi2 : t.ansi3, 13))
-        .child(div().flex_none().font_semibold().text_color(item.ok ? t.muted : t.foreground).child(item.label))
+        .child(div().flex_none().font_medium().text_color(item.ok ? t.muted : t.foreground).child(item.label))
         .child(div().flex_1().min_w(0).truncate().text_color(item.ok ? t.dim : t.ansi3).child(item.detail))
         .children(actions))
       .when(showEditor, (e) => { const ed = this.renderInlineEditor(t); return ed ? e.child(ed) : e; });
@@ -855,7 +855,7 @@ export class JiraChecklist {
       .bg(this.loading ? t.surface : tint(accent, "0e"))
       .child(h_flex().gap(6).items_center()
         .child(icon(missing > 0 ? "alert" : "check", this.loading ? t.dim : accent, 13))
-        .child(div().font_semibold().text_size(fs.meta).text_color(t.foreground).child("Jira checklist"))
+        .child(div().font_medium().text_size(fs.meta).text_color(t.foreground).child("Jira checklist"))
         .child(div().flex_1().text_size(fs.tiny).text_color(t.dim).child(
           this.loading ? "Checking issue fields…"
             : missing > 0 ? `${missing} ${missing === 1 ? "item" : "items"} to review · optional`

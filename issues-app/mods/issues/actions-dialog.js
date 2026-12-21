@@ -269,7 +269,7 @@ export class ActionsConfigDialog extends View {
 
   fieldRow(t, label, ctrl, hintText = "") {
     return v_flex().gap(3)
-      .child(div().text_size(fs.tiny).font_semibold().text_color(t.muted).child(label))
+      .child(div().text_size(fs.tiny).font_medium().text_color(t.muted).child(label))
       .child(ctrl)
       .when(Boolean(hintText), (e) => e.child(div().text_size(fs.tiny - 1).text_color(t.dim).child(hintText)));
   }
@@ -299,7 +299,7 @@ export class ActionsConfigDialog extends View {
         const skillMissing = Boolean(a.skill && this.skills.size > 0 && !this.skills.has(a.skill.toLowerCase()));
         return v_flex().id(`cfg-act-${a.id}`).gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
           .child(h_flex().gap(6).items_center()
-            .child(div().font_semibold().child(a.name))
+            .child(div().font_medium().child(a.name))
             .child(div().px(6).py(1).rounded(4).bg(a._source === "repo" ? tint(t.accent, "1f") : t.raised).text_size(fs.tiny).text_color(a._source === "repo" ? t.accent : t.muted).child(a._source))
             .when(a._overridden, (e) => e.child(div().px(6).py(1).rounded(4).bg(tint(t.ansi3, "1f")).text_size(fs.tiny).text_color(t.ansi3).child("overridden")))
             .when(skillMissing, (e) => e.child(div().px(6).py(1).rounded(4).bg(tint(t.ansi1, "1f")).text_size(fs.tiny).text_color(t.ansi1).child(`skill missing: ${a.skill}`)))
@@ -344,7 +344,7 @@ export class ActionsConfigDialog extends View {
     const ph = [...new Set([...placeholdersOf("work"), "site", "project"])];
     return v_flex().gap(10)
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().font_semibold().child(f.originalId ? `Edit action · ${f.originalId}` : "New Issue Action"))
+        .child(div().flex_1().font_medium().child(f.originalId ? `Edit action · ${f.originalId}` : "New Issue Action"))
         .child(button(t, "act-ed-cancel", "Back", (cx) => { this.editingAction = null; this.error = ""; cx.notify(); }, { small: true }))
         .child(button(t, "act-ed-save", "Save action", (cx) => this.saveActionEditor(cx), { kind: "primary", small: true })))
       .child(h_flex().gap(10)
@@ -352,17 +352,17 @@ export class ActionsConfigDialog extends View {
         .child(div().w(180).child(this.fieldRow(t, "ID (optional)", this.inputBox(t, f.id)))))
       .child(this.fieldRow(t, "Description", this.inputBox(t, f.desc)))
       .child(h_flex().gap(12).items_center().flex_wrap()
-        .child(v_flex().gap(3).child(div().text_size(fs.tiny).font_semibold().text_color(t.muted).child("Execution mode"))
+        .child(v_flex().gap(3).child(div().text_size(fs.tiny).font_medium().text_color(t.muted).child("Execution mode"))
           .child(segmented("act-mode", [["background", "Background"], ["interactive", "Interactive"]], f.mode, (v, cx) => { f.mode = v; cx.notify(); }, t, false)))
         .child(div().flex_1().child(this.fieldRow(t, "Required local skill (optional)", this.inputBox(t, f.skill), "If set, hidden when this skill is not installed locally."))))
       .child(this.checkRow(t, "act-run-all", "Include in Run all", f.includeInRunAll, (cx) => { f.includeInRunAll = !f.includeInRunAll; cx.notify(); }))
       .child(v_flex().gap(4)
-        .child(div().text_size(fs.tiny).font_semibold().text_color(t.muted).child("Prompt template"))
+        .child(div().text_size(fs.tiny).font_medium().text_color(t.muted).child("Prompt template"))
         .child(stopPress(div().h(150).px(8).py(5).rounded(6).border_1().border_color(t.input).bg(t.background).font_family("Menlo").text_size(fs.meta))
           .child(Textarea.new(f.prompt)))
         .child(h_flex().gap(4).flex_wrap().children(ph.map((k) => chip(t, `act-ph-${k}`, `{${k}}`, false, (cx) => { f.prompt.replace(`{${k}}`); f.prompt.focus(); cx.notify(); })))))
       .child(v_flex().gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
-        .child(div().font_semibold().text_size(fs.meta).child("Environment Guards (leave empty for any)"))
+        .child(div().font_medium().text_size(fs.meta).child("Environment Guards (leave empty for any)"))
         .child(segmented("act-tracker", [["any", "Any tracker"], ["jira", "Jira only"], ["github", "GitHub only"]], f.tracker, (v, cx) => { f.tracker = v; cx.notify(); }, t, false))
         .child(h_flex().gap(8)
           .child(div().flex_1().child(this.fieldRow(t, "Sites", this.inputBox(t, f.sites))))
@@ -375,7 +375,7 @@ export class ActionsConfigDialog extends View {
           .child(this.checkRow(t, "act-req-all", "Require all target fields", f.requireAllFields, (cx) => { f.requireAllFields = !f.requireAllFields; cx.notify(); }))
           .child(this.checkRow(t, "act-hide-filled", "Hide when already filled", f.hideWhenFilled, (cx) => { f.hideWhenFilled = !f.hideWhenFilled; cx.notify(); }))))
       .child(v_flex().gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
-        .child(div().font_semibold().text_size(fs.meta).child("Agent Override (optional)"))
+        .child(div().font_medium().text_size(fs.meta).child("Agent Override (optional)"))
         .child(h_flex().gap(8)
           .child(div().flex_1().child(this.fieldRow(t, "Agent key", this.inputBox(t, f.agentKey))))
           .child(div().flex_1().child(this.fieldRow(t, "Model", this.inputBox(t, f.agentModel))))
@@ -392,7 +392,7 @@ export class ActionsConfigDialog extends View {
       const actionMap = new Map(this.merged.actions.map((a) => [a.id, a]));
       return v_flex().gap(10)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().font_semibold().child(f.originalId ? `Edit sequence · ${f.originalId}` : "New Sequence"))
+          .child(div().flex_1().font_medium().child(f.originalId ? `Edit sequence · ${f.originalId}` : "New Sequence"))
           .child(button(t, "seq-ed-cancel", "Back", (cx) => { this.editingSeq = null; this.error = ""; cx.notify(); }, { small: true }))
           .child(button(t, "seq-ed-save", "Save sequence", (cx) => this.saveSeqEditor(cx), { kind: "primary", small: true })))
         .child(h_flex().gap(10)
@@ -400,7 +400,7 @@ export class ActionsConfigDialog extends View {
           .child(div().w(180).child(this.fieldRow(t, "ID (optional)", this.inputBox(t, f.id)))))
         .child(this.fieldRow(t, "Description", this.inputBox(t, f.desc)))
         .child(v_flex().gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
-          .child(div().font_semibold().text_size(fs.meta).child("Ordered Steps"))
+          .child(div().font_medium().text_size(fs.meta).child("Ordered Steps"))
           .when(!f.steps.length, (e) => e.child(div().text_size(fs.tiny).text_color(t.dim).child("No steps yet. Add actions below.")))
           .children(f.steps.map((id, idx) => h_flex().id(`seq-step-${idx}`).gap(6).items_center().px(8).py(5).rounded(6).bg(t.background).border_1().border_color(t.border)
             .child(div().w(20).text_size(fs.tiny).text_color(t.dim).child(`${idx + 1}.`))
@@ -422,7 +422,7 @@ export class ActionsConfigDialog extends View {
         .child("No sequences yet. Click New sequence to chain actions (e.g. Refinement → Release Notes).")))
       .children(list.map((s) => v_flex().id(`cfg-seq-${s.id}`).gap(6).p(10).rounded(8).border_1().border_color(t.border).bg(t.surface)
         .child(h_flex().gap(6).items_center()
-          .child(div().font_semibold().child(s.name))
+          .child(div().font_medium().child(s.name))
           .child(div().px(6).py(1).rounded(4).bg(s._source === "repo" ? tint(t.accent, "1f") : t.raised).text_size(fs.tiny).text_color(s._source === "repo" ? t.accent : t.muted).child(s._source))
           .child(div().flex_1())
           .when(s._source === "personal", (e) => e
@@ -457,7 +457,7 @@ export class ActionsConfigDialog extends View {
     return v_flex().gap(12)
       .child(v_flex().gap(8).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().font_semibold().child("Default Agent for Issue Actions"))
+          .child(div().flex_1().font_medium().child("Default Agent for Issue Actions"))
           .child(button(t, "def-save", "Save defaults", (cx) => saveDef({}, cx), { kind: "primary", small: true })))
         .child(h_flex().gap(8).flex_wrap().children(readyAgents.map((a) => {
           const on = (def.key ?? "").toLowerCase() === String(a.key ?? a.name).toLowerCase();
@@ -478,12 +478,12 @@ export class ActionsConfigDialog extends View {
         .child(div().text_size(fs.tiny).text_color(t.dim).child("Needed if your Jira MCP tools ask for confirmation during non-interactive background runs.")))
       .child(h_flex().gap(8).items_center().p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
         .child(v_flex().flex_1().gap(2)
-          .child(div().font_semibold().child("Local Skills Cache"))
+          .child(div().font_medium().child("Local Skills Cache"))
           .child(div().text_size(fs.meta).text_color(t.muted).child(`${this.skills.size} local ${this.skills.size === 1 ? "skill" : "skills"} detected${this.space?.machine ? ` on ${this.space.machine}` : ""}.`)))
         .child(button(t, "rescan-skills", "Rescan skills", (cx) => this.loadAll(cx, true), { icon: "refresh", small: true })))
       .child(v_flex().gap(8).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().font_semibold().child("Repository Actions (.herdr/issue-actions.json)"))
+          .child(div().flex_1().font_medium().child("Repository Actions (.herdr/issue-actions.json)"))
           .when(Boolean(repo?.exists && !repo.error), (e) => e.child(repo.trusted
             ? button(t, "repo-revoke", "Revoke trust", (cx) => { revokeRepoTrust(repo.main); this.loadAll(cx); }, { small: true })
             : button(t, "repo-trust", "Approve & trust", (cx) => { trustRepoConfig(repo); this.loadAll(cx); notify({ title: "Repository actions trusted", level: "success", timeout: 2500 }); }, { kind: "primary", small: true }))))
@@ -507,7 +507,7 @@ export class ActionsConfigDialog extends View {
       })
       .child(v_flex().flex_none().gap(8).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().font_semibold().text_size(fs.title + 1).child("Issue Actions"))
+          .child(div().flex_1().font_medium().text_size(fs.title + 1).child("Issue Actions"))
           .child(iconButton(t, "cfg-close", "x", () => this.close(), { tooltip: "Close (Esc)" })))
         .child(segmented("act-cfg-tabs", [["actions", "Actions"], ["sequences", "Sequences"], ["defaults", "Defaults & Repo"]], this.tab, (v, cx) => {
           this.tab = v; this.editingAction = null; this.editingSeq = null; this.error = ""; cx.notify();
@@ -585,7 +585,7 @@ export class ActionLogDialog extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
       .child(h_flex().flex_none().gap(8).px(16).pt(14).pb(12).items_center().border_b_1().border_color(t.border)
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().font_semibold().text_size(fs.title + 1).child(r ? `${r.issueKey} · ${r.label}` : "Action Output"))
+          .child(div().font_medium().text_size(fs.title + 1).child(r ? `${r.issueKey} · ${r.label}` : "Action Output"))
           .when(Boolean(r?.reason), (e) => e.child(div().text_size(fs.meta).text_color(r.status === "needs_input" ? t.ansi3 : t.ansi1).child(r.reason))))
         .child(iconButton(t, "log-close", "x", () => this.close(), { tooltip: "Close (Esc)" })))
       .child(v_flex().id("act-log-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(8)

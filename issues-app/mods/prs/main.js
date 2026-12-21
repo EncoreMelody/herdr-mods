@@ -27,7 +27,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -593,7 +593,7 @@ export default class PullRequests extends View {
     const chevron = div().id(`${st.key}-toggle`).w(14).flex_none().cursor_pointer().text_color(t.dim).hover((x) => x.text_color(t.foreground))
       .on_click((_e, cx) => this.toggleStack(st, cx)).child(i.open ? "▾" : "▸");
     const pill = icon("stack", t.ansi4);
-    const name = div().flex_1().min_w(0).truncate().font_semibold().child(st.name);
+    const name = div().flex_1().min_w(0).truncate().font_medium().child(st.name);
     const base = (e) => e.id(i.key).flex_none().px(10).rounded(6).bg(t.surface);
     return base(h_flex()).h(fs.row).gap(8).items_center().child(chevron).child(pill).child(name).child(actions);
   }
@@ -658,7 +658,7 @@ export default class PullRequests extends View {
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
     }, t);
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-      .child(div().font_semibold().child(g.label)).child(div().child(g.count));
+      .child(div().font_medium().child(g.label)).child(div().child(g.count));
     const s = { t, two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, agents: agentSpaces(this.where?.repo?.main).prs };
     // A plain list, built once per render. A virtual list calls its row builder for every
     // frame drawn (hovering included), which made hovering lag; this one runs no script
@@ -734,7 +734,7 @@ export default class PullRequests extends View {
         // (the search field stops its own press and keeps it).
         .on_mouse_down("left", (_e, cx) => { try { this.handle.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
         .child(h_flex().gap(8).items_center()
-          .when(!dock, (e) => e.child(div().flex_none().font_semibold().child("Pull requests")))
+          .when(!dock, (e) => e.child(div().flex_none().font_medium().child("Pull requests")))
           .when(Boolean(this.where?.on), (e) => e.child(machineChip(t, this.where.on)))
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.prs.length ? `${this.where?.github ?? ""} · Refreshing…` : this.where?.github ?? ""))
           .when(wide, (e) => e.child(search.w(220)))

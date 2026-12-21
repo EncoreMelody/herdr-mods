@@ -220,7 +220,7 @@ export function renderNoteComposer({
       .flex()
       .items_center()
       .text_size(10)
-      .font_semibold()
+      .font_medium()
       .text_color(active ? t.foreground : t.muted)
       .hover((s) => s.border_color(t.accent))
       .on_click((_e, cx) => onChangeKind(id, cx))
@@ -237,7 +237,7 @@ export function renderNoteComposer({
     .gap(6)
     .child(
       h_flex().w_full().gap(6).items_center().justify_between()
-        .child(div().text_size(11).font_semibold().text_color(t.foreground).child("Ask / Queue for agent"))
+        .child(div().text_size(11).font_medium().text_color(t.foreground).child("Ask / Queue for agent"))
         .child(
           h_flex().gap(4).items_center()
             .child(kindBtn("change", "Change", noteKind === "change"))
@@ -280,7 +280,7 @@ export function renderNoteComposer({
             .flex()
             .items_center()
             .text_size(11)
-            .font_semibold()
+            .font_medium()
             .hover((s) => s.opacity(0.9))
             .on_click((_e, cx) => onAddToQueue(cx))
             .child("+ Add to queue"),
@@ -308,7 +308,7 @@ export function renderNoteComposer({
             div()
               .id("vr-open-q-inline")
               .text_size(10.5)
-              .font_semibold()
+              .font_medium()
               .text_color(t.accent)
               .hover((s) => s.underline())
               .on_click((_e, cx) => onOpenQueue(cx))
@@ -359,7 +359,7 @@ export function renderQueueOverlay({
         .child(
           h_flex().w_full().h(42).px(14).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
             .child(svg(`${ICONS}/sparkles.svg`).size(14).text_color(t.accent))
-            .child(div().text_size(13).font_semibold().text_color(t.foreground).child(`Agent Queue (${notes.length})`))
+            .child(div().text_size(13).font_medium().text_color(t.foreground).child(`Agent Queue (${notes.length})`))
             .child(div().flex_1())
             .when(notes.length > 0, (el) =>
               el.child(
@@ -379,7 +379,7 @@ export function renderQueueOverlay({
           v_flex().w_full().p(12).gap(8).bg(t.surface).border_b(1).border_color(t.border)
             .child(
               h_flex().w_full().items_center().justify_between()
-                .child(div().text_size(11).font_semibold().text_color(t.muted).child(
+                .child(div().text_size(11).font_medium().text_color(t.muted).child(
                   liveAgents.length === 0
                     ? "No active agent in this space — start a new session:"
                     : liveAgents.length === 1
@@ -417,7 +417,7 @@ export function renderQueueOverlay({
                       .on_click((_e, cx) => onSelectAgent(a.address, cx))
                       .child(div().size(7).rounded(4).bg(statusColor(a.status, t)).flex_none())
                       .when(Boolean(a.icon), (ic) => ic.child(a.tint ? svg(a.icon).size(13).text_color(t.foreground) : image(a.icon).size(13)))
-                      .child(div().text_size(11.5).font_semibold().text_color(t.foreground).child(a.app))
+                      .child(div().text_size(11.5).font_medium().text_color(t.foreground).child(a.app))
                       .child(div().text_size(11).text_color(t.muted).child(`· ${a.tabName}`))
                       .child(div().text_size(10).text_color(t.dim).child(`(${a.status})`));
                   }),
@@ -446,7 +446,7 @@ export function renderQueueOverlay({
                         .hover((s) => s.border_color(t.accent))
                         .on_click((_e, cx) => onSelectNewAgent(a.name, cx))
                         .when(Boolean(a.icon), (ic) => ic.child(a.tint ? svg(a.icon).size(13).text_color(t.foreground) : image(a.icon).size(13)))
-                        .child(div().text_size(11.5).font_semibold().text_color(t.foreground).child(a.name));
+                        .child(div().text_size(11.5).font_medium().text_color(t.foreground).child(a.name));
                     }),
                   ),
               )),
@@ -476,7 +476,7 @@ export function renderQueueOverlay({
                           .child(n.kind === "question" ? "Question" : "Change"),
                       )
                       .child(
-                        div().id(`vr-qj-${n.id}`).flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.accent)
+                        div().id(`vr-qj-${n.id}`).flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.accent)
                           .hover((s) => s.underline())
                           .on_click((_e, cx) => onJumpToNote(n, cx))
                           .child(`${i + 1}. ${n.label}`),
@@ -507,7 +507,7 @@ export function renderQueueOverlay({
               div().id("vr-q-send").h(28).px(14).rounded(4)
                 .bg(canSend ? t.accent : t.surface)
                 .text_color(canSend ? t.accent_foreground : t.dim)
-                .flex().items_center().text_size(11.5).font_semibold()
+                .flex().items_center().text_size(11.5).font_medium()
                 .when(canSend, (el) => el.hover((s) => s.opacity(0.9)).on_click((_e, cx) => onSendAll(activeAgent, newAgentDef, showNewPicker, cx)))
                 .child(
                   sending

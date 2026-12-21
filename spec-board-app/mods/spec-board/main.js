@@ -734,7 +734,7 @@ export default class SpecBoard extends View {
   chip(t, st, big = false) {
     const c = this.statusColor(t, st);
     return h_flex().h(big ? 22 : 20).px(big ? 9 : 7).gap(5).flex_none().items_center().rounded(11)
-      .bg(tint(c, "22")).text_color(c).text_size(big ? 12 : 11).font_semibold()
+      .bg(tint(c, "22")).text_color(c).text_size(big ? 12 : 11).font_medium()
       .child(div().size(6).rounded(3).bg(c).when(st === "active", (e) => e.loop("opacity", { from: 0.35, to: 1, period: 1200 })))
       .child(this.s(`st_${st}`));
   }
@@ -754,7 +754,7 @@ export default class SpecBoard extends View {
           .tooltip(this.s(`ph_${p}`));
       })))
       .when(labels, (e) => e.child(h_flex().w_full().gap(3).children(PHASES.map((p, i) => div().flex_1().min_w(0).truncate()
-        .text_size(10).text_color(i === cur && !done ? t.foreground : t.dim).when(i === cur && !done, (x) => x.font_semibold())
+        .text_size(10).text_color(i === cur && !done ? t.foreground : t.dim).when(i === cur && !done, (x) => x.font_medium())
         .child(this.s(`ph_${i === 0 && spec.checkpoint?.phase === "conceito" ? "conceito" : p}`))))));
   }
 
@@ -791,7 +791,7 @@ export default class SpecBoard extends View {
     const color = disabled ? t.dim : tone === "danger" ? t.ansi1 : tone === "primary" ? t.accent : t.foreground;
     const solid = tone === "primary" && !disabled;
     return h_flex().id(id).h(compact ? 26 : 30).px(compact ? 9 : 12).gap(6).flex_none().items_center().rounded(8)
-      .text_size(12).font_semibold()
+      .text_size(12).font_medium()
       .bg(solid ? t.solid ?? t.accent : tone === "danger" ? tint(t.ansi1, "1a") : t.raised)
       .text_color(solid ? t.solid_foreground ?? t.accent_foreground : color)
       .border_1().border_color(solid ? t.solid ?? t.accent : tone === "danger" ? tint(t.ansi1, "55") : t.border)
@@ -809,7 +809,7 @@ export default class SpecBoard extends View {
       .child(div().size(26).flex_none().flex().items_center().justify_center().rounded(7).bg(tint(t.accent, "22"))
         .child(svg(icon("specs")).size(15).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(13).font_semibold().child(this.s("title")))
+        .child(div().text_size(13).font_medium().child(this.s("title")))
         .when(Boolean(sub), (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(sub))))
       .child(this.iconBtn(t, "sb-new", "plus", this.s("newSpec"), (cx) => this.openNew(cx), { active: this.sheet?.kind === "new" }))
       .child(this.iconBtn(t, "sb-sort", "sort", this.s("sort"), (cx) => { this.sortOpen = !this.sortOpen; cx.notify(); }, { active: this.sortOpen }))
@@ -869,12 +869,12 @@ export default class SpecBoard extends View {
       .child(div().w(3).h_full().flex_none().bg(c))
       .child(v_flex().flex_1().min_w(0).px(10).py(9).gap(7)
         .child(h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(label))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(label))
           .when(!spec.where.main, (e) => e.child(this.wtBadge(t, spec))))
         .child(h_flex().gap(6).items_center()
           .child(this.chip(t, spec.status))
           .when(Boolean(this.phaseLabel(spec)), (e) => e.child(div().text_size(11).text_color(t.muted).truncate().child(this.phaseLabel(spec))))
-          .when(Boolean(hil), (e) => e.child(div().text_size(11).text_color(c).font_semibold().truncate().child(`· ${hil}`))))
+          .when(Boolean(hil), (e) => e.child(div().text_size(11).text_color(c).font_medium().truncate().child(`· ${hil}`))))
         .when(spec.status !== "new", (e) => e.child(this.stepper(t, spec)))
         .child(this.progress(t, spec)));
   }
@@ -884,7 +884,7 @@ export default class SpecBoard extends View {
     const total = row.specs.reduce((n, s) => n + s.total, 0);
     return h_flex().mx(12).mt(6).mb(6).gap(8).items_center()
       .child(svg(icon("folder")).size(12).flex_none().text_color(t.dim))
-      .child(div().text_size(11).font_semibold().text_color(t.muted).child(row.name))
+      .child(div().text_size(11).font_medium().text_color(t.muted).child(row.name))
       .child(div().text_size(10).text_color(t.dim).child(`${row.specs.length} · ${total ? Math.round((done / total) * 100) : 0}%`))
       .child(div().flex_1().h(1).bg(t.border));
   }
@@ -985,7 +985,7 @@ export default class SpecBoard extends View {
         .bg(tint(this.statusColor(t, spec.status), "14")).border_1().border_color(tint(this.statusColor(t, spec.status), "44"))
         .child(svg(icon("message")).size(13).mt(1).flex_none().text_color(this.statusColor(t, spec.status)))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .when(Boolean(hil), (x) => x.child(div().text_size(12).font_semibold().text_color(this.statusColor(t, spec.status)).child(hil)))
+          .when(Boolean(hil), (x) => x.child(div().text_size(12).font_medium().text_color(this.statusColor(t, spec.status)).child(hil)))
           .when(Boolean(next), (x) => x.child(div().text_size(12).text_color(t.foreground).child(next))))))
       .when(spec.others?.length > 0, (e) => e.child(div().text_size(11).text_color(t.dim)
         .child(this.s("alsoIn", { list: spec.others.map((o) => o.where.branch ?? o.where.path).join(", ") }))));
@@ -998,7 +998,7 @@ export default class SpecBoard extends View {
       .child(h_flex().gap(8).items_center()
         .when(narrow, (e) => e.child(this.iconBtn(t, "sb-back", "chevron-left", this.s("back"), (cx) => this.select(null, cx))))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().truncate().child(spec.slug))
+          .child(div().text_size(15).font_medium().truncate().child(spec.slug))
           .child(div().text_size(11).text_color(t.dim).truncate().child(`tasks/${spec.dir}`)))
         .when(!spec.where.main, (e) => e.child(this.wtBadge(t, spec)))
         .child(this.chip(t, spec.status, true)))
@@ -1011,7 +1011,7 @@ export default class SpecBoard extends View {
         const on = x.id === this.tab;
         return h_flex().id(`sb-tab-${x.id}`).h(34).px(8).gap(5).flex_none().items_center().cursor_pointer()
           .border_b_2().border_color(on ? t.accent : tint(t.background, "00"))
-          .text_size(12).text_color(on ? t.foreground : x.file === null ? t.dim : t.muted).when(on, (e) => e.font_semibold())
+          .text_size(12).text_color(on ? t.foreground : x.file === null ? t.dim : t.muted).when(on, (e) => e.font_medium())
           .hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.tab = x.id; this.doc = null; this.edit = null; cx.notify(); })
           .child(this.s(`t_${x.id}`))
@@ -1072,7 +1072,7 @@ export default class SpecBoard extends View {
       .rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => onToggle(cx))
       .child(svg(icon(expanded ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.muted))
-      .child(div().text_size(11).font_semibold().text_color(t.muted).child(label))
+      .child(div().text_size(11).font_medium().text_color(t.muted).child(label))
       .child(div().text_size(10).text_color(t.dim).child(String(count)))
       .child(div().flex_1().h(1).bg(t.border));
   }
@@ -1091,7 +1091,7 @@ export default class SpecBoard extends View {
     const pad = (n) => String(n).padStart(2, "0");
     const baseOf = (rel) => rel.split("/").pop() || rel;
     const lensLabel = (rel) => baseOf(rel).replace(/\.md$/i, "");
-    const statusBadge = (word, color) => div().h(18).px(7).rounded(9).flex().items_center().text_size(10).font_semibold()
+    const statusBadge = (word, color) => div().h(18).px(7).rounded(9).flex().items_center().text_size(10).font_medium()
       .bg(tint(color, "22")).text_color(color).child(word);
 
     const addSection = (prefix, label, count) => {
@@ -1197,7 +1197,7 @@ export default class SpecBoard extends View {
         .child(this.iconBtn(t, "sb-doc-find", "search", this.s("findInDoc"), (cx) => (this.docSearchOpen ? this.closeDocSearch(cx) : this.openDocSearch(cx)), { active: this.docSearchOpen }))
         .child(this.btn(t, "sb-edit", this.s("edit"), (cx) => this.startEdit(path, cx), { compact: true, symbol: "pencil" })))
       .when(editing, (e) => e
-        .child(h_flex().id("sb-wrap").h(26).px(9).flex_none().items_center().rounded(8).text_size(12).font_semibold()
+        .child(h_flex().id("sb-wrap").h(26).px(9).flex_none().items_center().rounded(8).text_size(12).font_medium()
           .bg(t.raised).border_1().border_color(this.softWrap !== false ? t.accent : t.border)
           .text_color(this.softWrap !== false ? t.accent : t.muted)
           .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { cx.stop_propagation(); this.toggleWrap(cx); })
@@ -1256,7 +1256,7 @@ export default class SpecBoard extends View {
   sheetView(t) {
     const sh = this.sheet;
     const box = v_flex().id("sb-sheet").flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(12);
-    const title = (s) => div().text_size(15).font_semibold().child(s);
+    const title = (s) => div().text_size(15).font_medium().child(s);
     const hint = (s, color = t.muted) => div().text_size(12).text_color(color).child(s);
     const field = (child, id) => h_flex().id(id).px(10).py(6).rounded(9).bg(t.raised).border_1().border_color(t.border)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_key_down(this.fieldKey()).child(child);
@@ -1285,11 +1285,11 @@ export default class SpecBoard extends View {
       return box.child(title(this.s("wtTitle")))
         .child(hint(sh.spec ? sh.spec.slug : sh.request))
         .child(v_flex().gap(4)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child(this.s("branch")))
+          .child(div().text_size(11).font_medium().text_color(t.muted).child(this.s("branch")))
           .child(field(Input.new(sh.state).w_full().h(22).text_size(13), "sb-wt-branch"))
           .child(hint(this.s("wtWhere", { path: native(where) }), t.dim)))
         .when(Boolean(sh.picker), (e) => e.child(v_flex().gap(5)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child("Base"))
+          .child(div().text_size(11).font_medium().text_color(t.muted).child("Base"))
           .child(sh.picker.render(t, branch, sh.busy))))
         .when(sh.commit === "checking", (e) => e.child(hint(this.s("checking"), t.dim)))
         .when(Boolean(needCopy), (e) => e.child(v_flex().gap(8).p(10).rounded(9).bg(tint(t.blocked, "14")).border_1().border_color(tint(t.blocked, "55"))

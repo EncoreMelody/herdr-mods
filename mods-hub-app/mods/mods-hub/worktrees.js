@@ -49,7 +49,7 @@ export function renderWorktrees(t, view) {
         .child(h_flex().id(`mh-wt-head-${j.id}`).gap(8).items_center().cursor_pointer()
           .on_click((_e, cx) => { view.openJob = open ? null : j.id; cx.notify(); })
           .child(div().size(8).flex_none().rounded(4).bg(color(j.state)))
-          .child(div().min_w(0).truncate().font_semibold().child(`${j.kind === "remove" ? "Remove · " : ""}${j.branch ?? j.path ?? "?"}`))
+          .child(div().min_w(0).truncate().font_medium().child(`${j.kind === "remove" ? "Remove · " : ""}${j.branch ?? j.path ?? "?"}`))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(j.repo ?? ""))
           .child(div().flex_none().text_size(11.5).text_color(color(j.state)).child(STATE_TEXT[j.state] ?? j.state))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(j.at))))

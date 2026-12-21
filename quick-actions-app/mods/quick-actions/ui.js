@@ -82,7 +82,7 @@ export function segmented(t, id, options, value, pick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${i}`).h(26).px(11).items_center().rounded(6).cursor_pointer().text_size(12)
         .bg(on ? t.raised : t.background).text_color(on ? t.foreground : t.muted)
-        .when(on, (el) => el.font_semibold().border_1().border_color(t.input).shadow_sm())
+        .when(on, (el) => el.font_medium().border_1().border_color(t.input).shadow_sm())
         .hover((st) => st.text_color(t.foreground))
         .when(Boolean(o.tip), (el) => el.tooltip(o.tip))
         .on_click((_e, cx) => pick(o.value, cx))

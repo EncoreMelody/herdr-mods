@@ -173,7 +173,7 @@ export default class PowerModsCore extends View {
         .tooltip(dueTip)
         .on_click(() => focusNextDue())
         .child(svg(CLOCK_ICON).size(11.5).loop("opacity", { from: 0.45, to: 1, period: 1000 }))
-        .child(div().font_semibold().child(String(due.length)))))
+        .child(div().font_medium().child(String(due.length)))))
       .child(h_flex().id("pmc-open").h(20).px(6).gap(5).items_center().rounded(5).cursor_pointer()
         .text_color(color)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -181,7 +181,7 @@ export default class PowerModsCore extends View {
         .on_click(() => openWorktrees())
         .child(svg(ICON).size(12))
         .child(div().child("ModsCore"))
-        .when(totalRunning > 0, (e) => e.child(div().font_semibold().child(String(totalRunning)))));
+        .when(totalRunning > 0, (e) => e.child(div().font_medium().child(String(totalRunning)))));
   }
 
   trustView(t) {
@@ -196,7 +196,7 @@ export default class PowerModsCore extends View {
     return root
       .child(v_flex().flex_none().gap(3).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
         .child(h_flex().gap(10).items_center()
-          .child(div().flex_1().min_w(0).font_semibold().text_size(14).child("Run the setup commands of this repository?"))
+          .child(div().flex_1().min_w(0).font_medium().text_size(14).child("Run the setup commands of this repository?"))
           .child(this.closeButton(t, "pmc-trust-close", "Close: skip them", () => this.answer(false))))
         .child(div().text_size(11.5).text_color(t.muted).child(`${info.repo}${info.on ? ` on ${info.on}` : ""} · .herdr/worktree.json`)))
       .child(v_flex().id("pmc-trust-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(10)
@@ -217,7 +217,7 @@ export default class PowerModsCore extends View {
       .child(h_flex().flex_none().gap(10).px(16).pt(14).pb(10).items_center().border_b_1().border_color(t.border)
         .child(div().text_color(t.accent).child(svg(ICON).size(16)))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().font_semibold().text_size(14).child("PowerMods Core"))
+          .child(div().font_medium().text_size(14).child("PowerMods Core"))
           .child(div().text_size(11.5).text_color(t.muted).child("The setup of every new worktree. The last worktrees are in PowerMods → Worktrees.")))
         .child(this.closeButton(t, "pmc-close-x", "Close", () => this.closeDialog())))
       .child(this.setupView(t));
@@ -226,19 +226,19 @@ export default class PowerModsCore extends View {
   setupView(t) {
     return v_flex().id("pmc-setup").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12)
       .child(v_flex().gap(4)
-        .child(div().font_semibold().child("Folders"))
+        .child(div().font_medium().child("Folders"))
         .child(div().text_size(11.5).text_color(t.muted).child(`Worktrees: ${rootSetting()}/<repository>/<branch>`))
         .child(div().text_size(11.5).text_color(t.muted).child(`Files for every worktree (this computer): ${filesSetting()}`))
         .child(div().text_size(11.5).text_color(t.dim).child("Change them in the Settings tab of PowerMods (section powermods-core).")))
       .child(v_flex().gap(4)
-        .child(div().font_semibold().child("Commands for every new worktree"))
+        .child(div().font_medium().child("Commands for every new worktree"))
         .child(div().text_size(11.5).text_color(t.dim).child("1 command for each line. They run in a \"setup\" tab of the new space (PowerShell on Windows, sh elsewhere), before the commands of the repository's .herdr/worktree.json. A line that starts with # is a comment."))
         .child(div().h(170).px(8).py(5).rounded(6).border_1().border_color(t.input).bg(t.background).font_family("Menlo").text_size(11.5).child(Textarea.new(this.commands)))
         .child(h_flex().gap(8).items_center()
           .child(this.button(t, "pmc-save", this.dirty ? "Save" : "Saved", (cx) => this.saveCommands(cx), this.dirty))
           .when(this.dirty, (e) => e.child(div().text_size(11.5).text_color(t.ansi3).child("Not saved")))))
       .child(v_flex().gap(4)
-        .child(div().font_semibold().child("The setup of a repository"))
+        .child(div().font_medium().child("The setup of a repository"))
         .child(div().text_size(11.5).text_color(t.muted).font_family("Menlo").child('.herdr/worktree.json: { "copy": [".env"], "run": ["npm install"], "runWindows": ["npm install"] }'))
         .child(div().text_size(11.5).text_color(t.dim).child("copy: git-ignored files of the main checkout (globs; .worktreeinclude works too). run: its commands; the core asks you before they run, and again when the file changes.")));
   }

@@ -74,7 +74,7 @@ export function pill(t, label, { color = null, symbol = null, spin = false, dot 
 /** A key cap, such as `↵` or `Ctrl+S`. */
 export function kbd(t, label) {
   return h_flex().h(18).min_w(18).px(5).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.raised).border_1().border_color(t.border).text_size(10.5).font_semibold().text_color(t.muted)
+    .bg(t.raised).border_1().border_color(t.border).text_size(10.5).font_medium().text_color(t.muted)
     .child(label);
 }
 
@@ -115,7 +115,7 @@ export function iconButton(t, id, name, onClick, { tooltip = "", active = false,
 /** A text button. `primary` fills it with the accent color. */
 export function button(t, id, label, onClick, { primary = false, symbol = null, danger = false } = {}) {
   const fg = primary ? (t.accent_foreground ?? "#ffffff") : danger ? t.blocked : t.foreground;
-  return h_flex().id(id).h(30).px(12).gap(7).flex_none().items_center().rounded(8).text_size(12).font_semibold()
+  return h_flex().id(id).h(30).px(12).gap(7).flex_none().items_center().rounded(8).text_size(12).font_medium()
     .cursor_pointer()
     .bg(primary ? t.accent : t.raised)
     .border_1().border_color(primary ? t.accent : t.border)
@@ -138,7 +138,7 @@ export function segmented(t, id, options, value, onPick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${o.value}`).h_full().px(10).gap(6).items_center().rounded(6).text_size(11.5)
         .cursor_pointer()
-        .when(on, (e) => e.bg(t.background).shadow_sm().text_color(t.foreground).font_semibold())
+        .when(on, (e) => e.bg(t.background).shadow_sm().text_color(t.foreground).font_medium())
         .when(!on, (e) => e.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
         .on_click((_e, cx) => onPick(o.value, cx))
         .when(Boolean(o.symbol), (e) => e.child(svg(icon(o.symbol)).size(12)))
@@ -152,7 +152,7 @@ export function segmented(t, id, options, value, onPick) {
  */
 export function highlighted(text, indices, { color, hit, size = 13, bold = false }) {
   const parts = segments(text, indices);
-  return h_flex().min_w(0).overflow_hidden().text_size(size).text_color(color).when(bold, (e) => e.font_semibold())
+  return h_flex().min_w(0).overflow_hidden().text_size(size).text_color(color).when(bold, (e) => e.font_medium())
     .children(parts.map((p) => {
       const el = div().flex_none().child(p.text);
       return p.hit ? el.text_color(hit).font_bold() : el;

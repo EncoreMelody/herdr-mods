@@ -64,7 +64,7 @@ function row(v, t, a, i, selected) {
     .when(a.confirm || (a.source === "inline" && asksOf(a.script).length > 0), (el) => el.child(meta(t, "check", "asks first")))
     .when(Boolean(a.filter.trim()), (el) => el.child(meta(t, "filter", filterParts(a.filter).join(", "), ok ? "Runs only here" : "Not for this terminal")))
     .children(shortcuts.map((s) => div().h(20).px(7).flex().items_center().rounded(5)
-      .bg(t.raised).border_1().border_color(t.input).font_family(U.mono()).text_size(10.5).font_semibold().text_color(t.foreground)
+      .bg(t.raised).border_1().border_color(t.input).font_family(U.mono()).text_size(10.5).font_medium().text_color(t.foreground)
       .child(s.label)))
     .children([jobChip(v, t, a, i, "run"), jobChip(v, t, a, i, "write")].filter(Boolean));
   // While the action runs in the background, the button shows its output (Stop is there).
@@ -95,7 +95,7 @@ function row(v, t, a, i, selected) {
     .on_click((_e, cx) => { v.selected = i; v.keepKeys(); cx.notify(); })
     .child(tile)
     .child(v_flex().flex_1().min_w(0).gap(5)
-      .child(div().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(a.name || "(no name)"))
+      .child(div().min_w(0).truncate().text_size(13.5).font_medium().text_color(t.foreground).child(a.name || "(no name)"))
       .child(metas))
     .child(actions);
 }
@@ -106,7 +106,7 @@ function empty(v, t) {
     .child(div().size(56).rounded(16).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
       .child(svg(U.icon("actions")).size(26).text_color(t.accent)))
     .child(v_flex().items_center().gap(4)
-      .child(div().text_size(15).font_semibold().child("No actions yet"))
+      .child(div().text_size(15).font_medium().child("No actions yet"))
       .child(div().text_size(12).text_color(t.dim).child("Run a script in the terminal of the space with 1 click or 1 key.")))
     .child(h_flex().gap(6).flex_wrap().justify_center()
       .child(idea("Sync the repository"))
@@ -133,7 +133,7 @@ export function listView(v, t, notice) {
     .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
       .child(svg(U.icon("actions")).size(16).text_color(t.accent)))
     .child(v_flex().flex_1().min_w(0).gap(1)
-      .child(div().text_size(15).font_semibold().child("Quick Actions"))
+      .child(div().text_size(15).font_medium().child("Quick Actions"))
       .child(div().text_size(11.5).text_color(t.dim).truncate().child(targetText(v))))
     .child(U.button(t, "qa-new", "New", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" }))
     .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t)));

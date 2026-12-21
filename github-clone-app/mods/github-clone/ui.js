@@ -46,7 +46,7 @@ export function pill(t, label, { color = null, symbol = null, spin = false, max 
 /** A key cap, such as `↵` or `Ctrl+M`. */
 export function kbd(t, label) {
   return h_flex().h(18).min_w(18).px(5).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.raised).border_1().border_color(t.border).text_size(10.5).font_semibold().text_color(t.muted)
+    .bg(t.raised).border_1().border_color(t.border).text_size(10.5).font_medium().text_color(t.muted)
     .child(label);
 }
 
@@ -86,7 +86,7 @@ export function iconButton(t, id, name, onClick, { tooltip = "", spin = false, c
 /** A text button. `primary` fills it with the accent color. `disabled` draws it dim and ignores clicks. */
 export function button(t, id, label, onClick, { primary = false, symbol = null, disabled = false, spin = false } = {}) {
   const fg = primary ? (t.accent_foreground ?? "#ffffff") : t.foreground;
-  return h_flex().id(id).h(30).px(12).gap(7).flex_none().items_center().rounded(8).text_size(12).font_semibold()
+  return h_flex().id(id).h(30).px(12).gap(7).flex_none().items_center().rounded(8).text_size(12).font_medium()
     .bg(primary ? t.accent : t.raised)
     .border_1().border_color(primary ? t.accent : t.border)
     .text_color(fg)
@@ -111,7 +111,7 @@ export function segmented(t, id, options, value, onPick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${o.value || "local"}`).h_full().px(9).gap(5).items_center().rounded(5).text_size(11.5)
         .when(Boolean(o.tooltip), (e) => e.tooltip(o.tooltip))
-        .when(on, (e) => e.bg(t.background).shadow_sm().text_color(t.foreground).font_semibold())
+        .when(on, (e) => e.bg(t.background).shadow_sm().text_color(t.foreground).font_medium())
         .when(!on && !o.disabled, (e) => e.cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground)))
         .when(!on && Boolean(o.disabled), (e) => e.text_color(tint(t.dim, "88")))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -133,14 +133,14 @@ export function chip(t, id, label, on, onClick, { count = null, symbol = null, w
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => onClick(cx))
     .when(Boolean(symbol), (e) => e.child(svg(icon(symbol)).size(11).flex_none()))
-    .child(div().max_w(150).truncate().when(on, (e) => e.font_semibold()).child(label))
+    .child(div().max_w(150).truncate().when(on, (e) => e.font_medium()).child(label))
     .when(count != null, (e) => e.child(div().text_size(10.5).text_color(t.dim).child(String(count))));
 }
 
 /** Text with the characters at `indices` drawn in `hit` and bold. */
 export function highlighted(text, indices, { color, hit, size = 13, bold = false }) {
   const parts = segments(text, indices);
-  return h_flex().flex_none().overflow_hidden().text_size(size).text_color(color).when(bold, (e) => e.font_semibold())
+  return h_flex().flex_none().overflow_hidden().text_size(size).text_color(color).when(bold, (e) => e.font_medium())
     .children(parts.map((p) => {
       const el = div().flex_none().child(p.text);
       return p.hit ? el.text_color(hit).font_bold() : el;
@@ -163,7 +163,7 @@ export function ago(time) {
 export function card(t, title, detail, body) {
   return v_flex().gap(10).p(14).flex_none().rounded(12).bg(t.background).border_1().border_color(t.border)
     .child(v_flex().gap(2)
-      .child(div().text_size(13).font_semibold().child(title))
+      .child(div().text_size(13).font_medium().child(title))
       .when(Boolean(detail), (e) => e.child(div().text_size(11.5).text_color(t.dim).child(detail))))
     .child(body);
 }

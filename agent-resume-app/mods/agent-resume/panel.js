@@ -128,7 +128,7 @@ export class Panel {
       .child(
         h_flex().gap(8).items_center()
           .child(div().size(8).rounded(4).bg(config().enabled ? t.ansi2 : t.dim))
-          .child(div().font_semibold().text_size(13.5).child("Agent Resume")),
+          .child(div().font_medium().text_size(13.5).child("Agent Resume")),
       )
       // The × only in a popup or a dialog: a side panel has nothing to close.
       .when(Boolean(props()?.overlay), (e) => e.child(
@@ -149,7 +149,7 @@ export class Panel {
       .items_center()
       .justify_between()
       .cursor_pointer()
-      .text_size(11).font_semibold().text_color(t.muted)
+      .text_size(11).font_medium().text_color(t.muted)
       .hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { this.settingsOpen = !this.settingsOpen; cx.notify(); })
       .child("SETTINGS")
@@ -157,7 +157,7 @@ export class Panel {
   }
 
   section(t, title) {
-    return div().w_full().flex_none().px(14).pt(12).pb(6).text_size(11).font_semibold().text_color(t.muted).child(title.toUpperCase());
+    return div().w_full().flex_none().px(14).pt(12).pb(6).text_size(11).font_medium().text_color(t.muted).child(title.toUpperCase());
   }
 
   settingRow(t, title, hint, control) {
@@ -217,7 +217,7 @@ export class Panel {
         v_flex().flex_1().min_w_0().gap(2).overflow_hidden()
           .child(h_flex().gap(6).items_center()
             .child(div().flex_none().size(7).rounded(4).bg(color))
-            .child(div().truncate().font_semibold().child(l.where ?? address)))
+            .child(div().truncate().font_medium().child(l.where ?? address)))
           .child(div().truncate().text_size(11.5).text_color(t.muted).child(`${agent} · ${address}`))
           .child(div().truncate().text_size(11.5).text_color(t.dim).child(`${sid}${flags}`))
           .child(div().text_size(11.5).text_color(color).child(STATE_TEXT[state]))

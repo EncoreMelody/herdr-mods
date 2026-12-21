@@ -59,7 +59,7 @@ export function outputView(v, t) {
     .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(st.color, "1f"))
       .child(st.spin ? svg(U.icon(st.icon)).size(15).spin(900).text_color(st.color) : svg(U.icon(st.icon)).size(15).text_color(st.color)))
     .child(v_flex().flex_1().min_w(0).gap(1)
-      .child(div().text_size(15).font_semibold().truncate().child(title))
+      .child(div().text_size(15).font_medium().truncate().child(title))
       .child(div().text_size(11.5).text_color(t.dim).truncate().child([where, st.text].filter(Boolean).join(" · "))))
     .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t)));
 

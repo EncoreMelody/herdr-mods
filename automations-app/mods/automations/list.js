@@ -49,7 +49,7 @@ function stat(t, label, value, color, iconName) {
     .child(div().size(30).flex_none().rounded(8).flex().items_center().justify_center().bg(U.tint(color, "1f"))
       .child(svg(U.icon(iconName)).size(15).text_color(color)))
     .child(v_flex().min_w(0).gap(1)
-      .child(div().text_size(15).font_semibold().text_color(t.foreground).truncate().child(String(value)))
+      .child(div().text_size(15).font_medium().text_color(t.foreground).truncate().child(String(value)))
       .child(div().text_size(11).text_color(t.dim).truncate().child(label)));
 }
 
@@ -82,7 +82,7 @@ function card(v, t, a, i, running) {
     .child(active ? svg(U.icon("spinner")).size(18).text_color(color).spin(900) : svg(U.icon(TRIGGER_ICON[a.trigger.type] ?? "zap")).size(18).text_color(color));
 
   const title = h_flex().gap(8).items_center().min_w(0)
-    .child(div().min_w(0).truncate().text_size(13.5).font_semibold().text_color(a.enabled ? t.foreground : t.muted).child(a.name || "(no name)"))
+    .child(div().min_w(0).truncate().text_size(13.5).font_medium().text_color(a.enabled ? t.foreground : t.muted).child(a.name || "(no name)"))
     .when(Boolean(status), (el) => el.child(U.pill(t, status)))
     .when(!a.enabled, (el) => el.child(div().flex_none().px(7).h(18).flex().items_center().rounded(9).bg(t.raised).text_size(10.5).text_color(t.dim).child("off")));
 
@@ -134,7 +134,7 @@ function empty(v, t) {
     .child(div().size(56).rounded(16).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
       .child(svg(U.icon("zap")).size(26).text_color(t.accent)))
     .child(v_flex().items_center().gap(4)
-      .child(div().text_size(15).font_semibold().child("No automations yet"))
+      .child(div().text_size(15).font_medium().child("No automations yet"))
       .child(div().text_size(12).text_color(t.dim).child("Run an agent with a prompt in a folder when a trigger fires.")))
     .child(h_flex().gap(6).flex_wrap().justify_center()
       .child(idea("Review new commits every morning"))
@@ -154,7 +154,7 @@ export function listView(v, t, notice) {
     .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
       .child(svg(U.icon("zap")).size(16).text_color(t.accent)))
     .child(v_flex().flex_1().min_w(0).gap(1)
-      .child(div().text_size(15).font_semibold().child("Automations"))
+      .child(div().text_size(15).font_medium().child("Automations"))
       .child(div().text_size(11.5).text_color(t.dim).child(v.defs.length ? `${v.defs.length} automation${v.defs.length === 1 ? "" : "s"}, ${enabled} on` : "Agents on schedules and events")))
     .child(U.button(t, "au-new", "New", (cx) => v.edit(cx, null), { kind: "primary", iconName: "plus" }))
     .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t)));

@@ -93,7 +93,7 @@ export default class FilesMenu extends View {
     const it = this.step, button = (id, label, color, fn) => div().id(id).px(10).py(4).rounded(6).cursor_pointer().text_size(12)
       .text_color(color).hover(s => s.bg(t.hover)).on_click((_e, cx) => fn(cx)).child(label);
     return v_flex().gap(8).p(6)
-      .child(div().text_size(12).font_semibold().text_color(t.foreground).child(it.ask?.title ?? it.confirm.title))
+      .child(div().text_size(12).font_medium().text_color(t.foreground).child(it.ask?.title ?? it.confirm.title))
       .when(Boolean(it.ask), el => el
         .child(div().id("files-menu-field").h(30).px(8).flex().items_center().rounded(7).border_1().border_color(this.problem ? t.ansi1 : t.accent)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

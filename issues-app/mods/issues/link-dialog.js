@@ -268,7 +268,7 @@ export class LinkDialog extends View {
     const chip = (id, text, on, onClick) => kitChip(t, id, text, on, onClick);
     const seg = (id, options, current, pick) => segmented(id, options, current, pick, t, false);
     const section = (n, title, right, body, dim) => v_flex().rounded(8).border_1().border_color(t.border).when(Boolean(dim), (e) => e.opacity(0.55))
-      .child(h_flex().gap(8).items_center().px(12).py(8).border_b_1().border_color(t.border).text_size(fs.meta).font_semibold()
+      .child(h_flex().gap(8).items_center().px(12).py(8).border_b_1().border_color(t.border).text_size(fs.meta).font_medium()
         .child(div().size(18).flex_none().rounded_full().bg(t.selected).flex().items_center().justify_center().text_size(fs.tiny - 1).text_color(t.muted).child(String(n)))
         .child(div().flex_1().child(title)).when(Boolean(right), (e) => e.child(right)))
       .child(v_flex().gap(8).px(12).py(10).child(body));
@@ -290,7 +290,7 @@ export class LinkDialog extends View {
 
     const jiraStatus = !site ? null
       : a.state === "checking" ? status(t.dim, t.surface, "Checking the sign-in…")
-      : signedIn ? status(t.ansi2, t.ansi2 + "1a", h_flex().gap(4).child("Connected to").child(div().font_semibold().child(site)).child(`as ${a.who}`),
+      : signedIn ? status(t.ansi2, t.ansi2 + "1a", h_flex().gap(4).child("Connected to").child(div().font_medium().child(site)).child(`as ${a.who}`),
         h_flex().gap(6).items_center().child(hint(a.from, t.ansi2)).child(button("change", this.showForm ? "Hide" : "Change", "link", (cx) => { this.showForm = !this.showForm; cx.notify(); })))
       : a.state === "refused" ? status(t.ansi1, t.ansi1 + "14", `Jira doesn't accept the sign-in from ${a.from ?? "the credential store or environment"}: connect again with a classic token.`)
       : a.state === "error" ? status(t.ansi1, t.ansi1 + "14", a.message)
@@ -314,9 +314,9 @@ export class LinkDialog extends View {
         if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.save(cx); cx.stop_propagation(); }
       })
       .child(v_flex().flex_none().gap(3).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
-        .child(div().font_semibold().text_size(fs.title + 1).child("Link space"))
+        .child(div().font_medium().text_size(fs.title + 1).child("Link space"))
         .child(h_flex().gap(4).text_size(fs.meta).text_color(t.muted).min_w(0)
-          .child(div().font_semibold().text_color(t.foreground).child(this.space?.name ?? "?"))
+          .child(div().font_medium().text_color(t.foreground).child(this.space?.name ?? "?"))
           .child(div().min_w(0).truncate().child("and its worktrees: where its pull requests and issues come from."))))
       .child(v_flex().id("space-link-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12)
         .child(section(1, "GitHub repository", null, v_flex().gap(4)

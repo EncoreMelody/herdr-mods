@@ -911,7 +911,7 @@ export default class RepoLauncher extends View {
     return h_flex().h(60).flex_none().px(16).gap(12).items_center().border_b(1).border_color(t.border)
       .child(leading)
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(15).font_semibold().truncate().child(title))
+        .child(div().text_size(15).font_medium().truncate().child(title))
         .when(Boolean(subtitle), (e) => e.child(div().text_size(11.5).text_color(t.dim).truncate().child(subtitle))))
       .children(trailing)
       .when(Boolean(props()?.overlay), (e) => e.child(iconButton(t, "rl-close", "close", () => this.close(), { tooltip: "Close", size: 26 })));
@@ -1057,7 +1057,7 @@ export default class RepoLauncher extends View {
         .child(symbol
           ? svg(icon(symbol)).size(24).text_color(t.accent)
           : svg(icon("spinner")).size(24).text_color(t.accent).spin(900)))
-      .child(div().mt(4).text_size(14).font_semibold().child(title))
+      .child(div().mt(4).text_size(14).font_medium().child(title))
       .when(Boolean(detail), (e) => e.child(div().max_w(460).text_size(12).text_color(t.dim).child(detail)))
       .when(Boolean(action), (e) => e.child(div().mt(8).child(action)));
   }
@@ -1186,7 +1186,7 @@ export default class RepoLauncher extends View {
         .child(svg(icon("layers")).size(16).text_color(target ? (spaceColor(t, target) ?? t.accent) : t.muted))
         .child(h_flex().flex_1().min_w(0).text_size(12.5).text_color(t.muted)
           .child(div().flex_none().child(where[0]))
-          .when(Boolean(where[1]), (e) => e.child(div().flex_none().font_semibold().text_color(t.foreground).child(where[1])))
+          .when(Boolean(where[1]), (e) => e.child(div().flex_none().font_medium().text_color(t.foreground).child(where[1])))
           .child(div().truncate().child(where[2])))
         .when(!free, (e) => e.child(this.reuseSwitch(t))))
       .child(h_flex().gap(10).items_start()
@@ -1239,7 +1239,7 @@ export default class RepoLauncher extends View {
       .child(x.space
         ? div().size(7).flex_none().rounded(4).bg(color)
         : svg(icon("plus")).size(11).flex_none().text_color(on ? t.accent : t.muted))
-      .child(div().max_w(130).truncate().when(on, (e) => e.font_semibold()).child(x.label))
+      .child(div().max_w(130).truncate().when(on, (e) => e.font_medium()).child(x.label))
       .when(Boolean(x.own), (e) => e.child(svg(icon("repo")).size(10).flex_none().text_color(t.dim)));
   }
 
@@ -1255,7 +1255,7 @@ export default class RepoLauncher extends View {
         .child(programTile(t, a.program, 34))
         .child(v_flex().flex_1().min_w(0).gap(2)
           .child(h_flex().gap(8).items_center()
-            .child(div().text_size(13.5).font_semibold().child(a.title))
+            .child(div().text_size(13.5).font_medium().child(a.title))
             .when(Boolean(account), (e) => e.child(pill(t, account.label, { color: account.isDefault ? t.accent : t.ansi5 ?? t.accent, symbol: "user" }))))
           .child(div().text_size(11).text_color(t.dim).truncate()
             .child(account ? [account.email, a.subtitle].filter(Boolean).join("  ·  ") : a.subtitle)))
@@ -1267,7 +1267,7 @@ export default class RepoLauncher extends View {
   card(t, title, detail, body) {
     return v_flex().gap(10).p(14).flex_none().rounded(12).bg(t.background).border_1().border_color(t.border)
       .child(v_flex().gap(2)
-        .child(div().text_size(13).font_semibold().child(title))
+        .child(div().text_size(13).font_medium().child(title))
         .when(Boolean(detail), (e) => e.child(div().text_size(11.5).text_color(t.dim).child(detail))))
       .child(body);
   }
@@ -1326,7 +1326,7 @@ export default class RepoLauncher extends View {
     const pinnedCard = v_flex().gap(6)
       .children(pinnedEntries.map((entry, i) => h_flex().id(`rl-pin-${i}`).h(40).px(10).gap(10).items_center().rounded(9).bg(t.raised)
         .child(svg(icon("folder")).size(16).text_color(t.accent))
-        .child(div().flex_none().font_semibold().text_size(12.5).child(entry.name))
+        .child(div().flex_none().font_medium().text_size(12.5).child(entry.name))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(displayPath(entry.path, infoOf(entry.machine))))
         .when(Boolean(entry.machine), (e) => e.child(pill(t, entry.machine, { max: 110 })))
         .child(iconButton(t, `rl-pin-del-${i}`, "trash", (cx) => this.removePinned(entry, cx), { tooltip: "Remove pinned folder", size: 28 }))))
@@ -1440,7 +1440,7 @@ export default class RepoLauncher extends View {
           .child(programTile(t, agent ?? { key: agentKey }, 26))
           .child(v_flex().flex_1().min_w(0).gap(1)
             .child(h_flex().gap(8).items_center()
-              .child(div().text_size(12.5).font_semibold().child(account.label))
+              .child(div().text_size(12.5).font_medium().child(account.label))
               .when(Boolean(account.email), (e) => e.child(div().text_size(11.5).text_color(t.muted).truncate().child(account.email))))
             .child(div().text_size(11).text_color(t.dim).truncate().child(`${ACCOUNT_AGENTS[agentKey].env}=${displayPath(account.dir)}`)))
           .child(pill(t, manual ? "added" : "detected", { color: manual ? t.accent : null }))

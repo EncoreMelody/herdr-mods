@@ -24,7 +24,7 @@ function message(t, title, hint, { detail = null, buttons = [], spin = false, s 
   return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
     .child(h_flex().gap(8).items_center()
       .when(spin, (e) => e.child(svg(ICON("spinner")).size(16).spin(900).text_color(t.accent)))
-      .child(div().text_size(14).font_semibold().child(title)))
+      .child(div().text_size(14).font_medium().child(title)))
     .when(Boolean(hint), (e) => e.child(div().max_w(420).text_center().text_size(12).text_color(t.muted).child(hint)))
     .when(Boolean(detail), (e) => e.child(div().max_w(480).w_full().p(10).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .text_size(11).font_family(MONO(s)).text_color(t.ansi1).child(detail)))
@@ -39,7 +39,7 @@ function segTab(t, id, label, active, onClick, { count = 0 } = {}) {
     .on_mouse_down("left", stop)
     .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
     .child(label)
-    .when(count > 0, (e) => e.child(div().px(5).h(15).flex().items_center().rounded(8).bg(t.ansi1).text_size(10).font_semibold().text_color(t.solid_foreground).child(String(count))));
+    .when(count > 0, (e) => e.child(div().px(5).h(15).flex().items_center().rounded(8).bg(t.ansi1).text_size(10).font_medium().text_color(t.solid_foreground).child(String(count))));
 }
 
 function channelButton(t, m) {
@@ -74,10 +74,10 @@ function channelRow(t, m, { id, name, branch, desc, isDefault, active, readOnly,
     .when(clickable, (e) => e.cursor_pointer().hover((x) => x.bg(t.hover))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); m.a.switchChannel(isDefault ? null : branch, cx); }))
-    .child(div().w(14).flex_none().text_size(11.5).font_semibold().text_color(active ? t.accent : t.dim).child(active ? "✓" : ""))
+    .child(div().w(14).flex_none().text_size(11.5).font_medium().text_color(active ? t.accent : t.dim).child(active ? "✓" : ""))
     .child(v_flex().flex_1().min_w(0).gap(1)
       .child(h_flex().gap(6).items_center().min_w(0)
-        .child(div().truncate().text_size(12).font_semibold().text_color(active ? t.accent : t.foreground).child(name))
+        .child(div().truncate().text_size(12).font_medium().text_color(active ? t.accent : t.foreground).child(name))
         .when(branch && branch !== name, (e) => e.child(badge(t, branch, t.muted)))
         .when(isDefault, (e) => e.child(badge(t, m.str.channelDefault, t.ansi2))))
       .when(Boolean(desc), (e) => e.child(div().truncate().text_size(10.5).text_color(t.muted).child(desc))));
@@ -99,7 +99,7 @@ function channelPicker(t, m, s) {
       .child(m.fetchingChannels
         ? svg(ICON("spinner")).size(13).spin(900).text_color(t.accent)
         : svg(ICON("branch")).size(13).text_color(t.accent))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(fill(m.str.channelTitle, { slug: m.cat.slug })))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().child(fill(m.str.channelTitle, { slug: m.cat.slug })))
       .when(m.fetchingChannels, (e) => e.child(div().text_size(10.5).text_color(t.dim).child(m.str.fetchingBranches)))
       .when(m.canOpenGit && Boolean(m.cat.dir), (e) => e.child(button(t, "sb-channel-git", m.str.openInGit, (cx) => m.a.openInGit(cx), { h: 21, icon: "branch", tip: m.str.openInGitTip })))
       .when(Boolean(m.cat.dir), (e) => e.child(iconButton(t, "sb-channel-folder", "folder", m.str.openFolder, (cx) => m.a.openFolder(m.cat.dir, cx))))
@@ -146,7 +146,7 @@ function header(t, m) {
   const chBtn = channelButton(t, m);
   return h_flex().h(40).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
     .child(svg(ICON("bundles")).size(16).text_color(t.accent))
-    .child(div().flex_none().font_semibold().child(m.str.title))
+    .child(div().flex_none().font_medium().child(m.str.title))
     .child(h_flex().gap(2).p(2).rounded(7).bg(t.surface).border_1().border_color(t.border)
       .child(segTab(t, "sb-tab-project", m.str.tabProject, m.tab === "project" && !m.subMode, (cx) => m.a.tab("project", cx), { count: m.pending }))
       .child(segTab(t, "sb-tab-catalog", m.str.tabCatalog, m.tab === "catalog" && !m.subMode, (cx) => m.a.tab("catalog", cx))))
@@ -201,7 +201,7 @@ function projectSummary(t, m) {
 
   return v_flex().flex_none().px(10).py(7).gap(6).border_b(1).border_color(t.border)
     .child(h_flex().gap(6).items_center().flex_wrap()
-      .child(div().text_size(11.5).font_semibold().text_color(budgetColor).child(budgetText + pendingText))
+      .child(div().text_size(11.5).font_medium().text_color(budgetColor).child(budgetText + pendingText))
       .children(STATES.filter((st) => c[st] > 0).map((st) => pill(t, `${c[st]} ${m.str[`state_${st}`]}`, stateColor(t, st)))))
     .child(h_flex().gap(6).items_center().flex_wrap()
       .child(button(t, "sb-sync", m.str.syncAll, (cx) => m.a.syncAll(cx), { kind: m.work > 0 ? "primary" : "plain", disabled: !can || m.work === 0, tip: m.str.syncAllTip, icon: "refresh" }))
@@ -263,12 +263,12 @@ function bundleFilterPicker(t, m, { which, idPrefix, value, items, totalCount, o
       .when(Boolean(fullTip), (e) => e.tooltip(fullTip))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
-      .child(div().w(12).flex_none().text_size(11).font_semibold().text_color(active ? (color ?? t.accent) : t.dim).child(active ? "✓" : ""))
+      .child(div().w(12).flex_none().text_size(11).font_medium().text_color(active ? (color ?? t.accent) : t.dim).child(active ? "✓" : ""))
       .when(Boolean(desc), (e) => e
-        .child(div().flex_none().max_w(165).truncate().text_size(12).font_semibold().text_color(fg).child(name))
+        .child(div().flex_none().max_w(165).truncate().text_size(12).font_medium().text_color(fg).child(name))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(desc)))
       .when(!desc, (e) => e
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(fg).child(name)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(fg).child(name)))
       .when(count !== null && count !== undefined, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(String(count))));
   };
 
@@ -389,7 +389,7 @@ function projectCard(t, m, row, s) {
     .on_click((_e, cx) => { cx.stop_propagation(); m.a.select({ key: `proj:${row.name}`, name: row.name, dir: meta?.dir ?? null, repo: row.repo, sourceKind: "catalog" }, cx); })
     .child(h_flex().gap(6).items_center().min_w(0)
       .child(div().size(7).flex_none().rounded(4).bg(color))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().font_family(MONO(s)).child(row.name))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().font_family(MONO(s)).child(row.name))
       .when(Boolean(meta?.hasScripts), (e) => e.child(badge(t, m.str.scriptsBadge, t.ansi4)))
       .when(Boolean(meta?.hasReferences), (e) => e.child(badge(t, m.str.refsBadge, t.ansi6)))
       .when(Boolean(meta?.manual), (e) => e.child(badge(t, m.str.manualBadge, t.ansi3)))
@@ -447,7 +447,7 @@ function groupTitle(t, m, g) {
     .on_mouse_down("left", stop)
     .on_click((_e, cx) => { cx.stop_propagation(); m.a.toggleGroup(groupKey(g), cx); })
     .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(13).flex_none().text_color(t.dim))
-    .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(title))
+    .child(div().flex_none().text_size(11.5).font_medium().text_color(t.muted).child(title))
     .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(desc))
     .children(groupActions(t, m, g))
     .child(div().flex_none().text_size(11).text_color(t.dim).child(String(g.rows.length)));
@@ -463,7 +463,7 @@ function projectListColumn(t, m, s) {
     .child(div().flex_1().min_h(0).min_w(0).overflow_hidden()
       .child(v_flex().id("sb-proj-list").size_full().min_h(0).min_w(0).overflow_y_scrollbar()
         .when(isEmpty, (e) => e.child(v_flex().p(16).gap(6)
-          .child(div().text_size(13).font_semibold().child(m.str.plainEmpty))
+          .child(div().text_size(13).font_medium().child(m.str.plainEmpty))
           .child(div().text_size(12).text_color(t.muted).child(m.str.plainEmptyHint))))
         .when(noMatches, (e) => e.child(v_flex().p(16).gap(8)
           .child(div().text_size(12).text_color(t.dim).child(m.str.noMatches))
@@ -574,7 +574,7 @@ function catalogCard(t, m, it, s) {
     .on_click((_e, cx) => { cx.stop_propagation(); m.a.select(it, cx); })
     .child(h_flex().gap(6).items_center().min_w(0)
       .child(div().size(7).flex_none().rounded(4).bg(inProj ? stateColor(t, row.state) : (it.sourceKind === "catalog" && !it.bundles?.length ? t.ansi3 : t.dim)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().font_family(MONO(s)).child(it.name))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().font_family(MONO(s)).child(it.name))
       .when(inProj, (e) => e.child(badge(t, m.str.inProject, t.ansi2)))
       .when(Boolean(it.hasScripts), (e) => e.child(badge(t, m.str.scriptsBadge, t.ansi4)))
       .when(Boolean(it.hasReferences), (e) => e.child(badge(t, m.str.refsBadge, t.ansi6)))
@@ -614,7 +614,7 @@ function bundlePicker(t, m, { intro, primary, onPrimary, onCancel }) {
   return v_flex().flex_1().min_h(0)
     .when(Boolean(intro), (e) => e.child(div().flex_none().px(12).py(10).text_size(12).text_color(t.muted).border_b(1).border_color(t.border).child(intro)))
     .when(others, (e) => e.child(v_flex().flex_none().px(12).py(8).gap(6).border_b(1).border_color(t.border)
-      .child(div().text_size(11.5).font_semibold().text_color(t.muted).child(m.str.catalogPick))
+      .child(div().text_size(11.5).font_medium().text_color(t.muted).child(m.str.catalogPick))
       .child(h_flex().gap(6).flex_wrap().children(m.catalogs.map((slug, i) => {
         const on = slug.toLowerCase() === current;
         return div().id(`sb-catalog-${i}`).h(24).px(10).flex().items_center().rounded(6).text_size(12).border_1()
@@ -633,7 +633,7 @@ function bundlePicker(t, m, { intro, primary, onPrimary, onCancel }) {
           .child(checkBox(t, on))
           .child(v_flex().flex_1().min_w(0)
             .child(h_flex().gap(6).items_center()
-              .child(div().text_size(12.5).font_semibold().child(n))
+              .child(div().text_size(12.5).font_medium().child(n))
               .when(core, (e) => e.child(div().text_size(11).text_color(t.dim).child(m.str.always))))
             .when(Boolean(desc), (e) => e.child(div().text_size(11).text_color(t.muted).child(desc))))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0)));
@@ -651,12 +651,12 @@ function manageBundlesView(t, m) {
   return v_flex().flex_1().min_h(0)
     .child(h_flex().flex_none().px(12).py(8).gap(8).items_center().border_b(1).border_color(t.border)
       .child(button(t, "sb-mb-back", str.back, (cx) => m.a.subMode(null, cx), { icon: "back" }))
-      .child(div().flex_1().text_size(13).font_semibold().child(str.manageBundles)))
+      .child(div().flex_1().text_size(13).font_medium().child(str.manageBundles)))
     .when(!m.cat.own, (e) => e.child(div().flex_none().px(12).py(6).text_size(11).text_color(t.ansi3).border_b(1).border_color(t.border).child(str.curateOwnOnly)))
     .child(v_flex().id("sb-mb-list").flex_1().min_h(0).overflow_y_scrollbar()
       .children([...catalog.bundles.keys()].map((n) => h_flex().id(`sb-mb-${n}`).min_h(36).px(12).py(4).gap(8).items_center().hover((h) => h.bg(t.hover))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().text_size(12.5).font_semibold().child(n))
+          .child(div().text_size(12.5).font_medium().child(n))
           .child(div().truncate().text_size(11).text_color(t.muted).child(catalog.descriptions.get(n) ?? "")))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(String(catalog.bundles.get(n)?.length ?? 0)))
         .when(n !== "core", (h) => h.child(button(t, `sb-mb-del-${n}`, m.waiting === `bundle:${n}` ? str.confirmAgain : str.deleteBundle, (cx) => m.a.curateDelete("bundle", n, cx), { kind: "danger", disabled: !can, tip: str.deleteBundleTip }))))))
@@ -677,7 +677,7 @@ function footer(t, m, s) {
   if (m.error) {
     return v_flex().flex_none().px(12).py(8).gap(6).border_t(1).border_color(t.border).bg(tint(t.ansi1, "14"))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().text_size(12).font_semibold().text_color(t.ansi1).child(m.str.failed))
+        .child(div().flex_1().text_size(12).font_medium().text_color(t.ansi1).child(m.str.failed))
         .child(button(t, "sb-dismiss", m.str.dismiss, (cx) => m.a.dismiss(cx))))
       .child(div().text_size(11).font_family(MONO(s)).text_color(t.foreground).child(m.error.text));
   }
@@ -808,5 +808,5 @@ export function statusView(t, m) {
       .when(nonDefault && !m.job, (e) => e.child(div().size(5).flex_none().rounded(3).bg(chDotColor)))
       .child(m.job ? svg(ICON("spinner")).size(12).spin(900).text_color(t.accent) : svg(ICON("bundles")).size(12))
       .child(text)
-      .when(Boolean(mark), (e) => e.child(div().text_color(color).font_semibold().child(mark))));
+      .when(Boolean(mark), (e) => e.child(div().text_color(color).font_medium().child(mark))));
 }

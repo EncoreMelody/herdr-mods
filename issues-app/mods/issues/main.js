@@ -48,7 +48,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -857,7 +857,7 @@ export default class SpaceIssues extends View {
       .bg(d.active ? s.activeBg : t.raised).text_color(d.active ? t.accent : t.muted).child(d.status);
     const blocked = (e) => (d.blocked ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(t.border).text_size(fs.tiny).text_color(t.ansi1).child("blocked")) : e);
     const reopened = (e) => (d.reopened
-      ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(tint(t.ansi3, "66")).bg(tint(t.ansi3, "1a")).text_size(fs.tiny).font_semibold().text_color(t.ansi3)
+      ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(tint(t.ansi3, "66")).bg(tint(t.ansi3, "1a")).text_size(fs.tiny).font_medium().text_color(t.ansi3)
           .tooltip("This issue was reopened").child("reopened"))
       : e);
     const count = (e) => (collapsed && hidden > 0
@@ -1045,7 +1045,7 @@ export default class SpaceIssues extends View {
         .when(!gh && Boolean(p?.me) && f.assignee?.accountId !== p?.me, (e) => e.child(button(t, "assign-me", this.assigning ? "Assigning…" : "Assign to me",
           (cx) => this.assignMe(i, cx), { kind: "link", small: true, disabled: Boolean(this.assigning), tooltip: "Make you the assignee of this issue" }))), "user"],
       reporter && [gh ? "Author" : "Reporter", k.person(reporter), "user"],
-      prio && ["Priority", div().text_color(urgent ? prioColor : t.foreground).when(urgent, (e) => e.font_semibold()).child(prio), "flag"],
+      prio && ["Priority", div().text_color(urgent ? prioColor : t.foreground).when(urgent, (e) => e.font_medium()).child(prio), "flag"],
       !gh && ["Story points", this.pointsEdit === i.key ? this.pointsEditor(t, i)
         : div().id("points-value").when(Boolean(p?.pointsField), (e) => e.cursor_pointer().tooltip("Click to change the story points")
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.editPoints(i, m.points, cx)))
@@ -1135,7 +1135,7 @@ export default class SpaceIssues extends View {
       if (!actRunning) return k.button("issue-actions", "Actions", openAct, { icon: "zap" });
       const label = (actRun.steps?.length ?? 0) > 1 ? `Actions · ${actRun.stepIndex + 1}/${actRun.steps.length}` : "Actions…";
       return h_flex().id("issue-actions").h(30).px(12).gap(6).flex_none().items_center().rounded(8)
-        .text_size(12).font_semibold().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
+        .text_size(12).font_medium().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
         .cursor_pointer().hover((s) => s.bg(tint(t.accent, "2e")))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => openAct())
@@ -1239,7 +1239,7 @@ export default class SpaceIssues extends View {
       return h_flex().id(`act-banner-${i.key}`).gap(8).items_center().px(12).py(8).rounded(8)
         .border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "12"))
         .child(svg(SPINNER).size(14).flex_none().text_color(t.accent).spin(900))
-        .child(div().flex_1().min_w(0).text_size(fs.meta).font_semibold()
+        .child(div().flex_1().min_w(0).text_size(fs.meta).font_medium()
           .child(r.status === "awaiting_verification" ? `Verifying ${step?.name ?? r.label}${stepInfo}…` : `Running ${step?.name ?? r.label}${stepInfo} in background…`))
         .when(Boolean(r.outputPath), (e) => e.child(button(t, "banner-log", "Log", () => openActionLogDialog("issues", {
           runKey, spaceId: this.fileSpace()?.id ?? null, repoMain: this.repo?.main ?? null, repoOn: this.repo?.on ?? null,
@@ -1256,7 +1256,7 @@ export default class SpaceIssues extends View {
       .border_1().border_color(tint(col, "66")).bg(tint(col, "12"))
       .child(h_flex().gap(6).items_center()
         .child(icon("alert", col, 14))
-        .child(div().flex_1().min_w(0).font_semibold().text_size(fs.meta).text_color(col).child(heading))
+        .child(div().flex_1().min_w(0).font_medium().text_size(fs.meta).text_color(col).child(heading))
         .child(button(t, "banner-dismiss", "Dismiss", (cx) => { dismissRun(runKey); cx.notify(this.pageView); }, { kind: "link", small: true })))
       .when(Boolean(r.reason), (e) => e.child(div().text_size(fs.meta).text_color(t.foreground).child(r.reason)))
       .child(h_flex().gap(6).flex_wrap()
@@ -1626,7 +1626,7 @@ export default class SpaceIssues extends View {
     const source = this.projects.map((p) => (isGithub(p) ? `GitHub ${p.repo}` : p.key)).join(", ")
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-      .child(div().font_semibold().child(g.label)).child(div().child(g.count));
+      .child(div().font_medium().child(g.label)).child(div().child(g.count));
     const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns() };
     const issue = (key) => this.issues.find((x) => x.key === key);
     // A plain list, built once per render. A virtual list calls its row builder for every
@@ -1667,12 +1667,12 @@ export default class SpaceIssues extends View {
       .border_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? tint(t.ansi3, "66") : t.border)
       .bg(this.reopened ? tint(t.ansi3, "26") : t.background)
       .text_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? t.foreground : t.muted)
-      .when(this.reopened, (e) => e.font_semibold())
+      .when(this.reopened, (e) => e.font_medium())
       .hover((s) => s.bg(this.reopened ? tint(t.ansi3, "38") : t.hover))
       .tooltip("Show only reopened Jira issues (works with All, Assigned, Created, Watching, Recent, Sprint and Repo). Configure extra statuses in PowerMods → Settings → Issues.")
       .on_click((_e, cx) => this.pickReopened(cx))
       .child("Reopened")
-      .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_semibold().text_color(t.ansi3).child(String(reopenedCount))));
+      .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
     // A wrapped row: the sprint chips go under the filters in a narrow panel. GitHub has no sprints.
     const filters = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
       this.filter = id;
@@ -1738,7 +1738,7 @@ export default class SpaceIssues extends View {
         // (the search field stops its own press and keeps it).
         .on_mouse_down("left", (_e, cx) => { try { this.handle.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
         .child(h_flex().gap(8).items_center()
-          .when(!dock, (e) => e.child(div().flex_none().font_semibold().child("Issues")))
+          .when(!dock, (e) => e.child(div().flex_none().font_medium().child("Issues")))
           .when(Boolean(this.repo?.on), (e) => e.child(machineChip(t, this.repo.on)))
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.issues.length ? `${source} · Refreshing…` : source))
           .when(wide, (e) => e.child(search.w(220)))

@@ -11,7 +11,7 @@ card opens it for that card's tab.
 
 A dialog of 460px (Herdr's dialog frame), `popover` background, 18px padding:
 
-- A head row: "Rename tab" (15px, semibold) and "Esc" (11px, `dim`) on the right.
+- A head row: "Rename tab" (15px, medium) and "Esc" (11px, `dim`) on the right.
 - "Name" (11.5px, `dim`, 16px above, 7px below), then a text field of 36px
   (9px radius, `background`, 1px border: `accent` with the keyboard, `input`
   without).

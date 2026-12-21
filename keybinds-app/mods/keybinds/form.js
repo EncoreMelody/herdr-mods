@@ -186,7 +186,7 @@ export function renderNewForm(v, t) {
           return h_flex().id(`kb-cmd-opt-${c.name}`).w_full().px(9).py(6).gap(8).items_center().cursor_pointer()
             .bg(on ? t.selected : "#00000000").hover((s) => s.bg(on ? t.selected : t.hover))
             .on_click((_e, cx) => { f.command = c.name; v.focusRoot(cx); cx.notify(); })
-            .child(div().w(165).flex_none().font_family(U.mono()).text_size(11.5).font_semibold()
+            .child(div().w(165).flex_none().font_family(U.mono()).text_size(11.5).font_medium()
               .text_color(on ? t.accent : t.foreground).truncate().child(c.name))
             .child(div().flex_1().min_w(0).text_size(11.2).text_color(t.dim).truncate().child(c.about || ""));
         }))
@@ -206,7 +206,7 @@ export function renderNewForm(v, t) {
       .when(f.recording, (el) => el.child(h_flex().h(30).px(12).gap(8).items_center().rounded(7)
         .bg(U.tint(t.accent, "20")).border_1().border_color(t.accent)
         .child(svg(U.icon("record")).size(13).text_color(t.accent))
-        .child(div().text_size(12).font_semibold().text_color(t.accent).child("Press shortcut keys now… (Esc to cancel)"))
+        .child(div().text_size(12).font_medium().text_color(t.accent).child("Press shortcut keys now… (Esc to cancel)"))
         .child(U.button(t, "kb-new-rec-cancel", "Cancel", (cx) => { f.recording = false; f.blockedMsg = null; cx.notify(); }, { h: 22 }))))
       .when(!f.recording, (el) => el.child(h_flex().gap(8).items_center()
         .when(Boolean(f.chord), (x) => x.child(U.staticKeycaps(t, f.chord, v.platform)))
@@ -221,7 +221,7 @@ export function renderNewForm(v, t) {
   return v_flex().size_full().min_h(0)
     .child(h_flex().w_full().h(52).px(18).gap(10).items_center().flex_none().border_b(1).border_color(t.border)
       .child(U.button(t, "kb-new-back", "Back", (cx) => v.closeForm(cx), { iconName: "back" }))
-      .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("New Key Binding"))
+      .child(div().flex_1().text_size(15).font_medium().text_color(t.foreground).child("New Key Binding"))
       .when(Boolean(U.closeX(t)), (el) => el.child(U.closeX(t))))
     .child(v_flex().id("kb-new-body").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(6)
       .child(formRow(t, "Action type", "Choose what this shortcut should do.",
@@ -232,7 +232,7 @@ export function renderNewForm(v, t) {
           const on = f.section === sec;
           return h_flex().id(`kb-new-sec-${sec}`).h(24).px(9).items_center().rounded(6).cursor_pointer().text_size(11.5)
             .bg(on ? U.tint(t.accent, "24") : t.background).border_1().border_color(on ? t.accent : t.border)
-            .text_color(on ? t.accent : t.muted).when(on, (el) => el.font_semibold())
+            .text_color(on ? t.accent : t.muted).when(on, (el) => el.font_medium())
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { f.section = sec; f.blockedMsg = null; v.focusRoot(cx); cx.notify(); })
             .child(sectionLabel(sec));

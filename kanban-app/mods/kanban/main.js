@@ -1026,7 +1026,7 @@ export default class Kanban extends View {
     const glyph = !path ? div().size(13) : path.endsWith(".svg") ? svg(path).size(13).text_color(t.accent) : image(path).size(13);
     return h_flex().id("kb-panel-head").size_full().pl(12).pr(4).gap(7).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
       .when(Boolean(id), (e) => e.child(iconButton(t, "kb-head-dialog", "dialog", () => run(`kanban.dialog-${id}`), { tooltip: this.s("toDialog"), size: 22, glyph: 13 })));
   }
 
@@ -1074,7 +1074,7 @@ export default class Kanban extends View {
       .track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeDialog(); } })
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(String(p.label ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(String(p.label ?? "")))
       .child(move)
       .child(iconButton(t, "kb-dlg-close", "close", () => this.closeDialog(), { tooltip: this.s("closeDialog"), size: 26, glyph: 13 }));
   }
@@ -1142,7 +1142,7 @@ export default class Kanban extends View {
     // A row of another section (an entry's "section" in panels.json) starts after a line.
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("kb-gm-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(String(p.title ?? "")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(String(p.title ?? "")))
       .children(items.flatMap((it) => (it.sep ? [sepRow(), row(it)] : [row(it)])));
   }
 
@@ -1205,9 +1205,9 @@ export default class Kanban extends View {
     const inDialog = openDlg?.id && liveDialogs().has(openDlg.id) ? openDlg.panel : null;
     const isPanelOn = (id) => Boolean((panel && !panel.hidden && body?.active === id) || inDialog === id);
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(9).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).font_medium().text_color(t.dim).child(label);
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
-    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10).font_semibold()
+    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10).font_medium()
       .bg(bg).text_color(fg).child(label);
     const monoFont = mono();
     const kbd = (text) => div().h(18).px(5).flex_none().flex().items_center().rounded(4).text_size(10).font_family(monoFont)
@@ -1335,7 +1335,7 @@ export default class Kanban extends View {
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); fn(); }))
       .child(svg(icon(name)).size(14).text_color(enabled ? (color || t.muted) : t.border));
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).font_medium().text_color(t.dim).child(label);
     const pinnedRow = (it, i) => h_flex().id(`kb-bm-p-${it.id}`).w_full().h(MENU_ROW).pl(10).pr(2).gap(8).flex_none().items_center().rounded(6)
       .text_size(13).text_color(t.foreground).hover((s) => s.bg(tint(t.foreground, "0a")))
       .child(panelGlyph(it.icon, 15, t.accent))
@@ -1352,7 +1352,7 @@ export default class Kanban extends View {
     const changed = raw !== null && raw !== undefined;
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("kb-bm-root").w_full().max_h(540).overflow_y_scrollbar().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("buttonsTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(this.s("buttonsTitle")))
       .child(secHead(this.s("pinnedSection")))
       .when(pinnedRows.length === 0, (e) => e.child(h_flex().w_full().h(MENU_ROW).px(10).items_center().text_size(12).text_color(t.dim).child(this.s("noPinned"))))
       .children(pinnedRows.map(pinnedRow))
@@ -1375,10 +1375,10 @@ export default class Kanban extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); fn(); })
       .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(label))
-      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_semibold()
+      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_medium()
         .bg(tint(t.accent, "1f")).text_color(t.accent).child(String(badge))));
     return v_flex().id("kb-gear-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("gearTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(this.s("gearTitle")))
       .child(row("herdr", "settings", this.s("gearHerdr"), () => go(() => run("app.settings"))))
       .child(row("density", "density", this.s("gearDensity"), () => setShared(KEY_DENSITY, nextDensity), this.s(`density_${density}`)))
       .child(row("buttons", "buttons", this.s("gearButtons"), () => go(() => run("kanban.buttons"))))
@@ -1409,7 +1409,7 @@ export default class Kanban extends View {
       .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(label));
     return v_flex().id("kb-cm-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim)
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim)
         .child(div().flex_1().min_w(0).truncate().child(String(p.title ?? ""))))
       .child(row("here", "copy", this.s("cloneHere"), "here"))
       .child(row("worktree", "branch", this.s("cloneWorktree"), "worktree"));
@@ -1676,7 +1676,7 @@ export default class Kanban extends View {
           this.openReminder(a);
         })
         .child(svg(icon("clock")).size(11).flex_none().text_color(t.accent))
-        .child(div().flex_none().text_size(11).font_semibold().text_color(t.accent)
+        .child(div().flex_none().text_size(11).font_medium().text_color(t.accent)
           .child(this.s("remindIn", { t: formatRemaining(rem.dueAt, now) })))
         .when(Boolean(rem.note), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(rem.note)))
         .when(!rem.note, (e) => e.child(div().flex_1()))
@@ -1712,7 +1712,7 @@ export default class Kanban extends View {
       .child(svg(icon("clock")).size(11.5).flex_none().text_color(alertColor).loop("opacity", { from: 0.4, to: 1, period: 1000 }))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(h_flex().gap(4).items_center()
-          .child(div().flex_none().text_size(11).font_semibold().text_color(alertColor).child(this.s("reminderDue")))
+          .child(div().flex_none().text_size(11).font_medium().text_color(alertColor).child(this.s("reminderDue")))
           .child(div().flex_none().text_size(10).text_color(t.muted).child(formatOverdue(rem.dueAt, now))))
         .when(Boolean(rem.note), (e) => e.child(div().truncate().text_size(11).text_color(t.foreground).child(rem.note))))
       .child(h_flex().flex_none().gap(4).items_center()
@@ -1745,7 +1745,7 @@ export default class Kanban extends View {
           .items_center()
           .bg(tint(alertColor, "2e"))
           .text_size(10.5)
-          .font_semibold()
+          .font_medium()
           .text_color(alertColor)
           .cursor_pointer()
           .hover((s) => s.bg(tint(alertColor, "48")))
@@ -1875,8 +1875,8 @@ export default class Kanban extends View {
           if (next !== this.hoverCol) { this.hoverCol = next; cx.notify(); }
         }))
         .child(urgent ? tile.loop("opacity", { from: 0.55, to: 1, period: 1200 }) : tile)
-        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_semibold().text_color(t.foreground).child(this.s(c.id)))
-        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_semibold()
+        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_medium().text_color(t.foreground).child(this.s(c.id)))
+        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_medium()
           .bg(tint(color, "26")).text_color(color).child(String(list.length)))
         .when(tools, (e) => e
           .child(this.moveButton(t, c, -1, compact))
@@ -1895,7 +1895,7 @@ export default class Kanban extends View {
     return v_flex().size_full().items_center().justify_center().gap(12).p(24)
       .child(div().size(52).rounded(16).flex().items_center().justify_center().bg(tint(t.accent, "1f"))
         .child(svg(icon("board")).size(26).text_color(t.accent)))
-      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
+      .child(div().text_size(15).font_medium().text_color(t.foreground).child(title))
       .child(div().max_w(380).text_size(12).text_color(t.dim).text_center().child(hint))
       .child(action);
   }
@@ -1929,8 +1929,8 @@ export default class Kanban extends View {
       .border_1().border_color(hasBlocked ? tint(t.blocked, "66") : tint(t.muted, "33")).bg(tint(t.muted, "0d"))
       .child(h_flex().id("head-hidden-agents").h(compact ? 40 : 48).flex_none().px(compact ? 8 : 12).gap(compact ? 4 : 9).items_center()
         .child(tile)
-        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_semibold().text_color(t.foreground).child(this.s("hiddenAgents")))
-        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_semibold()
+        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_medium().text_color(t.foreground).child(this.s("hiddenAgents")))
+        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_medium()
           .bg(tint(color, "26")).text_color(color).child(String(list.length)))
         .when(list.length >= 2, (e) => e.child(restoreAllBtn))
         .child(iconButton(t, "hide-col-hidden-agents", "close", () => this.toggleHiddenCol(),
@@ -2279,7 +2279,7 @@ export default class Kanban extends View {
         .when(compact, (e) => e.tooltip(`${this.s("title")} · ${count}`))
         .child(svg(icon("board")).size(15).text_color(need && compact ? t.blocked : t.accent)))
       .when(!compact, (e) => e.child(v_flex().flex_none()
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(this.s("title")))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).child(this.s("title")))
         .child(div().text_size(11).text_color(need ? t.blocked : t.dim).child(count))))
       .child(segmented(t, [
         { id: "kb-view-board", label: compact ? "" : this.s("board"), symbol: "board", active: onBoard, tooltip: this.s("boardTip"),

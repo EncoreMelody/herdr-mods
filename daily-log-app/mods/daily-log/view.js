@@ -83,7 +83,7 @@ function stat(t, icon, value, label, color) {
     .child(div().size(28).flex_none().flex().items_center().justify_center().rounded(8)
       .bg(tint(color, "1f")).text_color(color).child(svg(SVG(icon)).size(15)))
     .child(v_flex().gap(0)
-      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(value))
+      .child(div().text_size(15).font_medium().text_color(t.foreground).child(value))
       .child(div().text_size(11).text_color(t.dim).child(label)));
 }
 
@@ -94,7 +94,7 @@ function header(t, m) {
       .bg(tint(t.accent, "1f")).text_color(t.accent).child(svg(SVG("calendar")).size(18)))
     .child(v_flex().flex_1().min_w(0).gap(1)
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Daily Log"))
+        .child(div().text_size(15).font_medium().text_color(t.foreground).child("Daily Log"))
         .when(m.isToday, (e) => e.child(pill(t, "Today", { color: t.accent }))))
       .child(div().text_size(12).text_color(t.muted).truncate().child(dayTitle(m.start))))
     .child(h_flex().gap(4).flex_none().items_center()
@@ -144,7 +144,7 @@ function summaryCard(t, m) {
       .on_click((_e, cx) => m.ui.fold("notes", cx))
       .child(chevron(t, folded))
       .child(div().text_color(t.accent).child(svg(SVG("sparkles")).size(15)))
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Daily notes"))
+      .child(div().text_size(13).font_medium().text_color(t.foreground).child("Daily notes"))
       .child(div().flex_1())
       .when(Boolean(sm.meta) && !sm.running, (e) => e.child(div().text_size(11).text_color(t.dim).child(sm.meta))));
   if (folded) return card;
@@ -159,7 +159,7 @@ function summaryCard(t, m) {
 }
 
 function sectionTitle(t, icon, label) {
-  return h_flex().gap(6).items_center().pt(4).text_size(11).font_semibold().text_color(t.dim)
+  return h_flex().gap(6).items_center().pt(4).text_size(11).font_medium().text_color(t.dim)
     .child(svg(SVG(icon)).size(12))
     .child(label.toUpperCase());
 }
@@ -176,7 +176,7 @@ function sessionRow(t, m, s, { folder = false } = {}) {
     .on_click((_e, cx) => m.ui.toggle(key, cx))
     .child(div().size(18).flex_none().flex().items_center().justify_center().rounded(5)
       .bg(tint(agentColor(t, s), "26")).text_color(agentColor(t, s))
-      .text_size(10).font_semibold().child(s.agent === "codex" ? "X" : "C"))
+      .text_size(10).font_medium().child(s.agent === "codex" ? "X" : "C"))
     .child(div().w(116).flex_none().text_size(11.5).font_family(mono()).text_color(t.dim)
       .child(`${clock(s.start, m.start)} – ${clock(Math.min(s.end, m.end - 1), m.start)}`))
     .child(h_flex().flex_1().min_w(0).gap(8).items_center()
@@ -193,7 +193,7 @@ function sessionRow(t, m, s, { folder = false } = {}) {
   if (s.tab || s.space || live) {
     lines.push(h_flex().gap(10).items_center()
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Herdr tab"))
+        .child(div().text_size(10.5).font_medium().text_color(t.dim).child("Herdr tab"))
         .child(div().text_size(12).text_color(t.muted).truncate().child([s.tab, s.space].filter(Boolean).join(" · ") || "(no name)")))
       .when(Boolean(live), (e) => e.child(textButton(t, `dl-go-${key}`, "Go to tab", () => m.ui.goTo(live), { icon: "chevron-right", tip: `Focus the terminal ${live}` }))));
   }
@@ -208,13 +208,13 @@ function sessionRow(t, m, s, { folder = false } = {}) {
 
 function detail(t, label, value, code = false) {
   return v_flex().gap(2)
-    .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
+    .child(div().text_size(10.5).font_medium().text_color(t.dim).child(label))
     .child(div().w_full().text_size(12).text_color(t.muted).when(code, (e) => e.font_family(mono()).text_size(11.5)).child(value));
 }
 
 function link(t, m, label, url) {
   return v_flex().gap(2)
-    .child(div().text_size(10.5).font_semibold().text_color(t.dim).child(label))
+    .child(div().text_size(10.5).font_medium().text_color(t.dim).child(label))
     .child(div().id(`dl-link-${url}`).text_size(11.5).font_family(mono()).text_color(t.accent)
       .hover((s) => s.underline())
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -268,7 +268,7 @@ function groupCard(t, m, g) {
       .child(div().size(26).flex_none().flex().items_center().justify_center().rounded(7)
         .bg(tint(t.accent, "1f")).text_color(t.accent).child(svg(SVG("repo")).size(14)))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).truncate().child(g.name))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).truncate().child(g.name))
         .child(div().text_size(11).text_color(t.dim).truncate().child(g.remote ? g.key : g.main)))
       .when(g.sessions.length > 0, (e) => e.child(pill(t, `${g.sessions.length} ${g.sessions.length === 1 ? "session" : "sessions"}`, { color: t.working })))
       .when(g.commits.length > 0, (e) => e.child(pill(t, `${g.commits.length} ${g.commits.length === 1 ? "commit" : "commits"}`, { color: t.ansi2 })))
@@ -290,7 +290,7 @@ function otherCard(t, m, list) {
       .child(div().size(26).flex_none().flex().items_center().justify_center().rounded(7)
         .bg(tint(t.foreground, "14")).text_color(t.muted).child(svg(SVG("folder")).size(14)))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Other"))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).child("Other"))
         .child(div().text_size(11).text_color(t.dim).child("Sessions in folders that are not in a Git repository")))
       .child(pill(t, `${list.length} ${list.length === 1 ? "session" : "sessions"}`, { color: t.working })));
   return folded ? card : card.children(list.map((s) => sessionRow(t, m, s, { folder: true })));
@@ -312,7 +312,7 @@ function emptyState(t, m) {
   return v_flex().w_full().py(48).gap(8).items_center()
     .child(div().size(48).flex().items_center().justify_center().rounded(12).bg(tint(t.foreground, "10")).text_color(t.dim)
       .child(svg(SVG("calendar")).size(24)))
-    .child(div().text_size(14).font_semibold().text_color(t.foreground).child("No work found for this day"))
+    .child(div().text_size(14).font_medium().text_color(t.foreground).child("No work found for this day"))
     .child(div().text_size(12).text_color(t.dim).child(m.isToday ? "Start an agent session or make a commit, then click Refresh." : "No agent session and no commit of yours on this day."));
 }
 
@@ -326,7 +326,7 @@ export function panelView(t, m) {
   for (const f of m.machineErrors ?? []) {
     body.child(h_flex().w_full().px(10).py(6).gap(8).items_center().rounded(8).bg(tint(t.foreground, "0d")).text_size(12).text_color(t.muted)
       .child(div().text_color(t.ansi5).child(svg(SVG("server")).size(13)))
-      .child(div().font_semibold().text_color(t.foreground).child(f.machine))
+      .child(div().font_medium().text_color(t.foreground).child(f.machine))
       .child(div().flex_1().min_w(0).truncate().child(f.error === "not reachable" ? "not reachable: its sessions and commits are not in this day" : f.error)));
   }
   const notes = summaryCard(t, m);

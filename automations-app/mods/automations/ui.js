@@ -101,7 +101,7 @@ export function labeled(t, label, control, hint = null, error = null) {
 /** A titled group of fields. */
 export function section(t, title, ...children) {
   return v_flex().gap(12).w_full().p(14).rounded(10).border_1().border_color(t.border).bg(t.surface)
-    .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(title))
+    .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(title))
     .children(children.filter(Boolean));
 }
 
@@ -112,7 +112,7 @@ export function segmented(t, id, options, value, pick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${i}`).h(26).px(11).items_center().rounded(6).cursor_pointer().text_size(12)
         .bg(on ? t.raised : t.background).text_color(on ? t.foreground : t.muted)
-        .when(on, (el) => el.font_semibold().border_1().border_color(t.input).shadow_sm())
+        .when(on, (el) => el.font_medium().border_1().border_color(t.input).shadow_sm())
         .hover((st) => st.text_color(t.foreground))
         .when(Boolean(o.tip), (el) => el.tooltip(o.tip))
         .on_click((_e, cx) => pick(o.value, cx))
@@ -127,7 +127,7 @@ export function tabBar(t, tabs, current, pick) {
       const on = tb.key === current;
       return h_flex().id(`au-tab-${tb.key}`).h(38).px(12).gap(7).items_center().cursor_pointer().text_size(12.5)
         .border_b(2).border_color(on ? t.accent : t.popover)
-        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_semibold())
+        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_medium())
         .hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => pick(tb.key, cx))
         .child(svg(icon(tb.icon)).size(14).flex_none().text_color(on ? t.accent : t.dim))
@@ -157,18 +157,18 @@ export function choiceCard(t, id, { label, text, iconName }, on, pick) {
     .on_click((_e, cx) => pick(cx))
     .child(div().size(28).rounded(8).flex().items_center().justify_center().bg(on ? tint(t.accent, "26") : t.raised)
       .child(svg(icon(iconName)).size(15).text_color(on ? t.accent : t.muted)))
-    .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(label))
+    .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(label))
     .child(div().text_size(11).text_color(t.dim).child(text));
 }
 
 /** A step of the run: a number, a title, a text and the fields. */
 export function stepCard(t, n, title, text, body, active) {
   return h_flex().w_full().gap(14).items_start().p(14).rounded(10).border_1().border_color(active ? t.input : t.border).bg(t.surface)
-    .child(div().size(26).flex_none().rounded(13).flex().items_center().justify_center().text_size(12).font_semibold()
+    .child(div().size(26).flex_none().rounded(13).flex().items_center().justify_center().text_size(12).font_medium()
       .bg(active ? t.accent : t.raised).text_color(active ? t.accent_foreground : t.muted).child(String(n)))
     .child(v_flex().flex_1().min_w(0).gap(8)
       .child(v_flex().gap(2)
-        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(title))
+        .child(div().text_size(13).font_medium().text_color(t.foreground).child(title))
         .child(div().text_size(11.2).text_color(t.dim).child(text)))
       .child(body));
 }

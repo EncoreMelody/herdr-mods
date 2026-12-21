@@ -286,7 +286,7 @@ export class Dispatch {
   /** The strong call to action: `▶ Dispatch`, `Review →`. */
   primary(id, label, onClick, t, symbol) {
     return h_flex().id(id).h(32).px(16).gap(6).flex_none().items_center().rounded(8).bg(t.solid).text_color(t.solid_foreground)
-      .text_size(13).font_semibold().cursor_pointer().hover((s) => s.bg(t.accent)).on_click((_e, cx) => onClick(cx))
+      .text_size(13).font_medium().cursor_pointer().hover((s) => s.bg(t.accent)).on_click((_e, cx) => onClick(cx))
       .when(Boolean(symbol), (e) => e.child(svg(icon(symbol)).size(13).flex_none()))
       .child(label);
   }
@@ -308,7 +308,7 @@ export class Dispatch {
     return h_flex().flex_none().px(14).py(8).gap(10).items_center().border_t(1).border_b(1).border_color(t.border)
       .child(iconTile(t, "play", t.accent))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(14).font_semibold().child(w.name))
+        .child(div().truncate().text_size(14).font_medium().child(w.name))
         .child(div().truncate().text_size(11).text_color(t.dim).font_family(mono()).child(w.path)))
       .when(withRef && Boolean(this.ref), (e) => e.child(pill(t, { label: this.ref, symbol: "branch", code: true })))
       .child(this.fileButton("dsp-file", w, withRef ? this.ref : "", t));
@@ -410,7 +410,7 @@ export class Dispatch {
     else editor = h_flex().flex_wrap().gap(6).children(f.options.map((o) => this.chip(`in-${f.name}-${o}`, o, f.value === o, (cx) => setValue(o, cx), t)));
     return v_flex().flex_none().p(12).gap(8).rounded(10).bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().gap(8).items_center()
-        .child(div().min_w(0).truncate().font_semibold().text_size(13).child(f.name))
+        .child(div().min_w(0).truncate().font_medium().text_size(13).child(f.name))
         .child(f.required ? pill(t, { label: "required", color: t.ansi1 }) : pill(t, { label: "optional" }))
         .child(div().flex_1())
         .child(pill(t, { label: f.type, code: true })))

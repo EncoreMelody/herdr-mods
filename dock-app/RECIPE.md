@@ -75,7 +75,7 @@ The `agents` block of the sidebar shows the `agent-cards` mod ([`agent-cards-app
 
 ## Watch out
 
-- Use only the normal weight and `font_bold()` (700), and bold only for titles and real highlights. `font_semibold()` and `font_medium()` can draw a slanted face: with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weights 500 and 600 resolve to an italic instance, while 400 and 700 stay upright.
+- Use the normal weight, `font_medium()` (500) for emphasis and `font_bold()` (700) only for titles and real highlights. Never `font_semibold()` (600): with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weight 600 can resolve to an italic instance.
 - **`layout.set` only works on personal layouts.** Herdr's own `main` refuses it, so this is a layout of its own. Clone it again from the shipped `main` when Herdr changes the tab bar: the layout of this copy equals `main` of 0.1.11 to 0.1.16, and the bar has the tab code of `mods/tabs/main.js` of 0.1.16 (`tabLabel`, `wheel`, the scroll to the active tab, the safe `localStorage` reads). To merge a Herdr update, compare the new shipped `main.json` and `mods/tabs/main.js` with this copy: only your own edits (the `tabs` mod name, `panel-body` children, the dock code in the bar) should differ.
 - `layout.set` replaces the whole tree. Read `layout()` and change only `panel-body`, or you lose the person's other edits. A block does not keep unknown fields (a `"dock": true` marker was dropped), so the bar keeps its own list of the blocks it added.
 - Never call `layout.set` from `render()` without a guard: it re-renders. The bar keeps a key of layout name plus file version and tries once for each key.

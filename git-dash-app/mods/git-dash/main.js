@@ -629,7 +629,7 @@ export default class GitDash extends View {
   header(t) {
     return h_flex().h(40).flex_none().px(12).gap(6).items_center()
       .child(svg(icon("repos")).size(16).flex_none().text_color(t.accent))
-      .child(div().font_semibold().flex_none().child(this.s("title")))
+      .child(div().font_medium().flex_none().child(this.s("title")))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.rootsText()))
       .child(iconButton(t, "gd-fetch", "download", (cx) => this.toggleFetch(cx),
         { active: this.fetch, tooltip: this.s(this.fetch ? "fetchTipOn" : "fetchTipOff") }))
@@ -682,7 +682,7 @@ export default class GitDash extends View {
     };
     return v_flex().flex_1().min_h(0)
       .child(v_flex().flex_none().px(14).pt(4).pb(10).gap(2)
-        .child(div().text_size(13).font_semibold().child(this.s("foldersTitle")))
+        .child(div().text_size(13).font_medium().child(this.s("foldersTitle")))
         .child(div().text_size(11).text_color(t.dim).child(this.s("foldersHint", { depth: this.depth }))))
       .child(v_flex().id("gd-roots").flex_1().min_h(0).overflow_y_scrollbar().border_t(1).border_color(t.border)
         .children(this.roots.map(row))
@@ -763,7 +763,7 @@ export default class GitDash extends View {
     } else if (ask?.kind === "ignore") {
       const pick = ask.choices.find((c) => c.value === ask.choice) ?? ask.choices[0];
       main = panel(
-        div().text_size(11).font_semibold().text_color(t.foreground).truncate().child(this.s("ignoreTitle", { path: ask.file })),
+        div().text_size(11).font_medium().text_color(t.foreground).truncate().child(this.s("ignoreTitle", { path: ask.file })),
         v_flex().gap(2).children(ask.choices.map((c) => {
           const on = c.value === ask.choice;
           return h_flex().id(key(`gd-ign-${c.value}`)).h(24).px(8).gap(8).items_center().rounded(6).cursor_pointer()
@@ -819,7 +819,7 @@ export default class GitDash extends View {
         .child(this.s("manual", { text: fx.manual.map((m) => this.s(`m_${m}`)).join(", ") }))))
       .child(main)
       .when(Boolean(res), (e) => e.child(v_flex().gap(2).p(8).rounded(8).bg(tint(res.ok ? t.ansi2 : t.ansi1, "14"))
-        .child(div().text_size(11).font_semibold().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
+        .child(div().text_size(11).font_medium().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
         .children(tail.map((line) => div().w_full().truncate().font_family(mono()).text_size(10).text_color(t.muted).child(line)))
         .when(!res.ok && Boolean(res.failed), (x) => x.child(h_flex().pt(4).child(
           smallButton(t, key("gd-retry"), this.s("retryTab"), (cx) => this.openTerminal(r, "tab", cx, ["git", ...res.failed]),
@@ -873,7 +873,7 @@ export default class GitDash extends View {
       }))
       .child(h_flex().gap(8).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(this.sevColor(r, t)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(this.label(r)))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(this.label(r)))
         .when(pointers.length > 0, (e) => e.child(smallButton(t, "gd-reset-pointers-" + r.path,
           this.s("resetPointers", { n: pointers.length }), (cx) => {
             this.open.add(r.path);
@@ -902,7 +902,7 @@ export default class GitDash extends View {
     return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
       .child(div().size(44).rounded(12).flex().items_center().justify_center().bg(t.raised)
         .child(svg(icon("repos")).size(22).text_color(t.accent)))
-      .child(div().text_size(14).font_semibold().text_color(t.foreground).child(title))
+      .child(div().text_size(14).font_medium().text_color(t.foreground).child(title))
       .when(Boolean(detail), (e) => e.child(div().max_w(300).text_size(12).text_color(t.dim).text_center().child(detail)))
       .when(Boolean(action), (e) => e.child(action))
       .when(withButton, (e) => e.child(h_flex().gap(8)

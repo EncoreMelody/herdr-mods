@@ -242,7 +242,7 @@ export class ActionsMenu extends View {
       return v_flex().gap(6).p(8).rounded(7).border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "12"))
         .child(h_flex().gap(6).items_center()
           .child(svg(SPIN).size(13).flex_none().text_color(t.accent).spin(900))
-          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_semibold()
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_medium()
             .child(r.status === "awaiting_verification" ? `Verifying ${step?.name ?? r.label}${stepInfo}…` : `Running ${step?.name ?? r.label}${stepInfo}…`))
           .when(r.status === "running", (e) => e.child(button(t, "act-cancel", "Cancel", (cx) => {
             cx.spawn(async (cx) => { await cancelActionRun(this.runKey()); cx.notify(); });
@@ -253,7 +253,7 @@ export class ActionsMenu extends View {
       return v_flex().gap(6).p(8).rounded(7).border_1().border_color(tint(col, "66")).bg(tint(col, "12"))
         .child(h_flex().gap(6).items_center()
           .child(icon("alert", col, 13))
-          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_semibold().text_color(col)
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_medium().text_color(col)
             .child(r.status === "needs_input" ? "Needs input" : r.status === "timed_out" ? "Timed out" : "Failed"))
           .child(button(t, "act-dismiss", "Dismiss", (cx) => { dismissRun(this.runKey()); cx.notify(); }, { kind: "link", small: true })))
         .when(Boolean(r.reason), (e) => e.child(div().text_size(fs.tiny).text_color(t.muted).child(r.reason)))
@@ -284,7 +284,7 @@ export class ActionsMenu extends View {
         .when(active, (e) => e.bg(t.selected))
         .child(icon(iconName, iconColor, 14))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(fs.meta).when(x.kind === "runAll", (e) => e.font_semibold().text_color(t.accent)).child(x.label))
+          .child(div().truncate().text_size(fs.meta).when(x.kind === "runAll", (e) => e.font_medium().text_color(t.accent)).child(x.label))
           .when(Boolean(x.sub), (e) => e.child(div().truncate().text_size(fs.tiny - 1).text_color(t.dim).child(x.sub))))
         .when(x.mode === "interactive", (e) => e.child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(fs.tiny - 1).text_color(t.muted).child("interactive")))
         .when(x.source === "repo", (e) => e.child(div().flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "18")).text_size(fs.tiny - 1).text_color(t.accent).child("repo")));
@@ -307,7 +307,7 @@ export class ActionsMenu extends View {
         else if (e.key === "enter") { this.trigger(this.rows[this.at], cx); cx.stop_propagation(); }
       })
       .child(h_flex().px(4).gap(6).items_center()
-        .child(div().flex_1().truncate().text_size(fs.tiny).font_semibold().text_color(t.muted).child(`Actions · ${p.key ?? ""}`))
+        .child(div().flex_1().truncate().text_size(fs.tiny).font_medium().text_color(t.muted).child(`Actions · ${p.key ?? ""}`))
         .child(button(t, "act-manage", "Manage…", () => {
           closeOverlay(props().overlay);
           openActionsConfigDialog(p.mod ?? "issues", this.space());

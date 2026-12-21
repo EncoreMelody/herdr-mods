@@ -159,7 +159,7 @@ export function renderReminderDialog(view, t) {
         .bg(isDue ? `${alertColor}24` : `${t.accent}22`)
         .child(svg(CLOCK).size(15).text_color(isDue ? alertColor : t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().font_semibold().text_size(14.5).child(title))
+        .child(div().font_medium().text_size(14.5).child(title))
         .when(Boolean(subtitle), (e) => e.child(div().truncate().text_size(11.5).text_color(t.muted).child(subtitle))))
       .child(view.closeButton(t, "pmc-rem-close", "Close (Esc)", () => view.closeDialog())))
     .child(v_flex().px(18).py(14).gap(12)

@@ -54,11 +54,11 @@ function parts(t) {
   const seg = (id, options, current, pick) => segmented(id, options, current, pick, t, false);
   const chip = (id, text, on, onClick) => kitChip(t, id, text, on, onClick);
   const header = (title, sub) => v_flex().flex_none().gap(3).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
-    .child(div().font_semibold().text_size(fs.title + 1).child(title)).child(sub);
+    .child(div().font_medium().text_size(fs.title + 1).child(title)).child(sub);
   const footer = (children) => h_flex().flex_none().px(16).py(10).gap(8).items_center().border_t_1().border_color(t.border).bg(t.surface).children(children);
   const section = (title, right, children) => v_flex().gap(10).p(12).rounded(9).border_1().border_color(t.border).bg(t.surface)
     .child(h_flex().gap(8).items_center()
-      .child(div().font_semibold().text_size(fs.meta).text_color(t.foreground).child(title))
+      .child(div().font_medium().text_size(fs.meta).text_color(t.foreground).child(title))
       .child(div().flex_1())
       .when(Boolean(right), (e) => e.child(right)))
     .children((Array.isArray(children) ? children : [children]).filter(Boolean));
@@ -511,7 +511,7 @@ export class AgentDialog extends View {
   repoSection(t, ui) {
     const chosen = Boolean(this.repoDir), name = this.main ? this.main.split("/").pop() : (this.repoDir ?? props()?.repo ?? "").split(/[\\/]/).pop();
     const head = h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
-      .child(div().flex_none().font_semibold().child(this.loadingRepo ? `${name}…` : name || "(none)"))
+      .child(div().flex_none().font_medium().child(this.loadingRepo ? `${name}…` : name || "(none)"))
       .child(div().flex_none().px(6).py(1).rounded(4).text_size(fs.tiny).bg(chosen ? t.accent + "20" : t.raised).text_color(chosen ? t.accent : t.muted)
         .child(chosen ? "chosen" : "this space"))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.main ? `${this.main} · on ${this.base || "HEAD"}` : ""))
@@ -528,7 +528,7 @@ export class AgentDialog extends View {
       const row = (r, i) => h_flex().id(`repo-${i}`).h(30).flex_none().gap(8).items_center().px(8).rounded(4).min_w(0).text_size(fs.meta)
         .cursor_pointer().hover((s) => s.bg(t.hover)).when(i === 0, (e) => e.bg(t.hover))
         .on_click((_e, cx) => this.chooseRepo(r.path, cx))
-        .child(div().flex_none().font_semibold().child(r.name))
+        .child(div().flex_none().font_medium().child(r.name))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(r.path))
         .when(r.space, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.muted).child("this space")))
         .when(!r.space && key(r.path) === now, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.accent).child("current")));
@@ -564,7 +564,7 @@ export class AgentDialog extends View {
         .when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); cx.notify(); }))
         // The icon of the provider, as Herdr's programs table and the repo-launcher show it.
         .child(programTile(t, a, 22))
-        .child(v_flex().child(div().text_size(fs.meta).font_semibold().child(a.name))
+        .child(v_flex().child(div().text_size(fs.meta).font_medium().child(a.name))
           .when(!ok || isLast, (e) => e.child(div().text_size(fs.tiny).text_color(t.dim).child(!ok ? "not installed" : "last used"))));
     };
     const openGlobalFlags = () => openOverlay({ kind: "dialog", mod: "powermods-core", width: 700, height: 640, props: { part: "agents" } });
@@ -641,7 +641,7 @@ export class AgentDialog extends View {
       .child(ui.header(this.mode === "review" || this.mode === "stack-review" ? "Review with agent" : "Start agent", h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
         .when(Boolean(p.icon), (e) => e.child(icon(p.icon, kindColor(p.icon, t), 14)))
         .when(Boolean(p.key), (e) => e.child(div().flex_none().text_color(t.dim).child(p.key)))
-        .child(div().min_w(0).truncate().font_semibold().child(p.title ?? ""))))
+        .child(div().min_w(0).truncate().font_medium().child(p.title ?? ""))))
       .child(v_flex().id("dispatch-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12)
         .when(Boolean(this.checklist), (e) => e.child(this.checklist.render(t)))
         .child(ui.section("Agent", h_flex().gap(8).items_center()
@@ -657,7 +657,7 @@ export class AgentDialog extends View {
           this.target === "worktree" ? v_flex().gap(8)
             .when(pickable, (e) => e.child(this.repoSection(t, ui)))
             .when(Boolean(this.main) && !pickable, (e) => e.child(ui.field("Repo", h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
-              .child(div().flex_none().font_semibold().child(this.main.split("/").pop()))
+              .child(div().flex_none().font_medium().child(this.main.split("/").pop()))
               .child(div().min_w(0).truncate().text_color(t.dim).child(`${this.main} · on ${this.base || "HEAD"}`)))))
             .child(ui.field("Branch", v_flex().gap(4)
               .child(h_flex().gap(8).items_center().px(8).py(5).rounded(6).border_1().border_color(t.input).bg(t.background)

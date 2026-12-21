@@ -793,7 +793,7 @@ export default class VisualReview extends View {
       .border_color(t.border)
       .child(toolBtn("vr-toggle-commits", null, "panel", this.showCommits, (_e, cx) => { this.showCommits = !this.showCommits; cx.notify(); }))
       .child(svg(`${ICONS}/graph.svg`).size(15).text_color(t.accent))
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Visual Review"))
+      .child(div().text_size(13).font_medium().text_color(t.foreground).child("Visual Review"))
       .when(repoName, (el) =>
         el.child(
           h_flex()
@@ -806,7 +806,7 @@ export default class VisualReview extends View {
             .border(1)
             .border_color(t.accent)
             .child(svg(`${ICONS}/folder.svg`).size(11).text_color(t.accent))
-            .child(div().text_size(11).font_semibold().text_color(t.foreground).truncate().max_w(180).child(this.repo.on ? `${this.repo.on}:${repoName}` : repoName)),
+            .child(div().text_size(11).font_medium().text_color(t.foreground).truncate().max_w(180).child(this.repo.on ? `${this.repo.on}:${repoName}` : repoName)),
         ))
       .when(this.resolved, (el) =>
         el.child(div().px(6).py(2).rounded(4).bg(t.surface).border(1).border_color(t.border).text_size(11).text_color(t.muted).truncate().max_w(200).child(this.resolved.label)))
@@ -876,7 +876,7 @@ export default class VisualReview extends View {
           .border(1)
           .border_color(this.queue.length ? t.accent : t.border)
           .text_size(11)
-          .font_semibold()
+          .font_medium()
           .text_color(this.queue.length ? t.foreground : t.muted)
           .hover((s) => s.border_color(t.accent))
           .on_click((_e, cx) => this.openQueueModal(cx))
@@ -894,7 +894,7 @@ export default class VisualReview extends View {
           .bg(t.accent)
           .text_color(t.accent_foreground)
           .text_size(11)
-          .font_semibold()
+          .font_medium()
           .hover((s) => s.opacity(0.9))
           .on_click((_e, cx) => this.runAIEnrich(cx, this.model?.source === "ai"))
           .child(svg(`${ICONS}/sparkles.svg`).size(12).text_color(t.accent_foreground))
@@ -961,7 +961,7 @@ export default class VisualReview extends View {
       )
       .when(this.focusKey, (el) =>
         el.child(
-          h_flex().id("vr-clear-focus").h(22).px(7).gap(5).rounded(3).bg(t.accent).text_color(t.accent_foreground).items_center().text_size(10).font_semibold()
+          h_flex().id("vr-clear-focus").h(22).px(7).gap(5).rounded(3).bg(t.accent).text_color(t.accent_foreground).items_center().text_size(10).font_medium()
             .on_click((_e, cx) => {
               this.focusKey = null;
               cx.spawn(async (cx) => { await this.relayout(cx, true); });
@@ -999,7 +999,7 @@ export default class VisualReview extends View {
         .border_b(1)
         .border_color(t.accent)
         .text_size(11)
-        .child(div().font_semibold().text_color(t.foreground).child("Settings"))
+        .child(div().font_medium().text_color(t.foreground).child("Settings"))
         .child(div().text_color(t.muted).child(`AI: ${aiCfg.provider}${aiCfg.model ? ` (${aiCfg.model})` : ""}`))
         .child(div().text_color(t.muted).child(`Overview threshold: >${largeDiffThreshold()} files`))
         .child(div().text_color(t.muted).child(`Disk cache: ${this.cacheInfo.count} entr${this.cacheInfo.count === 1 ? "y" : "ies"} (${formatBytes(this.cacheInfo.bytes)})`))
@@ -1049,7 +1049,7 @@ export default class VisualReview extends View {
         .text_size(11)
         .child(
           h_flex().gap(8).items_center()
-            .child(div().font_semibold().text_color(t.foreground).child("States:"))
+            .child(div().font_medium().text_color(t.foreground).child("States:"))
             .child(h_flex().gap(4).items_center().child(badgeEl("added", t, 9)).child(div().text_color(t.muted).child("Added")))
             .child(h_flex().gap(4).items_center().child(badgeEl("modified", t, 9)).child(div().text_color(t.muted).child("Modified")))
             .child(h_flex().gap(4).items_center().child(badgeEl("deleted", t, 9)).child(div().text_color(t.muted).child("Deleted")))
@@ -1057,7 +1057,7 @@ export default class VisualReview extends View {
         )
         .child(
           h_flex().gap(10).items_center()
-            .child(div().font_semibold().text_color(t.foreground).child("Edges:"))
+            .child(div().font_medium().text_color(t.foreground).child("Edges:"))
             .child(div().text_color(t.muted).child("───▷ Inheritance"))
             .child(div().text_color(t.muted).child("- - ▷ Implementation"))
             .child(div().text_color(t.muted).child("◆─── Composition"))
@@ -1066,7 +1066,7 @@ export default class VisualReview extends View {
         )
         .child(
           h_flex().gap(8).items_center()
-            .child(div().font_semibold().text_color(t.foreground).child("Keys:"))
+            .child(div().font_medium().text_color(t.foreground).child("Keys:"))
             .child(div().text_color(t.dim).child("Drag pan · Ctrl+wheel zoom · 0 fit · / find · Esc clear")),
         )
       : null;
@@ -1074,7 +1074,7 @@ export default class VisualReview extends View {
     // Large diff info banner
     const largeBanner = this.largeDiffBanner && this.mode === "overview"
       ? h_flex().w_full().px(12).py(5).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).text_size(11)
-        .child(div().text_color(t.accent).font_semibold().child("Large change set:"))
+        .child(div().text_color(t.accent).font_medium().child("Large change set:"))
         .child(div().flex_1().text_color(t.muted).child(`${this.model?.totalChangedFiles || 0} changed files — opened in Overview. Click any container to drill into it.`))
         .child(div().id("vr-dismiss-large").text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.largeDiffBanner = false; cx.notify(); }).child("Dismiss"))
       : null;

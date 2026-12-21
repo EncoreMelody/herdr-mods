@@ -79,7 +79,7 @@ function curateInlinePanel(t, m, sel) {
   const busy = Boolean(m.job);
   return v_flex().flex_none().p(10).gap(8).border_b(1).border_color(t.border).bg(t.surface)
     .child(h_flex().items_center().justify_between()
-      .child(div().text_size(12).font_semibold().child(str.editBundles))
+      .child(div().text_size(12).font_medium().child(str.editBundles))
       .child(h_flex().gap(6)
         .child(button(t, "sb-cur-cancel", str.cancel, (cx) => m.a.editSkillBundles(null, cx)))
         .child(button(t, "sb-cur-save", str.saveBundles, (cx) => m.a.saveSkillBundles(cx), { kind: "primary", disabled: busy }))))
@@ -98,7 +98,7 @@ function curateInlinePanel(t, m, sel) {
 function metricCard(t, label, value, sub, color = t.foreground) {
   return v_flex().flex_1().min_w(115).p(8).gap(2).rounded(7).bg(t.raised).border_1().border_color(t.border)
     .child(div().text_size(10.5).text_color(t.dim).child(label))
-    .child(div().text_size(14).font_semibold().text_color(color).child(value))
+    .child(div().text_size(14).font_medium().text_color(color).child(value))
     .when(Boolean(sub), (e) => e.child(div().text_size(10.5).text_color(t.muted).truncate().child(sub)));
 }
 
@@ -130,7 +130,7 @@ function overviewTab(t, m, s, sel, meta, inspectData) {
         .child(div().text_size(12.5).text_color(desc ? t.foreground : t.dim).child(desc || str.noDescription)))
       .when(Boolean(meta && (meta.manual || meta.argumentHint || meta.userInvocable === false || meta.compatibility || mdEntries.length)), (e) => e
         .child(v_flex().gap(6).p(10).rounded(7).bg(t.surface).border_1().border_color(t.border)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child(str.frontmatterTitle))
+          .child(div().text_size(11).font_medium().text_color(t.muted).child(str.frontmatterTitle))
           .child(h_flex().gap(6).flex_wrap()
             .when(Boolean(meta.manual), (x) => x.child(badge(t, "disable-model-invocation: true", t.ansi3)))
             .when(meta.userInvocable === false, (x) => x.child(badge(t, "user-invocable: false", t.dim)))
@@ -142,7 +142,7 @@ function overviewTab(t, m, s, sel, meta, inspectData) {
               .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(String(v)))))))))
       .when(contentItems.length > 0, (e) => e
         .child(v_flex().gap(6)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child(str.contentsTitle))
+          .child(div().text_size(11).font_medium().text_color(t.muted).child(str.contentsTitle))
           .child(h_flex().gap(6).flex_wrap().children(contentItems.map(([k, label, c]) => chip(t, `sb-det-go-${k}`, `${label} (${counts[k]} · ${formatBytes(bytes[k] ?? 0)})`, false, (cx) => m.a.detailTab("files", cx), { accentColor: c }))))))
       .when(!meta && sel.row, (e) => e.child(div().text_size(12).text_color(t.dim).child(str[`tip_${sel.row.state}`] ?? "")))
       .when(inspectData?.state === "loading", (e) => e.child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
@@ -250,7 +250,7 @@ export function detailView(t, m, s) {
       .child(h_flex().gap(8).items_center().min_w(0)
         .when(!m.wide, (e) => e.child(button(t, "sb-det-back", str.back, (cx) => m.a.closeDetail(cx), { icon: "back" })))
         .when(Boolean(row), (e) => e.child(div().size(8).flex_none().rounded(4).bg(stateColor(t, row.state))))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().font_family(MONO(s)).child(sel.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_medium().font_family(MONO(s)).child(sel.name))
         .when(Boolean(sel.dir), (e) => e.child(iconButton(t, "sb-det-folder", "folder", str.openFolderTip, (cx) => m.a.openFolder(sel.dir, cx)))))
       .child(h_flex().gap(6).flex_wrap().items_center()
         .when(Boolean(row), (e) => e.child(pill(t, str[`state_${row.state}`], stateColor(t, row.state))))

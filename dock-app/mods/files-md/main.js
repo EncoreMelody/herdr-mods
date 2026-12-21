@@ -20,7 +20,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -960,7 +960,7 @@ export default class Files extends View {
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.file) && !this.direct, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.back(cx)).child("←")))
-        .child(div().font_semibold().child("Files"))
+        .child(div().font_medium().child("Files"))
         .when(Boolean(this.on), el => el.child(machineChip(t, this.on)))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.direct
           ? `${this.direct.path}${this.direct.line ? `:${this.direct.line}${this.direct.column ? `:${this.direct.column}` : ""}` : ""}`

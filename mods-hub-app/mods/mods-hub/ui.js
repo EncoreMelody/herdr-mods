@@ -23,7 +23,7 @@ export function segmented(t, id, options, value, onPick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${i}`).h(22).px(9).items_center().rounded(5).cursor_pointer().text_size(12)
         .bg(on ? tint(t.accent, "2e") : t.background).text_color(on ? t.accent : t.muted)
-        .when(on, (el) => el.font_semibold())
+        .when(on, (el) => el.font_medium())
         .hover((st) => st.bg(on ? tint(t.accent, "40") : t.hover))
         .on_click((_e, cx) => onPick(o.value, cx))
         .child(String(o.label ?? o.value));
@@ -56,6 +56,6 @@ export function textButton(t, id, label, onClick, { tone = "" } = {}) {
 
 /** A key cap: "Ctrl+P". */
 export function kbd(t, label) {
-  return div().h(20).px(6).flex().items_center().rounded(5).text_size(11.5).font_semibold()
+  return div().h(20).px(6).flex().items_center().rounded(5).text_size(11.5).font_medium()
     .bg(t.raised).border_1().border_color(t.border).text_color(t.foreground).child(label);
 }

@@ -17,10 +17,10 @@ lost terminal, and shows a toast.
   and `Resume on · <n> sessions` or `Resume off`. Its tooltip says if the mod
   is on and how many sessions the last resume started.
 - The panel (a popup of 480 × 680 px, background `popover`, text 12.5 px):
-  - Header (pinned at the top): a dot of 8 px, "Agent Resume" in semibold 13.5 px, a `✕` button.
+  - Header (pinned at the top): a dot of 8 px, "Agent Resume" in medium 13.5 px, a `✕` button.
     Border below.
   - Scrollable body (`overflow_y_scrollbar`):
-    - "SETTINGS" (11 px, semibold, `muted`, clickable to collapse/expand), then 6 rows with a title and a
+    - "SETTINGS" (11 px, medium, `muted`, clickable to collapse/expand), then 6 rows with a title and a
     hint (11.5 px, `dim`) at the left and a control at the right:
     "Auto resume" (a switch 34 × 18 px: `accent` track with an
     `accent_foreground` knob at the right when on, `input` track with a
@@ -28,7 +28,7 @@ lost terminal, and shows a toast.
     buttons 22 px with a `border`), "Toast" (a switch) and
     "Agents without a hook" (a switch).
   - "MONITORED SESSIONS (<n>)", then a scroll list of cards (`surface`, 1 px
-    `border`, radius 6): a dot and the `where` label in semibold; then
+    `border`, radius 6): a dot and the `where` label in medium; then
     `<agent name> · <address>` in `muted`; then
     `<8 first characters of the id, or "last session"> · <flags>` in `dim`;
     then the state in its color: `active` (`ansi2`), `waiting for resume`

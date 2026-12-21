@@ -90,7 +90,7 @@ function letterBadge(t, p, size) {
   const font = Math.max(7, Math.round(size * (text.length > 1 ? 0.36 : 0.46)));
   return div().size(size).flex_none().flex().items_center().justify_center().rounded(size / 2)
     .bg(tint(color)).border_1().border_color(color).text_color(color)
-    .text_size(font).font_semibold()
+    .text_size(font).font_medium()
     .child(text);
 }
 
@@ -134,7 +134,7 @@ function row(t, m, r) {
         .child(div().flex_initial().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(r.label ?? ""))
         .when(Boolean(r.scopeText), (e) => e.child(div().flex_shrink_1().min_w(0).truncate().px(6).py(1).rounded(4)
           .bg(t.raised).text_size(10).text_color(t.muted).child(r.scopeText))))
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(color).child(primaryText(m, r))))
+      .child(div().flex_none().text_size(11.5).font_medium().text_color(color).child(primaryText(m, r))))
     .when(hasFraction(r.usedFraction), (e) => e.child(bar(t, r.usedFraction, 5, elapsedFraction(r, m.now))))
     .when(Boolean(r.secondaryText || reset), (e) => e.child(h_flex().gap(8).w_full().text_size(10.5).text_color(t.dim)
       .child(div().flex_1().min_w(0).truncate().child(r.secondaryText ?? ""))
@@ -154,7 +154,7 @@ function card(t, m, p) {
       .when(rows.length > 0, (e) => e.border_b(1).border_color(tint(t.border, "99")))
       .child(badge(t, m, p, 26))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(13).font_semibold().text_color(t.foreground).child(p.displayName ?? p.providerId))
+        .child(div().truncate().text_size(13).font_medium().text_color(t.foreground).child(p.displayName ?? p.providerId))
         .when(Boolean(note), (e) => e.child(div().truncate().text_size(10.5).text_color(noteColor).child(note))))
       .when(active, (e) => e.child(h_flex().h(20).px(7).gap(5).flex_none().items_center().rounded(10)
         .bg(tint(BUSY, "1f")).text_size(10.5).font_medium().text_color(BUSY)
@@ -168,7 +168,7 @@ function message(t, m) {
   return v_flex().w_full().p(20).gap(8).items_center()
     .child(div().size(40).rounded(12).flex().items_center().justify_center().bg(tint(stateColor(t, m.state), "1a"))
       .child(svg(ICON).size(20).text_color(stateColor(t, m.state))))
-    .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(m.str[m.state] ?? m.state))
+    .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.str[m.state] ?? m.state))
     .child(div().max_w(320).text_center().text_size(11.5).text_color(t.dim).child(stateHint(m)));
 }
 
@@ -178,7 +178,7 @@ function header(t, m) {
   return h_flex().w_full().flex_none().px(14).py(11).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .child(div().size(26).flex_none().rounded(7).flex().items_center().justify_center().bg(tint(t.accent, "20"))
       .child(svg(ICON).size(15).flex_none().text_color(t.accent)))
-    .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(m.str.title))
+    .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.str.title))
     .child(statePill(t, m))
     .child(div().flex_1())
     .when(Boolean(age), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(age)))

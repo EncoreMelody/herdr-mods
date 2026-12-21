@@ -514,7 +514,7 @@ export default class GitHubClone extends View {
     return h_flex().h(HEAD_H).flex_none().px(16).gap(12).items_center().border_b(1).border_color(t.border)
       .child(leading)
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(15).font_semibold().truncate().child(title))
+        .child(div().text_size(15).font_medium().truncate().child(title))
         .when(Boolean(subtitle), (e) => e.child(div().text_size(11.5).text_color(t.dim).truncate().child(subtitle))))
       .children(trailing)
       .when(Boolean(props()?.overlay), (e) => e.child(iconButton(t, "gc-close", "close", () => this.close(), { tooltip: "Close", size: 26 })));
@@ -658,7 +658,7 @@ export default class GitHubClone extends View {
         .child(symbol
           ? svg(icon(symbol)).size(24).text_color(t.accent)
           : svg(icon("spinner")).size(24).text_color(t.accent).spin(900)))
-      .child(div().mt(4).text_size(14).font_semibold().child(title))
+      .child(div().mt(4).text_size(14).font_medium().child(title))
       .when(Boolean(detail), (e) => e.child(div().max_w(520).text_size(12).text_color(t.dim).child(detail)))
       .when(Boolean(action), (e) => e.child(div().mt(8).child(action)));
   }

@@ -143,7 +143,7 @@ export function editView(v, t) {
       .child(back)
       .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
         .child(svg(U.icon(d.icon)).size(16).text_color(t.accent)))
-      .child(div().flex_1().min_w(0).text_size(15).font_semibold().truncate().child(live.name || (v.isNew ? "New action" : "(no name)")))
+      .child(div().flex_1().min_w(0).text_size(15).font_medium().truncate().child(live.name || (v.isNew ? "New action" : "(no name)")))
       .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t))))
     .child(v_flex().id("qa-form").flex_1().min_h(0).overflow_y_scrollbar().px(24).py(4).child(body))
     .child(h_flex().w_full().px(16).py(12).gap(8).items_center().flex_none().border_t(1).border_color(t.border).bg(t.surface)
@@ -167,7 +167,7 @@ function keyRow(v, t, d) {
   const bound = actionShortcuts(d.id);
   const control = h_flex().gap(8).items_center().flex_wrap()
     .children(bound.map((s) => div().h(24).px(8).flex().items_center().rounded(6)
-      .bg(t.raised).border_1().border_color(t.input).font_family(U.mono()).text_size(11.5).font_semibold().text_color(t.foreground)
+      .bg(t.raised).border_1().border_color(t.input).font_family(U.mono()).text_size(11.5).font_medium().text_color(t.foreground)
       .child(s.label)))
     .when(!bound.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No shortcut")))
     .child(U.button(t, "qa-edit-key", bound.length ? "Edit in Keybinds…" : "Set shortcut…",
@@ -184,7 +184,7 @@ export function confirmView(v, t) {
       .child(div().size(32).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
         .child(svg(U.icon(a?.icon ?? "zap")).size(16).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(15).font_semibold().truncate().child(a ? `Run ${a.name}?` : v.loaded ? "The action is gone." : "Reading…"))
+        .child(div().text_size(15).font_medium().truncate().child(a ? `Run ${a.name}?` : v.loaded ? "The action is gone." : "Reading…"))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(p && !p.error ? howText(p) : "")))
       .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t))))
     .child(v_flex().id("qa-confirm-body").flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(8)

@@ -538,7 +538,7 @@ export default class ModsUpdate extends View {
     const bar = h_flex().id("mods-hub").size_full().pr(14).items_center().justify_end()
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8);
     if (update) {
-      return bar.child(button.px(8).bg(tint(t.accent)).text_color(t.accent).font_semibold()
+      return bar.child(button.px(8).bg(tint(t.accent)).text_color(t.accent).font_medium()
         .hover((st) => st.bg(t.accent).text_color(t.accent_foreground))
         .tooltip(`Version ${s.remote} of the Herdr mods is available (your last setup run: ${local || "none recorded"}). Click to choose an agent.`)
         .child(svg(icon("update")).size(12))
@@ -553,7 +553,7 @@ export default class ModsUpdate extends View {
       .child(svg(icon(this.checking ? "refresh" : "check")).size(12))
       .child(local ? `mods v${local}` : "mods")
       // Third-party updates: a small count in the accent color; the kit's "Update mods" button stays for the kit.
-      .when(third.length > 0, (el) => el.child(div().text_color(t.accent).font_semibold().child(`↑${third.length}`))));
+      .when(third.length > 0, (el) => el.child(div().text_color(t.accent).font_medium().child(`↑${third.length}`))));
   }
 
   renderDialog(t) {
@@ -595,7 +595,7 @@ export default class ModsUpdate extends View {
       const on = tab === key;
       return h_flex().id(`mu-tab-${key}`).h(28).px(12).items_center().cursor_pointer().text_size(12.5)
         .border_b(2).border_color(on ? t.accent : t.popover)
-        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_semibold())
+        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_medium())
         .hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { this.thirdUpdate = null; this.selectTab(key, cx); })
         .child(label);
@@ -615,7 +615,7 @@ export default class ModsUpdate extends View {
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(h_flex().gap(8).items_center()
         .child(svg(icon("hub")).size(18).text_color(update ? t.accent : t.muted))
-        .child(div().text_size(15).font_semibold().child("PowerMods")))
+        .child(div().text_size(15).font_medium().child("PowerMods")))
       .child(div().text_color(statusColor).child(status))
       .child(tabs)
       .when(tab === "mods", (el) => el.child(this.readme ? this.renderReadme(t) : this.renderMods(t)))
@@ -627,7 +627,7 @@ export default class ModsUpdate extends View {
           + "it backs up the folder, asks you before it replaces a file that you changed, applies the kit's patches again "
           + "and records the new version."))
         .child(h_flex().gap(8).items_center()
-          .child(div().text_size(12).font_semibold().text_color(t.muted).child(`Choose an agent to update ${this.thirdUpdate}:`))
+          .child(div().text_size(12).font_medium().text_color(t.muted).child(`Choose an agent to update ${this.thirdUpdate}:`))
           .child(div().flex_1())
           .child(textButton(t, "mu-third-cancel", "Update the kit instead", (cx) => { this.thirdUpdate = null; cx.notify(); }))))
       .when(tab === "update" && !this.thirdUpdate, (el) => el
@@ -635,7 +635,7 @@ export default class ModsUpdate extends View {
           "The agent that you choose gets the prompt of SETUP-PROMPT.md in a new space. "
           + "It installs the new mods and updates the ones that you did not change. "
           + "It asks you before it replaces a file that exists."))
-        .child(div().text_size(12).font_semibold().text_color(t.muted)
+        .child(div().text_size(12).font_medium().text_color(t.muted)
           .child(update ? "Choose an agent to update the mods:" : "Choose an agent to run the setup again:")))
       .when(tab === "update", (el) => el
         .child(list)
@@ -720,7 +720,7 @@ export default class ModsUpdate extends View {
       .hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => { this.openMod = open ? null : m.name; cx.notify(); })
       .child(div().size(8).flex_none().rounded(4).bg(on ? dot : t.dim))
-      .child(div().flex_none().font_semibold().text_color(on ? t.foreground : t.dim).child(m.name))
+      .child(div().flex_none().font_medium().text_color(on ? t.foreground : t.dim).child(m.name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(m.title && m.title !== m.name ? m.title : ""))
       .when(!on, (el) => el.child(pill("off", t.dim)))
       .when(m.errors.length > 0, (el) => el.child(pill("error", t.blocked)))
@@ -816,7 +816,7 @@ export default class ModsUpdate extends View {
         const on = s.id === shown.id;
         return h_flex().id(`mh-sec-${s.id}`).w_full().h(28).px(8).flex_none().items_center().rounded(5).cursor_pointer()
           .text_size(12.5).bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted)
-          .when(on, (el) => el.font_semibold())
+          .when(on, (el) => el.font_medium())
           .hover((st) => st.bg(on ? t.selected : t.hover))
           .on_click((_e, cx) => this.selectSection(s.id, cx))
           .child(div().truncate().child(s.label));
@@ -846,7 +846,7 @@ export default class ModsUpdate extends View {
         .child(div().flex_none().text_size(11).text_color(t.dim).child(String(s.found.length)))));
     const body = v_flex().id(`mh-found-${this.query}`).flex_1().min_w(0).h_full().px(14).pb(10).overflow_y_scrollbar()
       .children(found.map((s) => v_flex().w_full().flex_none()
-        .child(div().pt(10).pb(2).text_size(11).font_semibold().text_color(t.accent).child(s.label))
+        .child(div().pt(10).pb(2).text_size(11).font_medium().text_color(t.accent).child(s.label))
         .children(s.found.map(({ f, i }) => this.fieldRow(t, s.id, f, i)))));
     return frame.child(nav).child(body);
   }
@@ -911,7 +911,7 @@ export default class ModsUpdate extends View {
         return v_flex().w_full().gap(4)
           .children(rows.map((r, i) => h_flex().w_full().min_h(30).px(8).gap(8).items_center().rounded(6)
             .bg(t.popover).border_1().border_color(t.border)
-            .child(div().w(150).flex_none().truncate().text_size(12).font_semibold().child(r.name))
+            .child(div().w(150).flex_none().truncate().text_size(12).font_medium().child(r.name))
             .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(native(r.folder)))
             .child(textButton(t, `${id}-rm-${i}`, "Remove", (cx) => {
               writeField(f, rows.filter((x) => x.name.toLowerCase() !== r.name.toLowerCase()));

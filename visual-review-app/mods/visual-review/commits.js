@@ -29,7 +29,7 @@ function presetBtn({ id, label, sub, active, t, onClick }) {
     .border_color(active ? t.accent : t.border)
     .hover((s) => s.bg(active ? t.selected : t.hover))
     .on_click(onClick)
-    .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(active ? t.foreground : t.muted).child(label))
+    .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(active ? t.foreground : t.muted).child(label))
     .when(sub, (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(sub)));
 }
 
@@ -52,7 +52,7 @@ export function renderCommitsSidebar({
     .child(
       h_flex().w_full().h(34).px(10).gap(6).items_center().border_b(1).border_color(t.border)
         .child(svg(`${ICONS}/commit.svg`).size(13).text_color(t.accent))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child("Commits"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child("Commits"))
         .child(
           div().id("vr-commits-refresh").size(22).rounded(4).flex().items_center().justify_center()
             .hover((s) => s.bg(t.hover))
@@ -119,7 +119,7 @@ export function renderCommitsSidebar({
               .on_click((e, cx) => onClickCommit(c, Boolean(e?.modifiers?.shift), cx))
               .child(
                 h_flex().gap(5).items_center().min_w(0)
-                  .child(div().flex_none().text_size(10).font_semibold().text_color(isSel ? t.accent : t.dim).child(c.short))
+                  .child(div().flex_none().text_size(10).font_medium().text_color(isSel ? t.accent : t.dim).child(c.short))
                   .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(c.subject || "(no message)"))
                   .when(hl.from === c.hash || hl.to === c.hash, (el) => {
                     const isFrom = hl.from === c.hash;
@@ -127,7 +127,7 @@ export function renderCommitsSidebar({
                     return el.child(
                       h_flex().flex_none().h(15).px(4).items_center().rounded(3)
                         .bg(`${badgeColor}24`).border(1).border_color(`${badgeColor}66`)
-                        .text_size(9).font_semibold().text_color(badgeColor)
+                        .text_size(9).font_medium().text_color(badgeColor)
                         .child(isFrom ? "From" : "To"),
                     );
                   }),

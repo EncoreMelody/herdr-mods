@@ -32,7 +32,7 @@ The head shows collapse, **Agents**, **Terminals**, and **Hidden** tabs (with co
 
 ## Watch out
 
-- Use only the normal weight and `font_bold()` (700), and bold only for titles and real highlights. `font_semibold()` and `font_medium()` can draw a slanted face: with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weights 500 and 600 resolve to an italic instance, while 400 and 700 stay upright.
+- Use the normal weight, `font_medium()` (500) for emphasis and `font_bold()` (700) only for titles and real highlights. Never `font_semibold()` (600): with a variable UI font that has a `slnt` axis (Google Sans Flex on Windows), weight 600 can resolve to an italic instance.
 - `loop("top")` sets `top` itself: give the moving box no `top`, and put its two positions in `from` and `to`. One element takes one `loop` for each property; a "z" that rises and fades is an outer `loop("top")` with an inner `loop("opacity")`.
 - Emoji are not used: the robot is boxes, so it does not depend on the font.
 - The Dock tab bar replaces the block's mod, not the block: keep the id `agents`, because the tab bar looks it up.
