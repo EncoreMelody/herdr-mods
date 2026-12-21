@@ -1067,8 +1067,11 @@ export default class SpecBoard extends View {
     return this.openRounds.has(key) ? this.openRounds.get(key) : defaultOpen;
   }
 
-  roundSection(t, label, count) {
-    return h_flex().mx(12).mt(8).mb(4).gap(8).items_center()
+  roundSection(t, id, label, count, expanded, onToggle) {
+    return h_flex().id(id).mx(8).mt(4).px(4).h(26).flex_none().gap(8).items_center()
+      .rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => onToggle(cx))
+      .child(svg(icon(expanded ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.muted))
       .child(div().text_size(11).font_semibold().text_color(t.muted).child(label))
       .child(div().text_size(10).text_color(t.dim).child(String(count)))
       .child(div().flex_1().h(1).bg(t.border));
@@ -1091,10 +1094,20 @@ export default class SpecBoard extends View {
     const statusBadge = (word, color) => div().h(18).px(7).rounded(9).flex().items_center().text_size(10).font_semibold()
       .bg(tint(color, "22")).text_color(color).child(word);
 
+    const addSection = (prefix, label, count) => {
+      if (!count) return false;
+      const key = `${this.machine ?? ""}:${spec.path}/${prefix}`;
+      const expanded = this.isRoundOpen(key, true);
+      rows.push(this.roundSection(t, `${prefix}-section`, label, count, expanded, (cx) => {
+        this.openRounds.set(key, !expanded);
+        cx.notify();
+      }));
+      return expanded;
+    };
+
     const addTaskRounds = (items, prefix, titlePrefix) => {
       const visible = items.filter((r) => r.report || r.tasks.length || r.files?.length);
-      if (!visible.length) return;
-      rows.push(this.roundSection(t, titlePrefix, visible.length));
+      if (!addSection(prefix, titlePrefix, visible.length)) return;
       for (const r of visible) {
         const word = r.report ? (spec.demo ? spec.review : reviewStatus(this.texts.get(join(spec.path, r.report)))) : null;
         if (r.report) this.text(join(spec.path, r.report), this.cx);
@@ -1134,8 +1147,7 @@ export default class SpecBoard extends View {
 
     const addLensRounds = (items, prefix, titlePrefix) => {
       const visible = (items ?? []).filter((r) => r.report || r.lenses?.length);
-      if (!visible.length) return;
-      rows.push(this.roundSection(t, titlePrefix, visible.length));
+      if (!addSection(prefix, titlePrefix, visible.length)) return;
       for (const r of visible) {
         const lenses = r.lenses ?? [];
         const hasChildren = lenses.length > 0;

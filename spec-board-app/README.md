@@ -28,6 +28,8 @@ The mod is one panel of the [Dock](../dock-app). The panel-open button of the do
 
 The detail has the status, the phase with names, the progress, the level, the mode, the review status, the next action of the checkpoint, the actions, and a tab for each file: **PRD**, **TechSpec**, **Tasks** (the plan and each task with its state), **Reviews** (each `codereview_NN` with APROVADO, APROVADO COM RESSALVAS or REPROVADO, its fix tasks, and the design reviews), **Workflow**, **Snapshot** and **Brief** when they exist.
 
+In **Reviews**, click the heading of **Code review**, **QA**, **Design review** or **Concept** to collapse or expand that section. The count stays visible. Each section starts open and remembers its state for that spec while the panel is loaded.
+
 ## What you can do
 
 - **Read and edit.** The markdown shows rendered. **Edit** opens an editor; **Save** writes the file only if nobody changed it since you opened it. If an agent changed it, the panel says so, and **Reload** reads it again.
