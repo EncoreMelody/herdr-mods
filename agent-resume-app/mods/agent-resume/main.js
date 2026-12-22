@@ -19,7 +19,7 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { notify, theme, props, openOverlay, nextCommand, agents, terminals, hc, run, shared, closeOverlay } from "herdr";
+import { notify, theme, props, openOverlay, nextCommand, agents, terminals, hc, shared, closeOverlay } from "herdr";
 import {
   AGENTS, config, labeled, inspect, sessionState, resumeNow, forget,
   agentForApp, recordWithoutHook, refreshPid,
@@ -92,10 +92,6 @@ export default class AgentResume extends View {
         for (const t of plan.toRefresh) await refreshPid(t.address, t.pid, t.labels?.["resume.pid"]);
         for (const a of plan.toRecord) await recordWithoutHook(a.address, a.agent, a.since);
         if (plan.codexTerms.length > 0) await this.matchCodex(plan.codexTerms, list);
-        for (const t of plan.toUnname) {
-          run("tab.rename", { id: t.labels["herdr.tab"], name: "" });
-          await hc(["label", t.address, "namer.session="]);
-        }
         for (const t of plan.toInspect) {
           const info = await inspect(t.address);
           this.scanner.recordInspect(t.address, t, info, Date.now());

@@ -165,7 +165,7 @@ test("Phase 1B: terminals without live pid back off inspect and invalidate immed
   assert.equal(p.toInspect.length, 1);
 });
 
-test("Phase 1B: late namer.session mismatch queues tab unname immediately", () => {
+test("Phase 1B: a new session keeps the tab name that the person gave", () => {
   const scanner = new ResumeScanner();
   const term = {
     address: "t1",
@@ -176,8 +176,7 @@ test("Phase 1B: late namer.session mismatch queues tab unname immediately", () =
     labels: { "resume.agent": "claude", "resume.session": "sid-new", "namer.session": "sid-old", "resume.pid": "100", "herdr.tab": "tb1" },
   };
   const p = scanner.plan({ list: [term], terminals: [term], agents: [], config: CFG, now: 10_000, agentForApp, autoResume });
-  assert.deepEqual(p.toUnname.map((t) => t.address), ["t1"]);
-  assert.equal(p.hasAsyncWork, true);
+  assert.equal(p.hasAsyncWork, false);
 });
 
 test("Phase 1B: reboot scenario detects waiting terminal and waits settleMs before resuming", () => {

@@ -29,10 +29,9 @@ the AI writes it for you in about 10 seconds.
   model for a name and puts it in the field. You can change it before you save.
 - **The pencil** on a card of the [Kanban](../kanban-app) board and of
   [Agent Cards](../agent-cards-app) opens the same dialog for that agent's tab.
-- **After `/clear` or `/new`**, the agent starts a new session, and the old
-  name is wrong. The [Agent Resume](../agent-resume-app) mod sees the new
-  session id and clears the name that this dialog saved. The cards show the
-  agent's own title again until you name the tab again.
+- **The name stays** until you change it, also when the agent changes its own
+  title or starts a new session (`/clear`, `/new`). To show the agent's own
+  title again, save an empty name.
 
 The Kanban cards show the tab name as the title of the card when a person
 named the tab. The agent's own title is in the tooltip.
@@ -41,8 +40,7 @@ named the tab. The agent's own title is in the tooltip.
 
 - **Agent Resume** *(optional)*: records the session id of each agent on its
   terminal (`resume.session`), which lets Tab Namer read local Claude Code /
-  Codex `.jsonl` logs and automatically clear the tab name after `/clear` or
-  `/new`. Without it (or on remote tabs and plain terminals), the AI button
+  Codex `.jsonl` logs. Without it (or on remote tabs and plain terminals), the AI button
   still works using the terminal screen (`hc read`).
 - **Claude Code or Codex** on this machine, logged in. The mod runs one of them
   once for each click:
@@ -85,14 +83,13 @@ Or do it by hand:
    "mod.open:tab-namer"` in `global`. This replaces Herdr's default F2
    (`tab.rename`). Shift+F2 (`space.rename`) stays.
 3. Install [Agent Resume](../agent-resume-app) *(optional)* to read local
-   `.jsonl` logs and auto-clear names after `/clear` or `/new`, and put its
-   block in every layout that you use (the clear after `/clear` runs only while
-   its block is shown).
+   `.jsonl` logs.
 4. Run `herdr-app check ~/.config/herdr-app/mods/tab-namer`.
 
 ## Limits
 
-- A Codex `/new` clears the name only when Agent Resume can tell the new
-  session. When 2 or more Codex agents work in the same folder, it cannot, and
-  the name stays.
+- After `/clear` or `/new`, a name about the old work stays. Rename the tab, or
+  save an empty name.
+- A tab named exactly like its program (for example `Claude Code`) shows the
+  agent's own title, as in Herdr.
 - Esc closes the dialog without a save.

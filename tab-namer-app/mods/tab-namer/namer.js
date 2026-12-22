@@ -9,9 +9,6 @@ import * as fs from "fs/promises";
 import { exec, hc, home, knownAgents, panes, run, shared, spaces, terminals, focused } from "herdr";
 
 export const SETTINGS = "tab-namer.settings";
-// The label that tells agent-resume which session the name belongs to. When the
-// session of the terminal changes (/clear, /new), agent-resume clears the tab name.
-export const LABEL = "namer.session";
 
 const DEFAULT_MODEL = { claude: "haiku", codex: "gpt-6-luna" };
 const LIMIT = 6000; // characters of session text sent to the model
@@ -289,14 +286,7 @@ export async function generate(t, kitLang) {
   return name;
 }
 
-/** Renames the tab and records the session of the name on the terminal (see LABEL). */
-export async function save(t, name) {
+/** Renames the tab. The name stays until the person changes it, also in a new session. */
+export function save(t, name) {
   run("tab.rename", { id: t.tab.id, name });
-  if (t.terminal) {
-    try {
-      await hc(["label", t.terminal, `${LABEL}=${name && t.session ? t.session : ""}`]);
-    } catch {
-      // The name stays. Only the clear after /clear does not work for it.
-    }
-  }
 }

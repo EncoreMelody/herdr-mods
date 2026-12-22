@@ -57,9 +57,8 @@ A dialog of 460px (Herdr's dialog frame), `popover` background, 18px padding:
   4. Takes the first line of stdout, removes markdown, a "words:" prefix,
      quotes and a final period, and cuts it to 60 characters. Puts it in the
      field, selected.
-- **Save** also writes the label `namer.session=<session>` on the terminal
-  (empty for an empty name). The Agent Resume mod clears the tab name when
-  `resume.session` of the terminal is no longer that session (`/clear`, `/new`).
+- **Save** only renames the tab. No mod clears the name after that, also not when
+  the agent changes its title or its session (`/clear`, `/new`).
 - Esc closes the dialog (`on_key_down` on the root: the text field holds the
   keyboard, so Herdr does not close it first).
 
@@ -73,8 +72,7 @@ A dialog of 460px (Herdr's dialog frame), `popover` background, 18px padding:
 - `herdr` functions: `props`, `focused`, `spaces`, `terminals`, `shared`,
   `knownAgents`, `exec`, `hc`, `home`, `run`, `closeOverlay`, `nextCommand`;
   `fs/promises` (`readFile`, `readdir`).
-- Commands: `tab.rename`. Programs: `claude` or `codex`, and `hc label`,
-  `hc read`.
+- Commands: `tab.rename`. Programs: `claude` or `codex`, and `hc read`.
 - `keys.json`: `"f2": "mod.open:tab-namer"` in `global` (it replaces Herdr's
   `tab.rename` key).
 - `kit.json`: the settings `provider`, `model`, `nameLang` in
@@ -82,7 +80,6 @@ A dialog of 460px (Herdr's dialog frame), `popover` background, 18px padding:
 - Other mods of this kit: `kanban` and `agent-cards` show a pencil when
   `mods/tab-namer/mod.json` exists and open the dialog with
   `openOverlay({ mod: "tab-namer", kind: "dialog", width: 460, props: { tab, terminal } })`.
-  `agent-resume` clears the name after a new session.
 
 ## Watch out
 
@@ -107,7 +104,4 @@ A dialog of 460px (Herdr's dialog frame), `popover` background, 18px padding:
   the dialog with the tab name and the **Generate with AI** button.
 - `herdr-app do tab-namer.generate` puts a name of 2 to 5 words in the field in
   about 10 s.
-- Save renames the tab, and `hc get <terminal> --json` shows
-  `namer.session` equal to `resume.session`.
-- With a terminal whose `namer.session` differs from `resume.session`, the
-  Agent Resume mod gives the tab its number again within 3 s.
+- Save renames the tab, and the name stays after `/clear`.

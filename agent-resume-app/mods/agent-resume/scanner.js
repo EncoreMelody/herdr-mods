@@ -156,11 +156,6 @@ export class ResumeScanner {
 
     const toRecord = this.unlabeledAgents(terminals, agents, now, config.noHook, agentForApp);
     const codexTerms = list.filter((t) => t.status && t.labels["resume.agent"] === "codex");
-    const toUnname = list.filter((t) => {
-      const named = t.labels["namer.session"];
-      const current = t.labels["resume.session"];
-      return named && current && named !== current && t.labels["herdr.tab"];
-    });
     this.scans++;
 
     const hasAsyncWork =
@@ -169,10 +164,9 @@ export class ResumeScanner {
       toRefresh.length > 0 ||
       toRecord.length > 0 ||
       codexTerms.length > 0 ||
-      toUnname.length > 0 ||
       toResume.length > 0 ||
       toInspect.length > 0;
 
-    return { toForget, toCheckExit, toRefresh, toRecord, codexTerms, toUnname, toResume, toInspect, waiting, hasAsyncWork };
+    return { toForget, toCheckExit, toRefresh, toRecord, codexTerms, toResume, toInspect, waiting, hasAsyncWork };
   }
 }
