@@ -243,6 +243,21 @@ test("a focus change in the same project moves only the view", async () => {
   assert.equal(f.posts.filter(p => p.path.endsWith("/context")).at(-1).body.context.view.pane, "p2");
 });
 
+test("a theme change goes to the companion and does not make a new project revision", async () => {
+  const f = fixture(), s = createControllerState();
+  Object.assign(s, { companionOpen: true, activeHost: "core", primaryPid: 1, primaryStartTicks: "abc", helperInstanceId: "instance" });
+  f.put("routing", s);
+  let theme = "atom-one-dark";
+  f.api.settings = () => ({ theme });
+  f.render(); f.timers.at(-1).fire(); await f.drain();
+  const rev = f.get("context").projectRev;
+  theme = "catppuccin-latte";
+  f.render(); f.timers.at(-1).fire(); await f.drain();
+  assert.equal(f.get("context").projectRev, rev);
+  assert.equal(f.get("context").look.theme, "catppuccin-latte");
+  assert.equal(f.posts.filter(p => p.path.endsWith("/context")).at(-1).body.context.look.theme, "catppuccin-latte");
+});
+
 test("Return shows a Git tab in its stack and a tab entry in a tab, never through the bar button", () => {
   const f = fixture(), ran = [];
   f.api.run = (k, body) => ran.push([k, body]);

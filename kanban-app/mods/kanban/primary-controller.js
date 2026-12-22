@@ -1,5 +1,6 @@
 import { CAPABILITIES, MOD_BY_PANEL_ID, TIMEOUTS, hasDrafts, isGuest } from "./protocol.js";
 import { applyPushed } from "./guest-sync.js";
+import { lookOf, sameLook } from "./look.js";
 import { createRpcClient } from "./rpc-client.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { isPowerDockEligible, liveContext, panelBlock, powerDockOff, publishMovable, reconcileGit, switchLocal, uid, visiblePanel } from "./bar-bridge.js";
@@ -147,7 +148,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
       if (!returning) {
         const details = await send("ensure", { primaryAppHome, companionHome, targetCommand, context: get("context"),
           capabilities: CAPABILITIES, requiredPanelId: panelId, targetDisplay: get("targetDisplay") || "auto",
-          prefs: { theme: api.settings().theme, lang: api.shared("herdr-mods.lang"), disabled: disabled() } }, TIMEOUTS.coldLaunchMs);
+          prefs: { lang: api.shared("herdr-mods.lang"), disabled: disabled() } }, TIMEOUTS.coldLaunchMs);
         if (!details.ok) { result = details; return; }
         if (off()) { await send("close-companion", { reason: "disabled" }); return; }
         const { primaryPid, primaryStartTicks, helperInstanceId } = details;
@@ -254,18 +255,19 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
       return reconcileGit(api, root, read(), name);
     }
     rollbackSent = false;
-    const current = liveContext(api), key = JSON.stringify(current);
+    const current = { ...liveContext(api), look: lookOf(api) }, key = JSON.stringify(current);
     if (signature !== key) {
       signature = key;
       timer?.cancel();
       const apply = cx => {
         if (closed || off()) return;
         const prior = get("context");
-        // A change of terminal in the same project moves only the view: it must not cancel a transfer.
-        const same = prior && Object.keys(current).every(k => k === "view" || prior[k] === current[k]);
+        // A change of terminal in the same project moves only the view, and a change of theme only the look:
+        // they must not cancel a transfer.
+        const same = prior && Object.keys(current).every(k => k === "view" || k === "look" || prior[k] === current[k]);
         const sameView = JSON.stringify(prior?.view) === JSON.stringify(current.view);
         const context = { ...current, projectRev: (prior?.projectRev || 0) + (same ? 0 : 1) };
-        if (!same || !sameView || !read().context) put("context", context);
+        if (!same || !sameView || !sameLook(prior?.look, current.look) || !read().context) put("context", context);
         if (!same || !read().context) {
           save(reconcileContext(read(), context).state);
         }

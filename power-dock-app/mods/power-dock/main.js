@@ -1,8 +1,9 @@
 import { View, div } from "gpui-kit";
-import { appHome, checking, closeOverlay, exec, focused, nextCommand, panes, props, readTextFile, run, setShared, shared, spaces, window } from "herdr";
+import { appHome, checking, closeOverlay, exec, focused, nextCommand, panes, props, readTextFile, run, setShared, shared, spaces, themes, window, writeTextFile } from "herdr";
 import { activePanels, allPanels, createTree, findGroupOf, placePanel, removePanel, reorderTab, selectTab, swapSides, toHerdrLayout, withSizes } from "./layout-tree.js";
 import { DIAG_SOURCES, loadDiagnostics, mergeDiagnostics } from "./diagnostics.js";
 import { createGuestSync, planView, sameView } from "./guest-sync.js";
+import { applyLook, sameLook } from "./look.js";
 import { MOD_BY_PANEL_ID, PROTOCOL_VERSION, hasDrafts, isGuest } from "./protocol.js";
 import { createRpcClient } from "./rpc-client.js";
 import { renderSurface } from "./ui.js";
@@ -45,7 +46,7 @@ export default class PowerDock extends View {
         put("context", session.context);
         if (session.prefs?.lang) setShared("herdr-mods.lang", session.prefs.lang);
         setShared("herdr-mods.disabled", session.prefs?.disabled || []);
-        if (session.prefs?.theme) run("app.theme", { name: session.prefs.theme });
+        this.followLook(session.context?.look, cx);
         const saved = get("tree");
         if (saved?.instance === session.helperInstanceId) {
           this.tree = saved.tree;
@@ -116,6 +117,26 @@ export default class PowerDock extends View {
 
   syncGuests() { return this.guests.run(appHome() + "/shared.json"); }
 
+  // Shows the theme and the colors of the main window. One change at a time: the newest look wins.
+  followLook(look, cx) {
+    if (!look?.theme || !cx || sameLook(look, this.look)) return;
+    this.look = look;
+    if (this.styling) return;
+    this.styling = true;
+    cx.spawn(async cx => {
+      try {
+        for (let applied; !this.closed && applied !== this.look;) {
+          applied = this.look;
+          const done = await applyLook(applied, { primaryAppHome: this.session.primaryAppHome, companionHome: appHome(),
+            readTextFile, writeTextFile, themes, run, sleep: ms => cx.sleep(ms) }).catch(() => false);
+          if (done || this.look !== applied) continue;
+          this.look = null; // the next message of the main window tries again
+          break;
+        }
+      } finally { this.styling = false; }
+    });
+  }
+
   // Shows the space and the terminal of the main window, so that guest panels find the same project.
   followView(view) {
     if (!view?.space || sameView(view, this.view)) return;
@@ -169,6 +190,7 @@ export default class PowerDock extends View {
     if (!result.ok || result.helperInstanceId !== this.session.helperInstanceId) return;
     const rev = result.context?.projectRev;
     this.followView(result.context?.view);
+    this.followLook(result.context?.look, cx);
     if (rev > (get("context")?.projectRev ?? -1)) {
       put("context", result.context);
       for (const [id, mode] of Object.entries(get("panelMode") || {})) {

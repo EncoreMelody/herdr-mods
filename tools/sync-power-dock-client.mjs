@@ -4,7 +4,7 @@ import { join } from "node:path";
 const root = join(import.meta.dirname, "..");
 const source = join(root, "power-dock-app/mods/power-dock");
 const editors = ["protocol", "diagnostics", "draft-store", "draft-writer", "panel-bridge"];
-const bars = ["protocol", "diagnostics", "state-machine", "rpc-client", "bar-bridge", "guest-sync", "primary-controller"];
+const bars = ["protocol", "diagnostics", "state-machine", "rpc-client", "bar-bridge", "guest-sync", "look", "primary-controller"];
 const targets = {
   "dock-app/mods/tabs-dock": bars,
   "kanban-app/mods/kanban": bars,
