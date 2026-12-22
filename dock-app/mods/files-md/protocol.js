@@ -62,6 +62,7 @@ export const CAPABILITIES = {
 export const TIMEOUTS = {
   coldLaunchMs: 12000,
   warmMoveMs: 6000,
+  remoteMoveMs: 45000, // the panel reads the project over SSH before it is ready
   rpcMs: 2000,
   coalesceMs: 80,
   flushUnmountedMs: 300,
@@ -194,28 +195,39 @@ const WSL_SLASH_RE = /^\/\/wsl(\$|\.localhost)\//i;
 const POSIX_ABS_RE = /^\/(?!\/)/;
 const WIN_DRIVE_RE = /^[A-Za-z]:[\\/]/;
 
+/** The identity of a folder on a machine (null: this computer). Unix paths of a machine keep their case. */
+export function projectId(folder, machine = null) {
+  if (!machine) return canonicalPath(folder);
+  const path = String(folder ?? "").trim();
+  return `${machine}\0${WIN_DRIVE_RE.test(path) ? canonicalPath(path) : path.replace(/\/+/g, "/").replace(/(.)\/$/, "$1")}`;
+}
+
 export function classifyContext(input = {}) {
-  const { machine = null, cwd = null, wsl = false } = input;
+  const { cwd = null, wsl = false } = input;
+  const machine = String(input.machine ?? "").trim() || null;
   const rawCwd = cwd == null ? null : String(cwd);
-  if (machine != null && String(machine).trim() !== "") {
-    return { supported: false, reason: "ssh", cwd: rawCwd, canonicalCwd: null };
-  }
   const trimmed = rawCwd == null ? "" : rawCwd.trim();
+  if (machine) {
+    const supported = WIN_DRIVE_RE.test(trimmed) || POSIX_ABS_RE.test(trimmed);
+    return { supported, reason: supported ? null : "unknown", machine, cwd: rawCwd,
+      canonicalCwd: supported ? projectId(trimmed, machine).split("\0")[1] : null };
+  }
   if (
     Boolean(wsl) ||
     WSL_UNC_RE.test(trimmed) ||
     WSL_SLASH_RE.test(trimmed) ||
     POSIX_ABS_RE.test(trimmed)
   ) {
-    return { supported: false, reason: "wsl", cwd: rawCwd, canonicalCwd: null };
+    return { supported: false, reason: "wsl", machine, cwd: rawCwd, canonicalCwd: null };
   }
   if (WIN_DRIVE_RE.test(trimmed)) {
     return {
       supported: true,
       reason: null,
+      machine,
       cwd: rawCwd,
       canonicalCwd: canonicalPath(trimmed),
     };
   }
-  return { supported: false, reason: "unknown", cwd: rawCwd, canonicalCwd: null };
+  return { supported: false, reason: "unknown", machine, cwd: rawCwd, canonicalCwd: null };
 }

@@ -154,7 +154,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
       placed = true;
       const queued = await command(send, returning ? "prepareReturn" : "placeTentative", params);
       if (!queued.ok) { result = queued; return; }
-      const end = Date.now() + TIMEOUTS.warmMoveMs;
+      const end = Date.now() + (!isGuest(panelId) && get("context")?.machine ? TIMEOUTS.remoteMoveMs : TIMEOUTS.warmMoveMs);
       while (!responses.has(reqId) && !stopped() && Date.now() < end) {
         await cx.sleep(80);
         if (!responses.has(reqId) && !stopped()) await inbox(job);
@@ -212,6 +212,12 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
     const returning = kind === "return" || (panel.owner === "companion" && ["retry", "open-local"].includes(kind));
     const mode = request.mode || (kind.startsWith("move-") ? kind.slice(5) : previous?.mode || "tab");
     if (!["tab", "beside", "below"].includes(mode)) return;
+    // The panel would pause there and never answer.
+    if (!returning && !isGuest(panelId) && get("context")?.supported === false) {
+      notice({ panelId, mode, kind: "error", message: "The panel stays in the main window.",
+        actions: ["open-local", "dismiss-notice"] });
+      return;
+    }
     // "direct": the person chose to open panels in PowerDock, so the click is the answer.
     if (!returning && !state.firstMoveSeen && !request.direct && kind !== "continue-move") {
       notice({ kind: "first-move", panelId, mode }); return;

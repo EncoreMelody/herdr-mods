@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CODES, LIMITS } from "../mods/power-dock/protocol.js";
+import { CODES, LIMITS, sha256Hex } from "../mods/power-dock/protocol.js";
 import {
   draftKey,
   readDraft,
@@ -289,4 +289,22 @@ test("TC-05 concurrent flush waits for disk, retries a failed write and preserve
   assert.equal((await writer.clearMatching(key, 1)).cleared, false);
   assert.equal((await readDraft(io, dir, key)).record.payload.text, "newer");
   writer.dispose();
+});
+
+test("drafts of the same folder on two machines stay apart, local keys do not change", async () => {
+  const dir = "C:/tmp/pd-drafts-ssh", io = makeMemIo();
+  invalidateQuotaCache(dir);
+  const target = { worktree: "D:/Repo", panelId: "specs", targetRel: "a.md" };
+  assert.equal(draftKey(target), sha256Hex("d:/repo\0specs\0a.md").slice(0, 32));
+  assert.equal(draftKey({ ...target, machine: null }), draftKey(target));
+  const local = await writeDraft(io, dir, { record: { ...target, payload: { text: "local" } } });
+  const remote = await writeDraft(io, dir, { record: { ...target, machine: "vps", payload: { text: "remote" } } });
+  assert.notEqual(local.record.key, remote.record.key);
+  assert.equal(remote.record.machine, "vps");
+  const texts = async machine => (await listDraftsForWorktree(io, dir, "D:/Repo", machine)).drafts.map(d => d.payload.text);
+  assert.deepEqual(await texts(), ["local"]);
+  assert.deepEqual(await texts("vps"), ["remote"]);
+  const cleared = await clearDraft(io, dir, { key: remote.record.key, expectedRevision: 1 });
+  assert.equal(cleared.record.machine, "vps");
+  assert.deepEqual(await texts(), ["local"]);
 });

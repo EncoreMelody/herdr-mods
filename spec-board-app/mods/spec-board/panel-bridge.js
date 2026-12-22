@@ -71,14 +71,13 @@ export function shouldDiscardRead(startedRev, currentProjectRev) {
 
 export function unsupportedContextNotice(context) {
   if (context?.supported) return null;
-  if (context?.reason === "ssh") return "SSH projects are unavailable in PowerDock. Choose a local project.";
-  if (context?.reason === "wsl") return "WSL projects are unavailable in PowerDock. Choose a local project.";
-  return "Choose a local Windows project in the main window.";
+  if (context?.reason === "wsl") return "WSL projects are unavailable in PowerDock. Choose a local Windows or SSH project.";
+  return "Choose a local Windows or SSH project in the main window.";
 }
 
 export function formatRecoveryBanner(record, conflict = false) {
   const target = record.targetRel || "Git commit message";
   const base = record.baseHash || record.baseHead || "unknown";
   return (conflict ? "The file changed on disk. Review both versions. " : "Unsaved draft · ") +
-    [record.worktree, target, new Date(record.updatedAt).toLocaleString(), "Base " + base.slice(0, 12)].join(" · ");
+    [(record.machine ? record.machine + ": " : "") + record.worktree, target, new Date(record.updatedAt).toLocaleString(), "Base " + base.slice(0, 12)].join(" · ");
 }

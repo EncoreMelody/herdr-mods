@@ -1,4 +1,4 @@
-import { MOD_BY_PANEL_ID, classifyContext, hashId, isGuest } from "./protocol.js";
+import { MOD_BY_PANEL_ID, classifyContext, hashId, isGuest, projectId } from "./protocol.js";
 
 export function atEvent(e) {
   const p = e?.position;
@@ -92,7 +92,7 @@ export function dispatchPowerDockAction(api, action) {
 /** Opens a local panel in the companion, for the "PowerDock" open mode. False: the bar opens it itself. */
 export function openInPowerDock(api, panelId, options) {
   if (!isPowerDockEligible(panelId, options)) return false;
-  // Files, Specs and Git cannot show an SSH or WSL project there.
+  // Files, Specs and Git cannot show a WSL project there.
   if (!isGuest(panelId) && !liveContext(api).supported) return false;
   dispatchPowerDockAction(api, { panelId, action: "move-tab", direct: true });
   return true;
@@ -115,10 +115,12 @@ export function focusOrTogglePanel(api, panelId) {
 export function liveContext(api) {
   const f = api.focused(), space = api.spaces().find(s => s.active);
   const pane = f?.pane ? api.panes().find(p => p.pane === f.pane) : null;
-  const machine = pane?.machine || space?.machine || (f?.terminal?.includes("/") ? f.terminal.split("/")[0] : null);
+  // As in the panels: a peek (no pane) can show a terminal of another machine than the space.
+  const machine = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) :
+    pane?.machine ?? space?.machine ?? null;
   const context = classifyContext({ machine, cwd: pane?.cwd || f?.cwd, wsl: api.settings().wsl });
   // `view` is what the main window shows. Guest panels find their project from it.
-  return { ...context, projectHash: context.supported ? hashId(context.canonicalCwd) : null,
+  return { ...context, projectHash: context.supported ? hashId(projectId(context.cwd, context.machine)) : null,
     view: { space: space?.id ?? null, pane: f?.pane ?? null } };
 }
 

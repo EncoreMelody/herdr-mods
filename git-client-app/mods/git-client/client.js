@@ -302,7 +302,10 @@ export class Client {
 
   // The folder that the panel shows without a jump: props.folder, else the focused terminal's.
   baseLocation() {
-    if (this.companion) return { cwd: companionContext(this.props, shared)?.cwd, on: null, projectRev: this.projectRev };
+    if (this.companion) {
+      const context = companionContext(this.props, shared);
+      return { cwd: context?.cwd, on: context?.machine ?? null, projectRev: this.projectRev };
+    }
     if (this.folder) return { cwd: this.folder, on: this.folderOn };
     const space = spaces().find((s) => s.active), f = focused();
     const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;

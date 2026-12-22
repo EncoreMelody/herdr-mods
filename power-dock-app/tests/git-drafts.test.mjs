@@ -93,3 +93,15 @@ test("only Client gets props, tentative panels are read-only, watches and timers
   assert.match(source("history"), /if \(!this\.host\.companion\) \{\s*if \(!this\.watching\) this\.refresh\(cx, true\);\s*this\.warm\(cx\);\s*\}/);
   assert.match(source("client"), /if \(this\.companion && this\.loadedRev === this\.projectRev\)/);
 });
+
+test("commit drafts of the same checkout path on two machines stay apart", async () => {
+  const files = new Map();
+  const session = factory({ dir: "C:/app/ssh-drafts", storeIo: { readdir: async () => [],
+    readTextFile: async file => files.get(file) ?? null, writeTextFile: async (file, value) => { files.set(file, value); } } });
+  session.capture({ worktree: "D:/a", machine: "vps", text: "remote" });
+  await session.flush();
+  assert.equal((await session.lookup("D:/a")).code, "NOT_FOUND");
+  const { record } = await session.lookup("D:/a", "vps");
+  assert.equal(record.payload.text, "remote");
+  assert.equal((await session.clearMatching("D:/a", 1, record.machine)).cleared, true);
+});

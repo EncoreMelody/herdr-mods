@@ -12,6 +12,7 @@ import {
   buildCapabilitiesForPanels,
   isCompatibleHandshake,
   classifyContext,
+  projectId,
 } from "../mods/power-dock/protocol.js";
 import {
   createTree,
@@ -54,59 +55,77 @@ test("TC-01: protocol hashes, utf8 bytes, canonicalPath, classifyContext, handsh
 
   // 4-branch classifyContext
   assert.deepEqual(classifyContext({ machine: "devbox", cwd: "D:\\repo", wsl: false }), {
-    supported: false,
-    reason: "ssh",
+    supported: true,
+    reason: null,
+    machine: "devbox",
     cwd: "D:\\repo",
-    canonicalCwd: null,
+    canonicalCwd: "d:/repo",
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "\\\\wsl$\\Ubuntu\\home\\a", wsl: false }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "\\\\wsl$\\Ubuntu\\home\\a",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "\\\\wsl.localhost\\Ubuntu\\home\\user\\repo", wsl: false }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "\\\\wsl.localhost\\Ubuntu\\home\\user\\repo",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "//wsl.localhost/Ubuntu/home/user/repo", wsl: false }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "//wsl.localhost/Ubuntu/home/user/repo",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "//wsl$/Ubuntu/home/user/repo", wsl: false }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "//wsl$/Ubuntu/home/user/repo",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "/home/user/repo", wsl: false }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "/home/user/repo",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "D:\\MyProjects\\A\\", wsl: true }), {
     supported: false,
     reason: "wsl",
+    machine: null,
     cwd: "D:\\MyProjects\\A\\",
     canonicalCwd: null,
   });
   assert.deepEqual(classifyContext({ machine: "", cwd: "D:\\MyProjects\\A\\", wsl: false }), {
     supported: true,
     reason: null,
+    machine: null,
     cwd: "D:\\MyProjects\\A\\",
     canonicalCwd: "d:/myprojects/a",
   });
   assert.deepEqual(classifyContext({ machine: null, cwd: "", wsl: false }), {
     supported: false,
     reason: "unknown",
+    machine: null,
     cwd: "",
     canonicalCwd: null,
   });
+  // SSH: Unix paths keep their case, and a machine without a folder has no project.
+  const unix = classifyContext({ machine: "vps", cwd: "/home/Me/Repo/", wsl: true });
+  assert.equal(unix.supported, true);
+  assert.equal(unix.canonicalCwd, "/home/Me/Repo");
+  assert.equal(classifyContext({ machine: "vps", cwd: null }).reason, "unknown");
+  assert.equal(projectId("D:\\Repo"), "d:/repo");
+  assert.notEqual(projectId("/x/Repo", "vps"), projectId("/x/repo", "vps"));
+  assert.notEqual(projectId("/x/repo", "vps"), projectId("/x/repo", "other"));
+  assert.equal(projectId("/", "vps"), "vps\0/");
 
   // Handshake: compatible with missing optional git-client
   const noGit = buildCapabilitiesForPanels(["files", "specs"]);

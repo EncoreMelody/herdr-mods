@@ -1,6 +1,6 @@
 # PowerDock
 
-Keep the terminal on one display and put your panels on another: Files, Specs, Git, CI, Cleanup Dash, Pull requests, Issues, Quota, Skills, Automations, Daily, Insights and Visual Review. PowerDock follows the active terminal of the main window. Files, Specs and Git work there with local Windows folders only: for SSH, WSL or an unknown folder they pause and show a notice. The other panels also work with a space on another machine.
+Keep the terminal on one display and put your panels on another: Files, Specs, Git, CI, Cleanup Dash, Pull requests, Issues, Quota, Skills, Automations, Daily, Insights and Visual Review. PowerDock follows the active terminal of the main window. All panels work with local Windows folders and with projects on another machine over SSH. For WSL or an unknown folder, Files, Specs and Git pause and show a notice.
 
 ![Files and Git in PowerDock](preview.png)
 
@@ -13,9 +13,9 @@ Keep the terminal on one display and put your panels on another: Files, Specs, G
 
 ## Open every panel in PowerDock
 
-Click the first button of the Panels dock until it shows **PowerDock** (Auto → Side → Modal → PowerDock), or set **Where panels open** in PowerMods. A click on a panel or a view then opens it in the companion as a tab, with no question. Files, Specs and Git open in the main window, as in Auto, when the project is not a local Windows folder. The choice shows only on Windows, while PowerDock is installed and on.
+Click the first button of the Panels dock until it shows **PowerDock** (Auto → Side → Modal → PowerDock), or set **Where panels open** in PowerMods. A click on a panel or a view then opens it in the companion as a tab, with no question. Files, Specs and Git open in the main window, as in Auto, when the project is in WSL or its folder is unknown. The choice shows only on Windows, while PowerDock is installed and on.
 
-For keyboard access, bind commands such as `tabs-dock.pd-menu:files`, `kanban.pd-menu:specs` or `tabs-dock.pd-menu:changes` in Herdr. Use Up, Down or Tab and Enter in the menu. Use Tab and Enter in the confirmation dialog. Escape dismisses the overlay. During a move the menu offers cancellation. Retry after a failure, or choose **Open locally**. If ownership is uncertain, close the companion and check again before editing.
+For keyboard access, bind commands such as `tabs-dock.pd-menu:files`, `kanban.pd-menu:specs` or `tabs-dock.pd-menu:changes` in Herdr. Use Up, Down or Tab and Enter in the menu. Use Tab and Enter in the confirmation dialog. Escape dismisses the overlay. During a move the menu offers cancellation. A move of Files, Specs or Git can take up to 45 seconds over a slow SSH connection. Retry after a failure, or choose **Open locally**. If ownership is uncertain, close the companion and check again before editing.
 
 ## What runs locally
 
@@ -35,7 +35,7 @@ Automations, issue actions, reminders and jobs stay in the window that started t
 
 ## Drafts and recovery
 
-Specs edits and Git commit messages are stored as local plaintext in `~/.config/herdr-app/data/power-dock/drafts/`. The worktree and target identify each draft. Both windows use the same revision checks. Recovery offers **Restore**, **Keep for later** and **Discard**. Restoring fills the editor. Saving a document or committing still requires your action. Review conflicts before saving.
+Specs edits and Git commit messages are stored as local plaintext in `~/.config/herdr-app/data/power-dock/drafts/`. The machine, the worktree and the target identify each draft. Drafts of a project on another machine also stay on this computer. Both windows use the same revision checks. Recovery offers **Restore**, **Keep for later** and **Discard**. Restoring fills the editor. Saving a document or committing still requires your action. Review conflicts before saving.
 
 The payload limit is 512 KiB per draft, with 768 KiB per serialized record and 16 MiB across active records. A full store or failed save can block a transfer. Keep a separate copy of the text if you see a write error. A forced exit can lose edits since the last successful flush. A successful save or commit clears only the matching revision.
 

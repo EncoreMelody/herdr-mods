@@ -346,7 +346,7 @@ export default class Files extends View {
   source() {
     if (!this.companion) return location();
     const context = companionContext(this.props, shared);
-    return { cwd: context?.supported ? context.cwd : null, on: null, projectRev: context?.projectRev };
+    return { cwd: context?.supported ? context.cwd : null, on: context?.machine ?? null, projectRev: context?.projectRev };
   }
 
   paused() {

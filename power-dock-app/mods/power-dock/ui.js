@@ -14,9 +14,8 @@ const panels = {
 const labels = Object.fromEntries(Object.entries(panels).map(([id, [label]]) => [id, label]));
 const panelIcon = id => "mods/" + (panels[id]?.[1] || "power-dock/dock") + ".svg";
 const notices = {
-  ssh: "Files, Specs and Git show only local projects here.",
-  wsl: "Files, Specs and Git show only local projects here.",
-  unknown: "Choose a local Windows project in the main window.",
+  wsl: "Files, Specs and Git do not show WSL projects here.",
+  unknown: "Choose a local Windows or SSH project in the main window.",
 };
 const actions = { "continue-move": "Continue move", "dismiss-notice": "Cancel",
   retry: "Retry", "open-local": "Open locally", cancel: "Cancel", focus: "Focus in companion", return: "Return to main window" };
@@ -73,7 +72,8 @@ export function renderSurface(view) {
   }
 
   const context = shared("power-dock.context");
-  const message = context?.supported ? context.cwd : notices[context?.reason] || notices.unknown;
+  const where = (context?.machine ? context.machine + ": " : "") + (context?.cwd || "");
+  const message = context?.supported ? where : notices[context?.reason] || notices.unknown;
   const heading = text => div().text_size(15).font_medium().text_color(t.foreground).child(text);
   const close = () => p.overlay && closeOverlay(p.overlay);
 
@@ -91,9 +91,10 @@ export function renderSurface(view) {
         .child(div().min_w(0).truncate().child(view.error))).child(div().flex_1());
     } else if (context?.supported || (context?.cwd && allPanels(shared("power-dock.tree")?.tree).every(isGuest))) {
       const { name, parent } = splitPath(context.cwd);
-      root.child(h_flex().min_w(0).flex_1().items_center().gap(6).tooltip(context.cwd)
+      root.child(h_flex().min_w(0).flex_1().items_center().gap(6).tooltip(where)
         .child(svg(icon("folder")).size(13).flex_none().text_color(t.accent))
         .child(div().flex_none().text_size(12.5).font_medium().text_color(t.foreground).child(name))
+        .when(Boolean(context.machine), e => e.child(div().flex_none().text_size(11.5).text_color(t.muted).child("on " + context.machine)))
         .when(Boolean(parent), e => e.child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(parent))));
     } else {
       const warn = t.blocked || t.ansi3 || t.accent;
@@ -268,10 +269,9 @@ export function renderSurface(view) {
       notice.actions || (first ? ["continue-move", "dismiss-notice"] : ["retry", "dismiss-notice"]);
     root.child(heading(placeholder ? (uncertain ? "Confirm panel location" : "Open in PowerDock") :
       first ? "Move " + labels[panelId] + " to PowerDock?" : "PowerDock"))
-      .child(div().text_color(t.muted).child(isGuest(panelId) ? context?.cwd || "" : message));
-    if (!placeholder) root.child(div().text_color(t.muted).child(notice.message ||
-      isGuest(panelId) ? "The panel starts again there. Text that you typed in its forms is lost." :
-      "Selection, expanded folders, filters and scroll position may reset. Unsaved drafts stay with this checkout."));
+      .child(div().text_color(t.muted).child(isGuest(panelId) ? where : message));
+    if (!placeholder) root.child(div().text_color(t.muted).child(notice.message || (isGuest(panelId) ? "The panel starts again there. Text that you typed in its forms is lost." :
+      "Selection, expanded folders, filters and scroll position may reset. Unsaved drafts stay with this checkout.")));
     const row = h_flex().gap(6);
     for (const action of choices) row.child(button(actions[action] || action, () => {
       view.answered = true;

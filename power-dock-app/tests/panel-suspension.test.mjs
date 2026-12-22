@@ -62,7 +62,7 @@ test("only the current project can confirm readiness and stale reads are discard
   assert.deepEqual(ran, ["power-dock.forward"]);
   assert.ok(shouldDiscardRead(1, 3));
   assert.equal(shouldDiscardRead(3, 3), false);
-  for (const reason of ["ssh", "wsl", "unknown"]) assert.match(unsupportedContextNotice({ reason }), /local/i);
+  for (const reason of ["wsl", "unknown"]) assert.match(unsupportedContextNotice({ reason }), /local/i);
   const source = readFileSync("dock-app/mods/files-md/main.js", "utf8");
   for (const pattern of [/await directory[^;]+;\s*if \(!this.current/, /await fileIndex[^;]+; if \(this.current/,
     /this.file !== path \|\| !this.current/, /this.poll\?\.cancel/, /this.watches.cancelAll/, /publishReady\(\{/,

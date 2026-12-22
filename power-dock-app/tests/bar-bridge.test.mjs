@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { atEvent, buildPlacementMenu, focusOrTogglePanel, movedContent, openInPowerDock, panelBlock, switchLocal, panelStatusLabel,
+import { atEvent, buildPlacementMenu, focusOrTogglePanel, liveContext, movedContent, openInPowerDock, panelBlock, switchLocal, panelStatusLabel,
   reconcileGit, visiblePanel } from "../mods/power-dock/bar-bridge.js";
 import { createPrimaryController } from "../mods/power-dock/primary-controller.js";
 import { createControllerState } from "../mods/power-dock/state-machine.js";
@@ -217,9 +217,12 @@ test("a guest moves with its props and no flush, and a routing saved by version 
   assert.ok(!f.calls.some(c => String(c).startsWith("tokenhound.")));
 });
 
-test("Files stays local for an SSH project in the PowerDock mode, a guest does not", () => {
+test("in the PowerDock mode Files opens an SSH project there and stays local for WSL", () => {
   const f = fixture(), options = { root: f.api.layout(), mods: f.mods, entries: f.entries };
   f.api.spaces = () => [{ id: "s", active: true, machine: "box", tabs: [] }];
+  assert.equal(openInPowerDock(f.api, "files", options), true);
+  f.api.spaces = () => [];
+  f.setCwd("/home/me/repo");
   assert.equal(openInPowerDock(f.api, "files", options), false);
   assert.equal(openInPowerDock(f.api, "quota", options), true);
 });
@@ -267,4 +270,42 @@ test("the Git stack shows a placeholder for a moved tab until PowerDock is off",
   assert.equal(movedContent(f.api, "prs").props.panelId, "prs");
   f.state["herdr-mods.disabled"] = ["power-dock"];
   assert.equal(movedContent(f.api, "prs"), null);
+});
+
+test("the context names the machine of the shown terminal, also in a peek", () => {
+  const { api } = fixture();
+  api.spaces = () => [{ id: "s", active: true, machine: "vps", tabs: [] }];
+  api.panes = () => [{ pane: "p", cwd: "/home/me/Repo" }];
+  api.focused = () => ({ pane: "p", terminal: "vps/t1" });
+  const remote = liveContext(api);
+  assert.deepEqual([remote.supported, remote.machine, remote.cwd], [true, "vps", "/home/me/Repo"]);
+  api.focused = () => ({ pane: null, terminal: "t1", cwd: "D:/a" });
+  const local = liveContext(api);
+  assert.deepEqual([local.supported, local.machine], [true, null]);
+  api.focused = () => ({ pane: null, terminal: "other/t1", cwd: "D:/a" });
+  assert.equal(liveContext(api).machine, "other");
+  assert.notEqual(liveContext(api).projectHash, local.projectHash);
+});
+
+test("a machine change makes a new project revision, a WSL project does not start a transfer", async () => {
+  const f = fixture();
+  f.render();
+  const rev = f.get("context").projectRev;
+  f.api.focused = () => ({ pane: null, terminal: "vps/t1", cwd: "D:/a" });
+  f.render(); f.timers.at(-1).fire();
+  assert.equal(f.get("context").projectRev, rev + 1);
+  assert.equal(f.get("context").machine, "vps");
+  f.setCwd("/home/me/repo");
+  f.api.focused = () => ({ cwd: "/home/me/repo" });
+  f.render(); f.timers.at(-1).fire();
+  f.handle("pd-move:specs:tab");
+  await f.drain();
+  assert.equal(f.get("routing").panels.specs.state, "local");
+  assert.equal(f.get("pendingNotice").kind, "error");
+  assert.equal(f.posts.length, 0);
+});
+
+test("the dialog shows the error message of the bar before the default text", () => {
+  const src = readFileSync("power-dock-app/mods/power-dock/ui.js", "utf8");
+  assert.match(src, /notice\.message \|\| \(isGuest\(panelId\) \?/);
 });

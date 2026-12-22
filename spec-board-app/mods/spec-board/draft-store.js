@@ -2,6 +2,7 @@ import {
   CODES,
   LIMITS,
   canonicalPath,
+  projectId,
   sha256Hex,
   utf8ByteLength,
 } from "./protocol.js";
@@ -28,8 +29,8 @@ export function invalidateQuotaCache(dir) {
 }
 
 export function draftKey(input = {}) {
-  const { worktree = "", panelId = "", targetRel = "" } = input;
-  const norm = canonicalPath(worktree);
+  const { worktree = "", machine = null, panelId = "", targetRel = "" } = input;
+  const norm = projectId(worktree, machine);
   const rel = String(targetRel).trim().replace(/\\/g, "/");
   return sha256Hex(`${norm}\0${panelId}\0${rel}`).slice(0, 32);
 }
@@ -173,7 +174,8 @@ export async function writeDraft(io, dir, opts = {}) {
     key,
     panelId: record.panelId,
     worktree: record.worktree,
-    canonicalWorktree: canonicalPath(record.worktree),
+    machine: record.machine || null,
+    canonicalWorktree: projectId(record.worktree, record.machine),
     targetRel: String(record.targetRel || "").trim().replace(/\\/g, "/"),
     status: "active",
     revision: prevRev + 1,
@@ -229,6 +231,7 @@ export async function clearDraft(io, dir, opts = {}) {
     key,
     panelId: prior.record.panelId,
     worktree: prior.record.worktree,
+    machine: prior.record.machine || null,
     canonicalWorktree: prior.record.canonicalWorktree,
     targetRel: prior.record.targetRel,
     status: "cleared",
@@ -249,8 +252,8 @@ export async function clearDraft(io, dir, opts = {}) {
   }
 }
 
-export async function listDraftsForWorktree(io, dir, worktree) {
-  const target = canonicalPath(worktree);
+export async function listDraftsForWorktree(io, dir, worktree, machine = null) {
+  const target = projectId(worktree, machine);
   const drafts = [];
   const unsupported = [];
   let entries = [];
@@ -274,7 +277,7 @@ export async function listDraftsForWorktree(io, dir, worktree) {
       continue;
     }
     if (res.record.status !== "active") continue;
-    if (canonicalPath(res.record.worktree) === target) {
+    if (projectId(res.record.worktree, res.record.machine) === target) {
       drafts.push(res.record);
     }
   }

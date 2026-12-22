@@ -317,7 +317,7 @@ export default class SpecBoard extends View {
   draftTarget(path) {
     const worktree = this.repo?.worktrees?.filter(w => path.toLowerCase().startsWith(w.path.toLowerCase() + "/"))
       .sort((a, b) => b.path.length - a.path.length)[0]?.path || this.repo?.root || this.cwd;
-    const target = { worktree, panelId: "specs", targetRel: path.slice(worktree.length + 1) };
+    const target = { worktree, machine: this.machine, panelId: "specs", targetRel: path.slice(worktree.length + 1) };
     return { ...target, key: draftKey(target) };
   }
 
@@ -381,7 +381,7 @@ export default class SpecBoard extends View {
   }
 
   checkDraft(path, disk, cx) {
-    if (this.machine || this.demo || this.recovery?.path === path && this.recovery.disk === disk) return;
+    if (this.demo || this.recovery?.path === path && this.recovery.disk === disk) return;
     const target = this.draftTarget(path);
     const check = this.recovery = { path, disk, target, loading: true };
     cx.spawn(async cx => {
@@ -480,7 +480,7 @@ export default class SpecBoard extends View {
   /** Rescans when the shown space moves to another folder. `drawing`: render() calls it. */
   follow(cx, drawing = false) {
     const context = companionContext(this.props, shared);
-    const loc = this.companion ? { cwd: context?.cwd, machine: null } : location();
+    const loc = this.companion ? { cwd: context?.cwd, machine: context?.machine ?? null } : location();
     const key = JSON.stringify([loc.machine, loc.cwd, context?.projectRev]);
     if (key === this.loc) return;
     this.leaveEdit(cx);
@@ -839,7 +839,7 @@ export default class SpecBoard extends View {
     if (this.locked() || this.paused() || typeof this.texts.get(path) !== "string") return;
     this.leaveEdit(cx);
     const original = this.texts.get(path);
-    const target = this.demo || this.machine ? null : this.draftTarget(path);
+    const target = this.demo ? null : this.draftTarget(path);
     if (target && !restored) {
       this.checkDraft(path, original, cx);
       const r = this.recovery;

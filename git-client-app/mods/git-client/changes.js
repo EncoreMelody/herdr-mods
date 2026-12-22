@@ -40,28 +40,28 @@ function parseNumstat(text) {
 function commitDraftSession({ storeIo, dir, onStatus }) {
   let schedule;
   const writer = createDraftWriter({ storeIo, dir, onStatus, scheduleFn: (ms, fn) => schedule?.(ms, fn) });
-  const recordFor = worktree => ({ panelId: "changes", worktree, targetRel: "commit-message" });
-  const keyFor = worktree => draftKey(recordFor(worktree));
+  const recordFor = (worktree, machine = null) => ({ panelId: "changes", worktree, machine, targetRel: "commit-message" });
+  const keyFor = (worktree, machine) => draftKey(recordFor(worktree, machine));
   return {
     capture(snapshot, scheduleFn) {
       schedule = scheduleFn;
-      const { worktree, head, text, amend, all } = snapshot;
-      try { writer.schedule({ ...recordFor(worktree), head, payload: { text, amend, all } }); }
+      const { worktree, machine, head, text, amend, all } = snapshot;
+      try { writer.schedule({ ...recordFor(worktree, machine), head, payload: { text, amend, all } }); }
       finally { schedule = null; }
     },
-    async lookup(worktree) {
-      const key = keyFor(worktree);
+    async lookup(worktree, machine) {
+      const key = keyFor(worktree, machine);
       const result = await writer.flushNow(key);
       return result.ok ? readDraft(storeIo, dir, key) : result;
     },
-    async flush(worktree, handoff = false) {
+    async flush(worktree, handoff = false, machine = null) {
       if (handoff) invalidateQuotaCache(dir);
-      if (worktree) return writer.flushNow(keyFor(worktree));
+      if (worktree) return writer.flushNow(keyFor(worktree, machine));
       const results = Object.values(await writer.flushNow());
       return results.find(r => !r.ok) || { ok: true, revision: Math.max(0, ...results.map(r => r.revision || 0)) };
     },
-    latestRevision: worktree => writer.latestRevision(keyFor(worktree)),
-    clearMatching: (worktree, revision) => writer.clearMatching(keyFor(worktree), revision),
+    latestRevision: (worktree, machine) => writer.latestRevision(keyFor(worktree, machine)),
+    clearMatching: (worktree, revision, machine) => writer.clearMatching(keyFor(worktree, machine), revision),
     dispose: writer.dispose,
   };
 }
@@ -113,10 +113,10 @@ export class Changes {
 
   // A new folder: nothing of the old one stays.
   resetFolder(cx) {
-    const outgoing = this.draftWorktree;
-    if (outgoing && this.dirtyDraft) cx.spawn(async () => { await this.drafts.flush(outgoing); });
+    const outgoing = this.draftWorktree, machine = this.draftMachine;
+    if (outgoing && this.dirtyDraft) cx.spawn(async () => { await this.drafts.flush(outgoing, false, machine); });
     this.editSeq++;
-    this.draftWorktree = this.draftHead = this.currentDraftKey = null;
+    this.draftWorktree = this.draftMachine = this.draftHead = this.currentDraftKey = null;
     this.restoredRevision = this.draftStatus = this.recovery = null;
     this.headChanged = this.draftPending = this.autoFilled = false;
     this.staged = new Map(); this.unstaged = new Map(); this.op = null; this.opSides = null; this.sel = null; this.picked = emptySelection(); this.closed = false;
@@ -143,7 +143,7 @@ export class Changes {
     this.editSeq++;
     this.draftStatus = null;
     this.dirtyDraft = true;
-    this.drafts.capture({ worktree: this.draftWorktree, head: this.draftHead, text: this.message,
+    this.drafts.capture({ worktree: this.draftWorktree, machine: this.draftMachine, head: this.draftHead, text: this.message,
       amend: this.amend, all: this.all }, cx && ((ms, fn) => cx.timer.after(ms, tick => {
         fn();
         tick.timer.after(100, later => later.notify());
@@ -170,7 +170,7 @@ export class Changes {
     const context = this.context;
     this.draftPending = true;
     cx.spawn(async cx => {
-      const res = await this.drafts.lookup(worktree);
+      const res = await this.drafts.lookup(worktree, this.draftMachine);
       if (this.context !== context || worktree !== this.draftWorktree) return;
       this.draftPending = false;
       if (res.ok && res.record.status === "active") {
@@ -202,7 +202,7 @@ export class Changes {
       this.logDraft("recover", { code: "USER_DECLINED", outcome: "declined", revision: record.revision });
     } else if (action === "d") {
       cx.spawn(async cx => {
-        const result = await this.drafts.clearMatching(record.worktree, record.revision);
+        const result = await this.drafts.clearMatching(record.worktree, record.revision, record.machine);
         if (this.recovery === record && result.cleared) this.recovery = null;
         if (this.recovery === record && !result.cleared) this.lookupDraft(cx, record.worktree);
         this.logDraft("draft-clear", result);
@@ -244,10 +244,11 @@ export class Changes {
   reload(cx) {
     const h = this.host.history, root = h.root, on = h.on, context = h.context;
     if (context !== this.context) { this.resetFolder(cx); this.context = context; }
-    if (root && !on && !this.draftWorktree) {
+    if (root && !this.draftWorktree) {
       this.draftWorktree = root;
+      this.draftMachine = on ?? null;
       this.draftHead = h.head;
-      this.currentDraftKey = draftKey({ worktree: root, panelId: "changes", targetRel: "commit-message" });
+      this.currentDraftKey = draftKey({ worktree: root, machine: on, panelId: "changes", targetRel: "commit-message" });
       this.lookupDraft(cx, root);
     } else if (this.draftWorktree && h.head !== this.draftHead) {
       if (this.amend) this.headChanged = true;
@@ -691,13 +692,13 @@ export class Changes {
   commit(cx) {
     if (!this.canCommit()) return;
     const ctx = this.ctx(), values = { message: this.message.trim(), amend: this.amend, all: this.all }, push = this.push;
-    const context = this.context, worktree = this.draftWorktree, seq = this.editSeq;
+    const context = this.context, worktree = this.draftWorktree, machine = this.draftMachine, seq = this.editSeq;
     const current = () => context === this.context && context === this.host.history.context &&
       this.host.history.key() === context && !this.host.locked();
     this.committing = true;
     cx.spawn(async (cx) => {
       try {
-        const flushed = worktree ? await this.drafts.flush(worktree) : { ok: true };
+        const flushed = worktree ? await this.drafts.flush(worktree, false, machine) : { ok: true };
         if (!current() || seq !== this.editSeq) return;
         let committedRevision = flushed.revision || this.restoredRevision || 0;
         if (!flushed.ok) {
@@ -706,9 +707,9 @@ export class Changes {
         }
         const done = await perform({ type: "commit" }, values, ctx, { toast: true });
         if (!done.ok || !current()) return;
-        const latestRevision = this.drafts.latestRevision(worktree) || this.restoredRevision || 0;
+        const latestRevision = this.drafts.latestRevision(worktree, machine) || this.restoredRevision || 0;
         if (committedRevision !== null && latestRevision === committedRevision && seq === this.editSeq) {
-          const cleared = committedRevision ? await this.drafts.clearMatching(worktree, committedRevision) : { cleared: true };
+          const cleared = committedRevision ? await this.drafts.clearMatching(worktree, committedRevision, machine) : { cleared: true };
           if (cleared.cleared && current() && seq === this.editSeq) {
             this.setMessage("");
             this.restoredRevision = null;
