@@ -31,6 +31,13 @@ export function isPanelSuspended(options) {
     body.active !== panelId || !!(changes?.type === "stack" && changes.active !== "git-changes");
 }
 
+/** While a dialog shows the panel, the hidden copy in the side panel must not answer a flush: the dialog has the text. */
+export function dialogHasDraft(panelId, propsObj, get) {
+  const dialog = get("kanban.panelDialog");
+  return !propsObj?.modal && propsObj?.powerDockRole !== "companion" && dialog?.panel === panelId &&
+    (panelId !== "changes" || (dialog.active || "git-changes") === "git-changes");
+}
+
 export class WatchTracker {
   constructor() { this.handles = new Set(); }
   activeCount() { return this.handles.size; }

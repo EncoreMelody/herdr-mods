@@ -2,7 +2,7 @@
 // tab reads the repository (one watcher, one timer) and tells the Changes tab after every read.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, v_resizable, resizable_panel } from "gpui-base";
-import { isPanelSuspended, companionContext, publishReady, unsupportedContextNotice } from "./panel-bridge.js";
+import { dialogHasDraft, isPanelSuspended, companionContext, publishReady, unsupportedContextNotice } from "./panel-bridge.js";
 import { checking, layout, window as appWindow, spaces, panes, focused, exec, theme, settings, props, shared, setShared, openOverlay, closeOverlay, nextCommand, notify, run } from "herdr";
 import { READ, menuFor, menuHeight } from "./git.js";
 import { perform, openDialog, atEvent } from "./act.js";
@@ -274,7 +274,7 @@ export class Client {
     const mode = shared("power-dock.panelMode")?.changes;
     const pending = this.companion ? mode?.returning && mode.reqId : shared("power-dock.routing")?.panels?.changes?.reqId;
     this.flushLock = !!pending && request?.reqId === pending;
-    if (!this.flushLock || this.lastFlush === pending) return;
+    if (!this.flushLock || this.lastFlush === pending || (this.isSuspended() && dialogHasDraft("changes", this.props, shared))) return;
     this.lastFlush = pending;
     cx.spawn(async cx => {
       const result = await this.changes.flushDraft(true);

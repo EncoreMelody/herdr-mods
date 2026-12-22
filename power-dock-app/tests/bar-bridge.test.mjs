@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { atEvent, buildPlacementMenu, focusOrTogglePanel, liveContext, movedContent, openInPowerDock, panelBlock, switchLocal, panelStatusLabel,
-  reconcileGit, visiblePanel } from "../mods/power-dock/bar-bridge.js";
+import { atEvent, buildPlacementMenu, canMove, focusOrTogglePanel, liveContext, movedContent, openInPowerDock, panelBlock, switchLocal, panelStatusLabel,
+  reconcileGit, shownPanel, visiblePanel } from "../mods/power-dock/bar-bridge.js";
+import { dialogHasDraft } from "../mods/power-dock/panel-bridge.js";
 import { createPrimaryController } from "../mods/power-dock/primary-controller.js";
 import { createControllerState } from "../mods/power-dock/state-machine.js";
 
@@ -308,4 +309,80 @@ test("a machine change makes a new project revision, a WSL project does not star
 test("the dialog shows the error message of the bar before the default text", () => {
   const src = readFileSync("power-dock-app/mods/power-dock/ui.js", "utf8");
   assert.match(src, /notice\.message \|\| \(isGuest\(panelId\) \?/);
+});
+
+const inCompanion = (f, id) => {
+  const s = createControllerState();
+  Object.assign(s, { companionOpen: true, activeHost: "core", primaryPid: 1, primaryStartTicks: "abc", helperInstanceId: "instance" });
+  Object.assign(s.panels[id], { owner: "companion", state: "in-companion" });
+  f.put("routing", s);
+};
+
+test("the title rows know which panels can move, also the tabs of Git", () => {
+  const f = fixture();
+  f.render();
+  for (const id of ["files", "specs", "changes", "quota", "prs"]) assert.ok(canMove(f.api, id), id);
+  assert.equal(canMove(f.api, "issues"), false);
+  assert.deepEqual([shownPanel("changes", "git-pull-requests"), shownPanel("changes", "git-changes"),
+    shownPanel("changes"), shownPanel("quota", "x")], ["prs", "changes", "changes", "quota"]);
+  inCompanion(f, "quota");
+  f.render();
+  assert.equal(canMove(f.api, "quota"), false, "a moved panel has no button");
+  f.state["herdr-mods.disabled"] = ["power-dock"];
+  f.render();
+  assert.equal(canMove(f.api, "files"), false);
+});
+
+test("a move from a dialog closes the dialog when the companion has the panel", async () => {
+  for (const [id, dialog] of [["quota", { panel: "quota" }], ["insights", { panel: "insights" }],
+    ["prs", { panel: "changes", active: "git-pull-requests" }]]) {
+    const f = fixture(), closed = [];
+    f.api.closeOverlay = overlay => closed.push(overlay);
+    f.state["kanban.panelDialog"] = { id: "o1", ...dialog };
+    f.handle("pd-move:" + id + ":tab");
+    f.action("continue-move");
+    await f.drain();
+    assert.equal(f.get("routing").panels[id].owner, "companion", id);
+    assert.deepEqual(closed, ["o1"], id);
+    assert.equal(f.state["kanban.panelDialog"], null);
+  }
+});
+
+test("a return as a dialog opens the dialog, and Git waits for its panel in the layout", async () => {
+  for (const id of ["specs", "changes"]) {
+    const f = fixture("kanban");
+    inCompanion(f, id);
+    f.render();
+    if (id === "changes") assert.equal(panelBlock(f.api.layout(), id).content.mod, "power-dock");
+    const run = f.api.run;
+    let shown;
+    f.api.run = (k, body) => { if (k.startsWith("kanban.dialog-")) shown = panelBlock(f.api.layout(), id).content.mod; run(k, body); };
+    f.handle("pd-return:" + id + ":dialog");
+    const jobs = f.drain();
+    // The bar renders when the routing changes.
+    while (f.get("routing").panels[id].owner === "companion") await Promise.resolve();
+    f.render();
+    await jobs;
+    assert.ok(f.calls.includes("kanban.dialog-" + id));
+    assert.ok(!f.calls.includes("layout.show"), "the side panel stays as it is");
+    assert.equal(shown, id === "changes" ? "git-client" : "spec-board");
+  }
+});
+
+test("only the copy in the dialog answers a flush", () => {
+  const get = dialog => key => key === "kanban.panelDialog" ? dialog : null;
+  assert.equal(dialogHasDraft("specs", {}, get({ panel: "specs" })), true);
+  assert.equal(dialogHasDraft("specs", { modal: true }, get({ panel: "specs" })), false);
+  assert.equal(dialogHasDraft("specs", { powerDockRole: "companion" }, get({ panel: "specs" })), false);
+  assert.equal(dialogHasDraft("changes", {}, get({ panel: "changes", active: "git-pull-requests" })), false);
+  assert.equal(dialogHasDraft("specs", {}, get(null)), false);
+});
+
+test("no bar class has two methods with the same name", () => {
+  for (const bar of ["dock-app/mods/tabs-dock", "kanban-app/mods/kanban"]) {
+    const names = [...readFileSync(bar + "/main.js", "utf8").matchAll(/^  (?:async )?(\w+)\([^\n]*\) \{\r?$/gm)].map(m => m[1])
+      .filter(name => !["if", "for", "while", "switch"].includes(name));
+    assert.ok(names.includes("toDockButton"));
+    assert.deepEqual(names.filter((name, i) => names.indexOf(name) !== i), [], bar);
+  }
 });

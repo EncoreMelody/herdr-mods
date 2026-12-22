@@ -4,7 +4,7 @@ import { draftKey, readDraft, checkConflict, invalidateQuotaCache } from "./draf
 import { sha256Hex } from "./protocol.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { WatchTracker, isPanelSuspended, draftsDir, companionContext, publishReady,
-  unsupportedContextNotice, formatRecoveryBanner } from "./panel-bridge.js";
+  dialogHasDraft, unsupportedContextNotice, formatRecoveryBanner } from "./panel-bridge.js";
 import { BasePicker } from "./base-picker.js";
 // Spec Board for the Herdr app: the SDD specs (tasks/prd-<slug>/) of the shown
 // space's repository and of its git worktrees, with their status, phase and
@@ -366,7 +366,7 @@ export default class SpecBoard extends View {
       ed.state.release();
       this.makeEditor(ed, text);
     }
-    if (!this.flushLock || this.lastFlush === pending) return;
+    if (!this.flushLock || this.lastFlush === pending || (this.paused() && dialogHasDraft("specs", this.props, shared))) return;
     this.lastFlush = pending;
     invalidateQuotaCache(this.draftDir);
     cx.spawn(async cx => {

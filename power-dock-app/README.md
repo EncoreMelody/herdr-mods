@@ -7,9 +7,9 @@ Keep the terminal on one display and put your panels on another: Files, Specs, G
 ## Move and return a panel
 
 1. Install PowerDock with the [kit setup](../SETUP-PROMPT.md) on Windows. Use Node.js 22 or later and PowerShell 7.4 or later. Update the bars and installed panels together.
-2. In Dock or Kanban, right-click a panel button, or a panel or view in the **Apps** menu. The menu of **Git** also moves Cleanup Dash and Pull requests. Choose **Move to PowerDock as a tab**, **Move beside** or **Move below**. The first move asks for confirmation. Selection, expanded folders, filters and scroll position may reset.
+2. Click **Move to PowerDock** in the title row of an open panel. The side panel and the dialog have this button. The panel moves as a tab. You can also right-click a panel button in Dock or Kanban, or a panel or view in the **Apps** menu. The menu of **Git** also moves Cleanup Dash and Pull requests. Choose **Move to PowerDock as a tab**, **Move beside** or **Move below**. The first move asks for confirmation. Selection, expanded folders, filters and scroll position may reset.
 3. Drag a divider to resize a split. Click **Swap left and right** (or **Swap top and bottom**) in the header of a panel to change the sides of a split. Drag a tab to move it to the other side. A click on a moved panel in the main bar brings the companion forward.
-4. Click the return arrow of a tab in the companion or **Return to main window** in the panel menu. Closing the companion leaves the terminal running and makes panels available locally on demand.
+4. Click the return arrow in the companion, or **Return to main window** in the panel menu, to show the panel in the side panel (a view goes to its tab). Click **Return as a dialog**, next to the arrow or in the menu, to open it in a dialog. Closing the companion leaves the terminal running and makes panels available locally on demand.
 
 ## Open every panel in PowerDock
 

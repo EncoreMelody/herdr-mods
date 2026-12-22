@@ -252,7 +252,7 @@ export default class PowerDock extends View {
   }
 
   processAction(action, cx) {
-    const { panelId, groupId, mode } = action;
+    const { panelId, groupId, mode, target } = action;
     put("uiAction", null);
     if (action.action === "close-companion") run("window.close");
     if (action.action === "select-tab") this.select(panelId);
@@ -262,7 +262,7 @@ export default class PowerDock extends View {
     if (change) cx.spawn(async () => { await this.keepSizes(); this.show(change()); });
     if (action.action === "return") {
       const command = { id: action.id, reqId: action.id, kind: "prepareReturn",
-        ts: Date.now(), projectRev: get("context")?.projectRev, payload: { panelId } };
+        ts: Date.now(), projectRev: get("context")?.projectRev, payload: { panelId, target } };
       cx.spawn(async cx => { await this.send("command", { to: "primary", command }); cx.notify(); });
     }
   }

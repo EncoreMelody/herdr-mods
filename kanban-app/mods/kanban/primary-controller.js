@@ -2,7 +2,7 @@ import { CAPABILITIES, MOD_BY_PANEL_ID, TIMEOUTS, hasDrafts, isGuest } from "./p
 import { applyPushed } from "./guest-sync.js";
 import { createRpcClient } from "./rpc-client.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { isPowerDockEligible, liveContext, powerDockOff, reconcileGit, switchLocal, uid, visiblePanel } from "./bar-bridge.js";
+import { isPowerDockEligible, liveContext, panelBlock, powerDockOff, publishMovable, reconcileGit, switchLocal, uid, visiblePanel } from "./bar-bridge.js";
 import { beginMove, beginReturn, commitMove, commitReturn, failOrCancelMove,
   isStaleReply, normalizeState, onCompanionExited, onCompanionReady, onSourceFlushed, reconcileContext } from "./state-machine.js";
 
@@ -76,7 +76,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
       if (cmd.kind === "syncShared") applyPushed(api, cmd.payload);
       if (cmd.kind === "syncView") showView(cx, cmd.payload);
       if (cmd.kind === "prepareReturn" && cmd.projectRev === get("context")?.projectRev)
-        action(cx, { action: "return", panelId: cmd.payload.panelId });
+        action(cx, { action: "return", panelId: cmd.payload.panelId, target: cmd.payload.target });
     }
   }
   // An action in the companion (Go to tab, Start agent) chose another terminal: the main window shows it.
@@ -127,6 +127,15 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
     return timeout === TIMEOUTS.flushUnmountedMs ? { ok: true, draftRevision: 0 } : failure();
   }
 
+  const placeholder = panelId => panelBlock(api.layout(), panelId)?.content?.props?.role === "moved-placeholder";
+  // The bar puts a Git panel back in the layout on its next render. A dialog opened before that shows the placeholder.
+  async function showDialog(cx, panelId) {
+    for (let i = 0; i < 40 && !closed && placeholder(panelId); i++) await cx.sleep(50);
+    if (closed) return;
+    if (placeholder(panelId)) switchLocal(api, panelId, true, entries());
+    else api.run(name + ".dialog-" + panelId);
+  }
+
   async function transfer(job, params, timeout) {
     const { send, cx, conn } = job;
     const { reqId, panelId, returning } = params;
@@ -170,7 +179,8 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
       result = await command(send, returning ? "commitReturn" : "commitMove", params);
       if (!result.ok || stale()) return;
       save((returning ? commitReturn : commitMove)(read(), { ...params, groupId: ack.groupId }).state);
-      switchLocal(api, panelId, returning, entries());
+      if (returning && params.target === "dialog") await showDialog(cx, panelId);
+      else switchLocal(api, panelId, returning, entries());
     } catch { result = failure("WRITE_FAILED"); }
     finally {
       if (!result.ok && placed) await command(send, returning ? "abortReturn" : "abortTentative", params);
@@ -224,7 +234,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
     }
     put("pendingNotice", null);
     const params = { mode, panelId, reqId: uid(), projectRev: get("context")?.projectRev || 0,
-      at: Date.now(), returning, visible: visiblePanel(api, panelId), step: "ensure" };
+      at: Date.now(), returning, target: request.target, visible: visiblePanel(api, panelId), step: "ensure" };
     const next = (returning ? beginReturn : beginMove)({ ...state, firstMoveSeen: state.firstMoveSeen || !request.direct }, params);
     if (!next.effects.length) return;
     save(next.state);
@@ -234,6 +244,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
   function render(root, cx) {
     if (!mods()) return false;
     const state = read();
+    publishMovable(api, { root, mods: mods(), disabled: disabled(), routing: state, entries: entries() });
     if (off()) {
       if (state.companionOpen && !rollbackSent) {
         rollbackSent = true;
@@ -290,7 +301,7 @@ export function createPrimaryController({ api, name, mods, mkdir, entries = () =
     });
     else if (kind === "pd-sync" && read().companionOpen) work(cx, inbox);
     else if (kind === "pd-move") action(cx, { action: "move-" + mode, mode, panelId });
-    else if (kind === "pd-return") action(cx, { action: "return", panelId });
+    else if (kind === "pd-return") action(cx, { action: "return", panelId, target: mode });
     else if (kind === "pd-cancel") action(cx, { action: "cancel", panelId });
     return true;
   }

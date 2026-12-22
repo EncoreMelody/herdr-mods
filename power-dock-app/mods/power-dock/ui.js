@@ -238,18 +238,20 @@ export function renderSurface(view) {
     if (canSplit || dragCanSplit || otherGroup) {
       root.child(div().w(1).h(14).flex_none().bg(t.border));
     }
-    root.child(actionIconBtn("pd-return", "return",
-      drag ? "Drop to return to main window" : "Return to main window",
-      () => view.action("return", { panelId: active }),
+    const returnBtn = (id, iconName, where, target) => actionIconBtn(id, iconName,
+      (drag ? "Drop to return " : "Return ") + where,
+      () => view.action("return", { panelId: active, target }),
       {
         dropTarget: Boolean(drag),
         onDrop: () => {
           const d = shared("power-dock.drag");
           if (!d) return;
           setShared("power-dock.drag", null);
-          view.action("return", { panelId: d.panelId });
+          view.action("return", { panelId: d.panelId, target });
         },
-      }));
+      });
+    root.child(returnBtn("pd-return-dialog", "dialog", "as a dialog", "dialog"))
+      .child(returnBtn("pd-return", "return", "to main window"));
   } else if (role === "diagnostics") {
     root.child(heading("PowerDock diagnostics"));
     const list = v_flex().id("events").flex_1().min_h(0).overflow_y_scroll().gap(5);

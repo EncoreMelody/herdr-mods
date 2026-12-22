@@ -43,6 +43,20 @@ export function isPowerDockEligible(id, options) {
     routing?.panels?.changes?.owner === "companion");
 }
 
+/** The panel that a title row shows. `child`: the shown child of the Git stack. */
+export const shownPanel = (id, child) =>
+  id === "changes" ? Object.keys(GIT_CHILD).find(key => GIT_CHILD[key] === child) || id : id;
+
+// The title rows are other copies of the bar, with no list of entries: the bar tells them which panels can move.
+export function publishMovable(api, options) {
+  const ids = Object.keys(MOD_BY_PANEL_ID).filter(id => isPowerDockEligible(id, options) &&
+    (options.routing?.panels?.[id]?.state || "local") === "local");
+  if (JSON.stringify(api.shared("power-dock.movable") || []) !== JSON.stringify(ids)) api.setShared("power-dock.movable", ids);
+}
+
+/** True when the title row of `id` shows the button that moves the panel to PowerDock. */
+export const canMove = (api, id) => !!api.shared("power-dock.movable")?.includes(id);
+
 // The dialog and the stack show a Git panel as a child of "changes".
 const dialogShows = (dialog, id) => own(GIT_CHILD, id) && dialog?.panel === "changes" ?
   (dialog.active || "git-changes") === GIT_CHILD[id] : dialog?.panel === id;
@@ -79,7 +93,8 @@ function placementActions(panelId, options) {
   const item = (action, label) => ({ panelId, action, label });
   if (p?.state === "uncertain") return [item("retry", "Check location"), item("open-local", "Open locally")];
   if (p?.reqId) return [item("cancel", "Cancel transfer")];
-  if (p?.owner === "companion") return [item("focus", "Focus in companion"), item("return", "Return to main window")];
+  if (p?.owner === "companion") return [item("focus", "Focus in companion"), item("return", "Return to main window"),
+    { ...item("return", "Return as a dialog"), target: "dialog" }];
   return [item("move-tab", "Move to PowerDock as a tab"), item("move-beside", "Move beside"),
     item("move-below", "Move below"), ...(p?.error ? [item("retry", "Retry move"), item("open-local", "Open locally")] : [])];
 }
@@ -166,14 +181,14 @@ function switchView(api, entry, show) {
 
 export function switchLocal(api, id, show, entries) {
   const entry = isGuest(id) && entries?.find(e => e.id === id);
+  const dialog = api.shared("kanban.panelDialog"), visible = visiblePanel(api, id);
+  if (!show && dialogShows(dialog, id)) {
+    api.closeOverlay(dialog.id);
+    api.setShared("kanban.panelDialog", null);
+  }
   if (entry?.opens === "tab") return switchView(api, entry, show);
-  const dialog = api.shared("kanban.panelDialog");
   const git = own(GIT_CHILD, id) && gitStack(api.layout());
-  if (!show && visiblePanel(api, id)) {
-    if (dialogShows(dialog, id)) {
-      api.closeOverlay(dialog.id);
-      api.setShared("kanban.panelDialog", null);
-    }
+  if (!show && visible) {
     if (!git && id !== "changes" && block(api.layout(), "panel-body")?.active === id) api.run("layout.hide", { id: "panel" });
   }
   if (show) {

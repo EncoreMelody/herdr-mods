@@ -3,7 +3,7 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, layouts, settings, props, appHome, readTextFile, watchFolder, nextCommand, notify, keys } from "herdr";
 import * as fs from "fs/promises";
 import * as api from "herdr";
-import { atEvent, buildPlacementMenu, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu } from "./bar-bridge.js";
+import { atEvent, buildPlacementMenu, canMove, dispatchPowerDockAction, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu, shownPanel } from "./bar-bridge.js";
 import { createPrimaryController } from "./primary-controller.js";
 
 // The dock: the tab bar draws one button per entry of dock/panels.json, and adds
@@ -180,7 +180,7 @@ const STR = {
     pinToBar: "Pin to bar", unpinFromBar: "Unpin from bar",
     pinnedSection: "Pinned in bar", unpinnedSection: "In Apps menu", noPinned: "No panels pinned",
     dynamicTip: "{name} (open — click to close, right-click to pin)",
-    toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", closeDialog: "Close",
+    toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", toDock: "Move to PowerDock", closeDialog: "Close",
     gearButtons: "Bar buttons", buttonsTitle: "Bar buttons (top of the list = left)", moveUp: "Move up", moveDown: "Move down",
     resetButtons: "Reset", tabRename: "Rename", tabClose: "Close" },
   pt: { gearTip: "Configurações", gearTitle: "Configurações", gearHerdr: "Configurações do Herdr", gearMods: "PowerMods", gearDensity: "Densidade",
@@ -198,7 +198,7 @@ const STR = {
     pinToBar: "Fixar na barra", unpinFromBar: "Desafixar da barra",
     pinnedSection: "Fixados na barra", unpinnedSection: "No menu Apps", noPinned: "Nenhum painel fixado",
     dynamicTip: "{name} (aberto — clique para fechar, clique direito para fixar)",
-    toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", closeDialog: "Fechar",
+    toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", toDock: "Mover para o PowerDock", closeDialog: "Fechar",
     gearButtons: "Botões da barra", buttonsTitle: "Botões da barra (topo da lista = esquerda)", moveUp: "Mover para cima",
     moveDown: "Mover para baixo", resetButtons: "Restaurar",
     tabRename: "Renomear", tabClose: "Fechar" },
@@ -676,23 +676,36 @@ export default class Tabs extends View {
   // Moves the panel `id` from the side panel to a dialog: hides the side panel and opens the dialog.
   panelToDialog(id) {
     const root = layout(), panel = find(root, "panel") ?? find(root, "panel-body"), body = find(root, "panel-body");
-    const node = (body?.children ?? []).find(c => c.id === id && !c.hidden);
-    if (!node || !this.liveEntries().some(e => e.id === id) && !BUILTIN.some(b => b.id === id)) return;
+    const entry = this.liveEntries().find(e => e.id === id), tab = entry?.opens === "tab" ? entry : null;
+    // A return from PowerDock also asks for a tab of the Git panel, or for a view (a tab entry).
+    const gitTab = entry && isGitEntry(entry) ? GIT_TABS[id] ?? null : null;
+    const node = tab ? { content: { mod: tab.mod, ...(tab.props ? { props: tab.props } : {}) } }
+      : (body?.children ?? []).find(c => c.id === (gitTab ? "changes" : id) && !c.hidden);
+    if (!node || (!entry && !BUILTIN.some(b => b.id === id))) return;
     const open = shared(KEY_PANEL_DIALOG);
     if (open?.id) { closeOverlay(open.id); setShared(KEY_PANEL_DIALOG, null); }
-    if (panel && !panel.hidden) run("layout.hide", { id: panel.id });
-    this.openDialog(id, node);
+    if (panel && !panel.hidden && body.active === node.id) run("layout.hide", { id: panel.id });
+    this.openDialog(node.id ?? id, node, tab, gitTab);
+  }
+
+  // The button of a title row that moves the shown panel to PowerDock, or null when it cannot move there.
+  toDockButton(t, id, child, size, glyph) {
+    const panelId = shownPanel(id, child);
+    return canMove(api, panelId) ? iconButton(t, "to-dock", "power-dock",
+      () => dispatchPowerDockAction(api, { panelId, action: "move-tab" }), { tooltip: this.s("toDock"), size, glyph }) : null;
   }
 
   // The title row of the side panel: the icon and the name of the shown panel, and a button that opens it in a
   // dialog. The same as panelHead in mods/kanban.
   panelHead(t) {
-    const id = find(layout(), "panel-body")?.active, entry = this.info.get(id);
+    const body = find(layout(), "panel-body"), id = body?.active, entry = this.info.get(id);
+    const dock = this.toDockButton(t, id, body?.children?.find((c) => c.id === id)?.active, 22, 13);
     const path = String(entry?.icon || "");
     const glyph = !path ? div().size(13) : path.endsWith(".svg") ? svg(path).size(13).text_color(t.accent) : image(path).size(13);
     return h_flex().id("panel-head").size_full().pl(12).pr(4).gap(7).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(glyph.flex_none())
       .child(div().flex_1().min_w(0).truncate().text_size(12).font_bold().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
+      .when(Boolean(dock), (e) => e.child(dock))
       .when(Boolean(id), (e) => e.child(iconButton(t, "head-dialog", "dialog", () => run(`tabs-dock.dialog-${id}`), { tooltip: this.s("toDialog"), size: 22, glyph: 13 })));
   }
 
@@ -711,11 +724,13 @@ export default class Tabs extends View {
     const move = p.tab
       ? iconButton(t, "dlg-tab", "open", () => this.dialogToSide(), { tooltip: this.s("toTab") })
       : iconButton(t, "dlg-side", "panel", () => this.dialogToSide(), { tooltip: this.s("toSide") });
+    const dock = this.toDockButton(t, p.panel, p.git?.active, 26, 14);
     return h_flex().id("dlg-title").size_full().pl(14).pr(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeDialog(); } })
       .child(glyph.flex_none())
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_bold().text_color(t.foreground).child(String(p.label ?? "")))
+      .when(Boolean(dock), (e) => e.child(dock))
       .child(move)
       .child(iconButton(t, "dlg-close", "close", () => this.closeDialog(), { tooltip: this.s("closeDialog"), glyph: 13 }));
   }
