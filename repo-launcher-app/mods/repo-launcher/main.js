@@ -11,7 +11,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome, home } from "herdr";
+import { theme, props, closeOverlay, openOverlay, knownAgents, pickFolder, notify, panes, spaces, run, settings as appSettings, shared, machines, appHome, home } from "herdr";
 import * as fs from "fs/promises";
 import { matchRepo } from "./fuzzy.js";
 import { findRepos, detectAccounts, accountEmail, displayPath, expandHome, normalize, pathKey, isWindows, powershell, machineInfo, placeId, ACCOUNT_AGENTS } from "./scan.js";
@@ -33,6 +33,8 @@ const kitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isA
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
 // The GitHub button of the header opens the GitHub Clone mod, when it is installed and on.
 const githubOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("github-clone"); };
+// The Git choice opens a repository in the Git mod (git-client), when it is installed and on.
+const gitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("git-client"); };
 
 const RECENT_COUNT = 5;
 const ROW_H = 50;
@@ -52,7 +54,7 @@ const MODE_TEXT = { tab: "in a new tab", split: "in a split to the right", go: "
 
 // Kept between openings of the popup, so the next one draws at once.
 // `place`: the quick filter of the list: "all", "local" or a machine name.
-const memory = { accounts: null, scanningSince: 0, checkingAgents: false, checkingRemote: {}, place: "all", githubClone: false };
+const memory = { accounts: null, scanningSince: 0, checkingAgents: false, checkingRemote: {}, place: "all", githubClone: false, gitClient: false };
 const isScanning = () => Date.now() - memory.scanningSince < 180000;
 
 // Other machines (`hc machine ls`), by name. Herdr leaves out temporary ones.
@@ -137,6 +139,7 @@ export default class RepoLauncher extends View {
 
     cx.spawn(async (cx) => {
       try { memory.githubClone = await fs.exists(`${appHome()}/mods/github-clone/mod.json`); } catch {}
+      try { memory.gitClient = await fs.exists(`${appHome()}/mods/git-client/mod.json`); } catch {}
       cx.notify();
     });
 
@@ -544,6 +547,10 @@ export default class RepoLauncher extends View {
         out.push({ id: agent.key, title: agent.name, subtitle: command, agent, extra, program: agent });
       }
     }
+    // Last, so the number keys of the terminal and the agents stay the same.
+    if (this.canGit(this.repo)) {
+      out.push({ id: "git", title: "Git", subtitle: "Changes, history and branches, in a dialog", git: true, program: { icon: icon("git"), tint: true, color: theme().foreground, tile: theme().raised } });
+    }
     return out;
   }
 
@@ -671,10 +678,22 @@ export default class RepoLauncher extends View {
     }
   }
 
+  /** True when the Git mod can show `repo`: not a "No repository" row and not the home folder. */
+  canGit(repo) { return Boolean(memory.gitClient && !gitOff() && repo && !repo.free && !isHomeRepo(repo)); }
+
+  /** Opens `repo` in the Git mod, in a dialog in place of this popup. */
+  openGit(repo) {
+    if (!this.canGit(repo) || this.launching) return;
+    markOpened(repoId(repo));
+    this.close();
+    openOverlay({ mod: "git-client", kind: "dialog", width: 0.82, height: 0.85, props: { folder: repo.path, on: repo.machine ?? null, modal: true } });
+  }
+
   /** Opens `action` in the chosen repository and closes the popup. */
   launch(action, cx) {
     const repo = this.repo;
     if (!repo || !action || this.launching) return;
+    if (action.git) return this.openGit(repo);
     this.launching = true;
     const s = settings();
     const name = action.agent
@@ -834,6 +853,8 @@ export default class RepoLauncher extends View {
         const list = this.targets();
         const i = list.findIndex((x) => x.value === this.target(list));
         this.pickedTarget = list[(i + (m.shift ? list.length - 1 : 1)) % list.length].value;
+      } else if (ctrl && k === "g" && this.canGit(this.repo)) {
+        this.openGit(this.repo);
       } else if (ctrl && k === "s") {
         if (!this.repo.free) toggleFavorite(repoId(this.repo));
       } else if (ctrl && k === "e" && !this.repo.free) {
@@ -862,6 +883,8 @@ export default class RepoLauncher extends View {
     } else if (ctrl && k === "s") {
       const repo = this.selectedRepo();
       if (repo && !repo.free) toggleFavorite(repoId(repo));
+    } else if (ctrl && k === "g" && this.canGit(this.selectedRepo())) {
+      this.openGit(this.selectedRepo());
     } else if (ctrl && k === "e") {
       updateSettings((s) => ({ reuse: !s.reuse }));
     } else if (ctrl && k === "r") {
@@ -1000,6 +1023,7 @@ export default class RepoLauncher extends View {
       .child(hint(t, ["↵"], "choose"))
       .child(hint(t, [prettyKeys("ctrl-enter")], "terminal"))
       .child(hint(t, [prettyKeys("ctrl-s")], "favorite"))
+      .when(this.canGit(sel), (e) => e.child(hint(t, [prettyKeys("ctrl-g")], "Git")))
       .child(div().flex_1())
       .child(div().text_size(11).text_color(t.dim).child(scanning ? "Scanning…" : c.scannedAt ? `Scanned ${ago(c.scannedAt)}` : ""));
 
@@ -1124,6 +1148,8 @@ export default class RepoLauncher extends View {
         .when(Boolean(repo.pinned), (e) => e.child(pill(t, "pinned")))
         .when(Boolean(repo.machine), (e) => e.child(pill(t, repo.machine, { max: 110 })))
         .when(Boolean(badge), (e) => e.child(badge))
+        .when(this.canGit(repo), (e) => e.child(iconButton(t, `rl-git-${repoId(repo)}`, "git", () => this.openGit(repo),
+          { tooltip: `Open in Git (${prettyKeys("ctrl-g")})`, size: 28, color: selected ? t.muted : tint(t.dim, "99") })))
         .child(h_flex().id(`rl-star-${repoId(repo)}`).size(28).flex_none().items_center().justify_center().rounded(7)
           .cursor_pointer().hover((s) => s.bg(t.hover))
           .tooltip(fav ? "Remove from favorites (Ctrl+S)" : "Add to favorites (Ctrl+S)")
@@ -1162,6 +1188,7 @@ export default class RepoLauncher extends View {
           : atHome ? programTile(t, { icon: icon("home"), tint: true, tile: color }, 34)
           : letterTile(repo.name, color, 34)),
       trailing: free ? [] : [
+        ...(this.canGit(repo) ? [iconButton(t, "rl-git", "git", () => this.openGit(repo), { tooltip: `Open in Git (${prettyKeys("ctrl-g")})` })] : []),
         iconButton(t, "rl-fav", fav ? "star-fill" : "star", (cx) => { toggleFavorite(repoId(repo)); cx.notify(); },
           { tooltip: fav ? "Remove from favorites (Ctrl+S)" : "Add to favorites (Ctrl+S)", color: fav ? GOLD : null }),
       ],
@@ -1210,6 +1237,7 @@ export default class RepoLauncher extends View {
       .child(hint(t, ["1–9"], "pick"))
       .child(hint(t, ["Tab"], "space"))
       .when(!free, (e) => e.child(hint(t, [prettyKeys("ctrl-e")], "reuse")))
+      .when(this.canGit(repo), (e) => e.child(hint(t, [prettyKeys("ctrl-g")], "Git")))
       .child(div().flex_1())
       .child(hint(t, ["⌫"], "back"))
       .child(hint(t, ["Esc"], "close"));

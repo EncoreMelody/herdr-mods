@@ -14,6 +14,7 @@ import { describeError } from "./errors.js";
 import { icon } from "./menu.js";
 import { dialogSize } from "./ui.js";
 import { fileToolbar, fileEntries, statusIcon, TreeState } from "./filelist.js";
+import { FileFilter } from "./filefilter.js";
 import { sectionTitle, segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { ImageDiffView, sweepStagedImages } from "./imageview.js";
@@ -77,6 +78,9 @@ export class Changes {
     this.diff = new DiffView(`gc-diff-${Math.random().toString(36).slice(2)}`);
     this.image = new ImageDiffView(`gc-img-${Math.random().toString(36).slice(2)}`);
     this.listScroll = ScrollHandle.new();
+    this.fileFilter = new FileFilter("gc-ff");
+    // A file that the filter hides is not selected any more: the buttons act on what shows.
+    this.fileFilter.init(() => { this.picked = pruneSelection(this.picked, this.listsBySide()); });
     this.imageAsText = false;
     cx.spawn(async () => { await sweepStagedImages(); });
     this.amend = false; this.all = false; this.push = false; this.hover = null;
@@ -109,7 +113,11 @@ export class Changes {
   conflicts() { return this.files().filter((f) => f.conflict); }
   stagedFiles() { return this.files().filter((f) => f.staged); }
   unstagedFiles() { return this.files().filter((f) => f.unstaged); }
-  listsBySide() { return { conflict: this.conflicts(), staged: this.stagedFiles(), unstaged: this.unstagedFiles() }; }
+  // The lists as they show, with the filter applied. The commit and the banner use the full ones above.
+  listsBySide() {
+    const files = this.fileFilter.apply(this.files());
+    return { conflict: files.filter((f) => f.conflict), staged: files.filter((f) => f.staged), unstaged: files.filter((f) => f.unstaged) };
+  }
 
   // A new folder: nothing of the old one stays.
   resetFolder(cx) {
@@ -121,6 +129,7 @@ export class Changes {
     this.headChanged = this.draftPending = this.autoFilled = false;
     this.staged = new Map(); this.unstaged = new Map(); this.op = null; this.opSides = null; this.sel = null; this.picked = emptySelection(); this.closed = false;
     this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null; this.amend = false; this.all = false;
+    this.fileFilter.reset();
     this.setMessage("");
   }
 
@@ -475,8 +484,9 @@ export class Changes {
   }
 
   selectAllCurrent(cx) {
-    const side = this.picked.side ?? this.sel?.side
-      ?? (this.unstagedFiles().length ? "unstaged" : this.stagedFiles().length ? "staged" : this.conflicts().length ? "conflict" : null);
+    const lists = this.listsBySide();
+    const side = this.picked.side ?? (lists[this.sel?.side]?.length ? this.sel.side : null)
+      ?? (lists.unstaged.length ? "unstaged" : lists.staged.length ? "staged" : lists.conflict.length ? "conflict" : null);
     this.selectAllIn(side, cx);
   }
 
@@ -490,11 +500,11 @@ export class Changes {
   escape(cx) { return this.clearSelection(cx); }
 
   sectionSpecs() {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles();
+    const { conflict, staged, unstaged } = this.listsBySide(), conflicts = this.conflicts().length;
     const list = [];
-    if (conflicts.length > 0) list.push({ id: "conflicts", title: "Conflicts", files: conflicts, side: "conflict" });
-    list.push({ id: "staged", title: "Staged", files: staged, side: "staged" });
-    list.push({ id: "unstaged", title: "Changes", files: unstaged, side: "unstaged" });
+    if (conflicts > 0) list.push({ id: "conflicts", title: "Conflicts", files: conflict, total: conflicts, side: "conflict" });
+    list.push({ id: "staged", title: "Staged", files: staged, total: this.stagedFiles().length, side: "staged" });
+    list.push({ id: "unstaged", title: "Changes", files: unstaged, total: this.unstagedFiles().length, side: "unstaged" });
     return list;
   }
 
@@ -838,12 +848,29 @@ export class Changes {
         .child(chipBtn("gc-sel-resolve", "Mark resolved", "primary", (cx) => this.stage(selected.map((f) => f.path), cx))));
   }
 
+  filterBar(t) {
+    const files = this.files();
+    return this.fileFilter.bar(t, this.fileFilter.apply(files).length, files.length);
+  }
+
+  // The buttons of the section titles. With a filter on they act only on the files that show.
+  sectionActions(t, { staged, unstaged }) {
+    const which = this.fileFilter.active ? "matching files" : "all";
+    return {
+      conflict: [],
+      staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", `Unstage ${which}`, (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
+      unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", `Discard ${which}`, (cx) => this.discard(unstaged, cx), t, true),
+        this.smallButton("gc-stage-all", "plus", `Stage ${which}`, (cx) => this.stage(unstaged.map((f) => f.path), cx), t)] : [],
+    };
+  }
+
   listEntries(t, actionsBySide, vertical = false) {
-    const out = [], tree = this.fileTree ??= new TreeState();
-    for (const { title, files, side } of this.sectionSpecs()) {
+    const filtered = this.fileFilter.active, specs = this.sectionSpecs();
+    const out = [], tree = filtered ? this.fileFilter.tree : this.fileTree ??= new TreeState();
+    for (const { title, files, total, side } of specs) {
       const color = side === "conflict" ? t.ansi1 : side === "staged" ? t.ansi2 : t.accent;
       out.push(h_flex().bg(t.chrome).rounded(5).h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
-        .children(sectionTitle(t, title, files.length, color)).child(div().flex_1())
+        .children(sectionTitle(t, title, filtered && total ? `${files.length}/${total}` : files.length, color)).child(div().flex_1())
         .children(actionsBySide[side] ?? []));
       if (vertical) {
         out.push(...fileEntries(files, { t, id: `gc-t-${side}`, limit: SHOWN, row: (f, o) => this.fileRow(f, side, t, { ...o, vertical: true }),
@@ -853,8 +880,11 @@ export class Changes {
       for (const f of files.slice(0, SHOWN)) out.push(this.fileRow(f, side, t));
       if (files.length > SHOWN) {
         out.push(div().h(ROW).flex_none().px(10).flex().items_center().text_size(11).text_color(t.dim)
-          .child(`and ${files.length - SHOWN} more (the "all" buttons act on every file)`));
+          .child(`and ${files.length - SHOWN} more (the ${filtered ? "title buttons act on every matching file" : '"all" buttons act on every file'})`));
       }
+    }
+    if (filtered && specs.every((s) => !s.files.length)) {
+      out.push(div().h(ROW).flex_none().px(10).flex().items_center().text_size(11.5).text_color(t.dim).child("No files match the filter"));
     }
     return out;
   }
@@ -1013,16 +1043,15 @@ export class Changes {
   }
 
   render(t) {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles(), h = this.host.history;
-    const lists = { conflict: conflicts, staged, unstaged };
+    const lists = this.listsBySide(), { staged, unstaged } = lists, h = this.host.history;
     const selected = selectedFiles(this.picked, lists);
     const selSide = selected.length ? this.picked.side : null;
     const totalInSide = selSide ? (lists[selSide]?.length ?? 0) : 0;
     const ready = Boolean(h.root);
     const shown = (n) => Math.min(n, SHOWN + 1);
-    const lines = (conflicts.length ? shown(conflicts.length) + 1 : 0) + shown(staged.length) + shown(unstaged.length) + 2;
+    const lines = (this.conflicts().length ? shown(lists.conflict.length) + 1 : 0) + shown(staged.length) + shown(unstaged.length) + 2
+      + (this.fileFilter.active && !this.fileFilter.apply(this.files()).length ? 1 : 0);
     const listHeight = Math.min(lines * ROW + 8, Math.max(TITLE * 2 + ROW * 2, (this.host.height ?? 600) * 0.38));
-    const stageable = unstaged.map((f) => f.path);
     const sideLabel = this.sel?.side === "staged" ? "Unstage hunk" : "Stage hunk";
     const actionable = Boolean(this.patch) && this.sel?.side !== "conflict";
     return v_flex().id("gc-changes").flex_1().min_h(0).w_full()
@@ -1031,13 +1060,9 @@ export class Changes {
       .when(ready && !this.files().length, (e) => e.child(div().p(12).text_color(t.dim).child("No uncommitted changes")))
       .when(ready && this.files().length > 0 && selected.length > 0, (e) => e.child(this.selectionBar(t, selected, selSide, totalInSide)))
       .when(ready && this.files().length > 0, (e) => e
+        .child(div().flex_none().px(8).border_b(1).border_color(t.border).child(this.filterBar(t)))
         .child(v_flex().id("gc-lists").flex_none().h(listHeight).overflow_y_scrollbar().track_scroll(this.listScroll).px(4).py(4)
-          .children(this.listEntries(t, {
-            conflict: [],
-            staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", "Unstage all", (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
-            unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", "Discard all", (cx) => this.discard(unstaged, cx), t, true),
-              this.smallButton("gc-stage-all", "plus", "Stage all", (cx) => this.stage(stageable, cx), t)] : [],
-          }))))
+          .children(this.listEntries(t, this.sectionActions(t, lists)))))
       .when(ready && this.files().length > 0, (e) => e.child(this.diffBar(t))
         .when(this.sel?.side === "conflict", (el) => el.child(this.conflictActionBar(t)))
         .child(this.showingImage() ? this.image.render() : this.diff.render({
@@ -1053,13 +1078,11 @@ export class Changes {
 
   // Two-column layout for the wide Bottom Inspector: file lists + commit box on left, diff on right.
   renderWide(t) {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles(), h = this.host.history;
-    const lists = { conflict: conflicts, staged, unstaged };
+    const lists = this.listsBySide(), { staged, unstaged } = lists, h = this.host.history;
     const selected = selectedFiles(this.picked, lists);
     const selSide = selected.length ? this.picked.side : null;
     const totalInSide = selSide ? (lists[selSide]?.length ?? 0) : 0;
     const ready = Boolean(h.root);
-    const stageable = unstaged.map((f) => f.path);
     const sideLabel = this.sel?.side === "staged" ? "Unstage hunk" : "Stage hunk";
     const actionable = Boolean(this.patch) && this.sel?.side !== "conflict";
 
@@ -1075,14 +1098,11 @@ export class Changes {
       .when(this.files().length > 0 && selected.length > 0, (e) => e.child(this.selectionBar(t, selected, selSide, totalInSide)))
       .when(!this.files().length, (e) => e.child(v_flex().flex_1().min_h(0).items_center().justify_center().p(12)
         .child(div().text_color(t.dim).child("No uncommitted changes"))))
-      .when(vertical && this.files().length > 0, (e) => e.child(v_flex().flex_none().px(4).border_b(1).border_color(t.border).child(fileToolbar(t, "gcw-bar"))))
+      .when(this.files().length > 0, (e) => e.child(v_flex().flex_none().px(vertical ? 4 : 8).border_b(1).border_color(t.border)
+        .when(vertical, (b) => b.child(fileToolbar(t, "gcw-bar")))
+        .child(div().px(vertical ? 6 : 0).child(this.filterBar(t)))))
       .when(this.files().length > 0, (e) => e.child(v_flex().id("gcw-lists").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll).px(4).py(4)
-        .children(this.listEntries(t, {
-          conflict: [],
-          staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", "Unstage all", (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
-          unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", "Discard all", (cx) => this.discard(unstaged, cx), t, true),
-            this.smallButton("gc-stage-all", "plus", "Stage all", (cx) => this.stage(stageable, cx), t)] : [],
-        }, vertical))))
+        .children(this.listEntries(t, this.sectionActions(t, lists), vertical))))
       .when(!vertical, (e) => e.child(this.commitBox(t)));
 
     const right = v_flex().id("gc-changes-right").size_full().min_h(0)

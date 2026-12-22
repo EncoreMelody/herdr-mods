@@ -8,6 +8,7 @@ import { READ, menuFor, menuHeight } from "./git.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
 import { countBadge, noteViewport } from "./ui.js";
+import { viewAllFiles } from "./filelist.js";
 import { History } from "./history.js";
 import { Changes } from "./changes.js";
 import { Branches } from "./branches.js";
@@ -151,7 +152,19 @@ export class Client {
   }
 
   isWide() { return this.width >= WIDE; }
-  isTyping() { return Boolean(this.typing || this.history.typing || this.branches.typing || (!this.sidebarCollapsed() && this.sidebar.typing)); }
+  // The files filter that shows now: of the Changes lists, or of the shown commit or comparison.
+  fileFilter() {
+    const h = this.history, wide = this.isWide();
+    if (this.fileView.path) return null;
+    if (wide ? this.inspector === "changes" : this.tab === "changes") return h.files?.length ? this.changes.fileFilter : null;
+    if (wide ? this.inspector !== "commit" : this.tab !== "history" || h.diff) return null;
+    if (!(h.selected || h.compare) || !h.details?.files) return null;
+    // View all files shows the field on a commit with no changed files too.
+    const all = !h.compare && h.vertical() && viewAllFiles() && h.allFiles?.hash === h.selected && h.allFiles.paths.length > 0;
+    return h.details.files.length || all ? h.fileFilter : null;
+  }
+
+  isTyping() { return Boolean(this.typing || this.fileFilter()?.typing || this.history.typing || this.branches.typing || (!this.sidebarCollapsed() && this.sidebar.typing)); }
 
   sidebarCollapsed() { return shared(KEY_SIDEBAR_COLLAPSED) === true; }
 
@@ -815,6 +828,9 @@ export class Client {
       .child(div().child(this.changes.message || ""));
     // Another repository: the file of the view is not there.
     if (this.fileView.path && this.fileView.context !== this.history.context) this.fileView.close();
+    // A field that left the screen may not get its blur event.
+    const filter = this.fileFilter();
+    for (const f of [this.changes.fileFilter, this.history.fileFilter]) if (f !== filter) f.typing = false;
     const t = theme(), wide = this.isWide();
     return v_flex().id("git-client").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border)
       .text_color(t.foreground).text_size(12.5).track_focus(this.handle)
@@ -848,6 +864,7 @@ export class Client {
             && !this.fileView.path) {
           if (wide || this.tab === "history") this.history.search.focus();
           else if (this.tab === "branches") this.branches.search.focus();
+          else if (this.tab === "changes") this.fileFilter()?.input.focus();
           cx.stop_propagation();
           cx.notify();
           return;
@@ -861,7 +878,7 @@ export class Client {
         }
         if ((e.key === "a" || e.key === "A") && (e.modifiers?.control || e.modifiers?.platform) && !e.modifiers?.shift && !e.modifiers?.alt
             && !this.fileView.path) {
-          if ((wide ? this.inspector === "changes" : this.tab === "changes") && !this.typing) {
+          if ((wide ? this.inspector === "changes" : this.tab === "changes") && !this.typing && !this.fileFilter()?.typing) {
             this.changes.selectAllCurrent(cx);
             cx.stop_propagation();
             return;
@@ -897,6 +914,12 @@ export class Client {
         if (this.typing) {
           if (!this.changes.message.trim() && dialog) closeOverlay(dialog);
           else { this.typing = false; if (dialog) this.handle.focus(); else this.changes.input.blur(); cx.notify(); }
+        } else if (this.fileFilter()?.typing) {
+          const filter = this.fileFilter();
+          if (filter.text) filter.clear(cx);
+          else if (dialog) closeOverlay(dialog);
+          else { filter.typing = false; filter.input.blur(); this.handle.focus(); }
+          cx.notify();
         } else if (this.history.typing) {
           if (this.history.search.value().trim()) this.history.clearSearch(cx);
           else if (dialog) closeOverlay(dialog);

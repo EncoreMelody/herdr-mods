@@ -22,6 +22,7 @@ import { ensureAvatars, renderAvatar, sweepAvatars } from "./avatars.js";
 import { refsPopoverHeight } from "./refs-popover.js";
 import { hiddenColumns, columnsMenuHeight } from "./columns-menu.js";
 import { fileToolbar, fileEntries, statusIcon, viewAllFiles, TreeState } from "./filelist.js";
+import { FileFilter } from "./filefilter.js";
 
 // ROW_FULL 27: 30 screen px at zoom 1.1 (rowPx rounds base × zoom).
 const INITIAL_PAGE = 100, PAGE = 300, ROW_COMPACT = 24, ROW_FULL = 27, LANE_COMPACT = 12, LANE_FULL = 26, PAD = 6, PAD_FULL = 14, DIFF_ROW = 20;
@@ -95,6 +96,7 @@ const sameFiles = (a, b) => a.length === b.length && a.every((f, i) => f.path ==
 const scopeOf = ({ all, remotes, filterKey, branchFilter }) => `${all} ${remotes} ${filterKey ?? ""} ${branchFilter ?? ""}`;
 // Folders kept as they were last read, and commits' details (a commit never changes).
 const SEEN = 24, DETAILS = 200;
+const FILES_SHOWN = 500; // rows of changed files in the details
 const keep = (map, key, value, max) => { map.delete(key); map.set(key, value); if (map.size > max) map.delete(map.keys().next().value); };
 
 // What belongs to one folder: a new folder starts from this, and leaving one keeps it.
@@ -187,6 +189,9 @@ export class History {
     this.search.on("change", (_e, cx) => { if (!this.search.value().trim() && this.filter) this.applySearch(cx); });
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    // The filter of the files of the shown commit or comparison. It stays when another commit is picked.
+    this.fileFilter = new FileFilter("gc-hf");
+    this.fileFilter.init();
     this.watches = new WatchTracker();
     this.reset();
     if (this.host.isSuspended?.()) { this.resumeDue = true; return; }
@@ -227,6 +232,7 @@ export class History {
   reset() {
     this.press = this.refDrag = this.refsHint = null;
     this.watches?.cancelAll();
+    this.fileFilter?.reset();
     Object.assign(this, folderState());
     this.watchToken++; this.watching = null;
   }
@@ -785,7 +791,7 @@ export class History {
     const key = `${this.on}\0${this.root}\0compare\0${base}\0${target}`, known = this.commitDetails.get(key);
     const autoOpen = (details, c, doNotify) => {
       if (this.autoDiff() && details.files?.length && !this.diff) {
-        const file = (preferPath && details.files.find((f) => f.path === preferPath)) ?? details.files[0];
+        const file = (preferPath && details.files.find((f) => f.path === preferPath)) ?? this.firstFile(details);
         this.openCompareDiff(base, target, file, c, { notify: doNotify });
       }
     };
@@ -801,7 +807,7 @@ export class History {
         if (status.code !== 0) throw new Error(status.stderr.trim() || "git diff failed");
         if (numstat.code !== 0) throw new Error(numstat.stderr.trim() || "git diff failed");
         const files = joinFiles(status.stdout, numstat.stdout);
-        const details = { files: files.slice(0, 500), more: Math.max(0, files.length - 500) };
+        const details = { files: files.slice(0, FILES_SHOWN), more: Math.max(0, files.length - FILES_SHOWN), all: files };
         keep(this.commitDetails, key, details, DETAILS);
         if (this.compare?.base === base && this.compare?.target === target) {
           this.details = details;
@@ -889,9 +895,28 @@ export class History {
     return true;
   }
 
+  // The files of the details that show: the first FILES_SHOWN, or with a filter the first ones that match
+  // (the filter looks at every file, also those after the limit).
+  shownFiles(d = this.details) {
+    if (!d?.files) return { files: [], more: 0, matches: 0 };
+    if (!this.fileFilter.active) return { files: d.files, more: d.more, matches: d.all.length };
+    const hits = this.fileFilter.apply(d.all);
+    return { files: hits.slice(0, FILES_SHOWN), more: Math.max(0, hits.length - FILES_SHOWN), matches: hits.length };
+  }
+
+  firstFile(d) { return this.shownFiles(d).files[0] ?? d.files[0]; }
+
+  // The filter field over the files. It goes in the first child of the list, so the file rows keep their
+  // direct indices 1..N for scroll_to_item.
+  filterBar(t, matches = this.shownFiles().matches, total = this.details.all.length) {
+    return v_flex().w_full().flex_none()
+      .child(this.fileFilter.bar(t, matches, total))
+      .when(this.fileFilter.active && !matches, (e) => e.child(div().py(4).text_size(11.5).text_color(t.dim).child("No files match the filter")));
+  }
+
   moveFile(step, cx) {
-    const files = this.details?.files;
-    if (!files?.length) return false;
+    const { files } = this.shownFiles();
+    if (!files.length) return false;
     const cur = this.diff ? files.findIndex((f) => f.path === this.diff.path) : -1;
     const nextIdx = stepIndex(cur, files.length, step);
     const file = files[nextIdx];
@@ -913,7 +938,7 @@ export class History {
     const key = `${this.on}\0${this.root}\0${hash}`, known = !commit.uncommitted && this.commitDetails.get(key);
     if (known) {
       this.details = known;
-      if (this.autoDiff() && known.files?.length && !this.diff) this.openDiff(commit, known.files[0], cx);
+      if (this.autoDiff() && known.files?.length && !this.diff) this.openDiff(commit, this.firstFile(known), cx);
       return;
     }
     cx.spawn(async (cx) => {
@@ -922,19 +947,19 @@ export class History {
         if (commit.uncommitted) {
           const numstat = this.head ? await git(["diff", "--no-renames", "--no-ext-diff", "--numstat", "HEAD"]) : { stdout: "" };
           const stats = joinFiles(this.files.map((f) => `${f.status}\t${f.path}`).join("\n"), numstat.stdout);
-          details = { files: stats.slice(0, 500), more: Math.max(0, stats.length - 500) };
+          details = { files: stats.slice(0, FILES_SHOWN), more: Math.max(0, stats.length - FILES_SHOWN), all: stats };
         } else {
           const args = fileArgs(commit);
           const [body, status, numstat] = await Promise.all([git(["show", "-s", "--format=%an%x1f%ae%x1f%cn%x1f%ct%x1f%B", hash]), git(args.status), git(args.numstat)]);
           if (body.code !== 0) throw new Error(body.stderr.trim());
           const [author, email, committer, committed, message] = body.stdout.split("\x1f");
           const files = joinFiles(status.stdout, numstat.stdout);
-          details = { author, email, committer, committed: Number(committed), message: (message ?? "").trim(), files: files.slice(0, 500), more: Math.max(0, files.length - 500) };
+          details = { author, email, committer, committed: Number(committed), message: (message ?? "").trim(), files: files.slice(0, FILES_SHOWN), more: Math.max(0, files.length - FILES_SHOWN), all: files };
           keep(this.commitDetails, key, details, DETAILS);
         }
         if (this.selected === hash) {
           this.details = details;
-          if (this.autoDiff() && details.files?.length && !this.diff) this.openDiff(commit, details.files[0], cx);
+          if (this.autoDiff() && details.files?.length && !this.diff) this.openDiff(commit, this.firstFile(details), cx);
         }
       } catch (e) { if (this.selected === hash) this.details = { error: String(e?.message ?? e) }; }
       cx.notify();
@@ -1477,7 +1502,7 @@ export class History {
   }
 
   detailsPane(t, mono) {
-    const d = this.details;
+    const d = this.details, shown = this.shownFiles();
     const top = h_flex().h(32).flex_none().px(10).gap(6).items_center().border_b(1).border_color(t.border).text_size(11.5);
     const close = div().id("gc-details-close").px(6).py(1).rounded(4).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { this.clearSelection(); cx.notify(); }).child("×");
@@ -1519,9 +1544,10 @@ export class History {
           .child(h_flex().pt(4).pb(2).gap(8).items_center().text_size(11.5)
             .child(div().text_color(t.muted).child(count(d.files.length + d.more, "file")))
             .when(add > 0 || del > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`))))
-          .when(d.files.length === 0, (e) => e.child(div().text_size(11.5).text_color(t.dim).child("No differences between these commits."))))
-        .children(this.compareFileRows(d.files, "gf", null, (f, cx) => this.openCompareDiff(base, target, f, cx), t, (f, e) => this.commitFileMenu(target, f, e)))
-        .when(d.more > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`and ${d.more} more`))), swapBtn);
+          .when(d.files.length === 0, (e) => e.child(div().text_size(11.5).text_color(t.dim).child("No differences between these commits.")))
+          .when(d.files.length > 0, (e) => e.child(this.filterBar(t))))
+        .children(this.compareFileRows(shown.files, "gf", null, (f, cx) => this.openCompareDiff(base, target, f, cx), t, (f, e) => this.commitFileMenu(target, f, e)))
+        .when(shown.more > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`and ${shown.more} more`))), swapBtn);
     }
     const commit = this.commits[this.index.get(this.selected)];
     if (!commit) return div();
@@ -1544,9 +1570,10 @@ export class History {
         .when(Boolean(lines), (el) => el.child(v_flex().pt(6).children(lines.split("\n").map((line) => div().text_color(t.muted).child(line || " ")))))
         .child(h_flex().pt(8).pb(2).gap(8).items_center().text_size(11.5)
           .child(div().text_color(t.muted).child(count(d.files.length + d.more, "file")))
-          .when(add > 0 || del > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`)))))
-      .children(this.compareFileRows(d.files, "gf", null, (f, cx) => this.openDiff(commit, f, cx), t, !commit.uncommitted ? (f, e) => this.commitFileMenu(commit.hash, f, e) : null))
-      .when(d.more > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`and ${d.more} more`))));
+          .when(add > 0 || del > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`))))
+        .when(d.files.length > 0, (el) => el.child(this.filterBar(t))))
+      .children(this.compareFileRows(shown.files, "gf", null, (f, cx) => this.openDiff(commit, f, cx), t, !commit.uncommitted ? (f, e) => this.commitFileMenu(commit.hash, f, e) : null))
+      .when(shown.more > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`and ${shown.more} more`))));
   }
 
   diffRow({ kind, number, text }, t) {
@@ -1603,7 +1630,7 @@ export class History {
     if (ws !== this.seenWs) {
       this.seenWs = ws;
       if (this.diff && (this.compare || this.selected)) {
-        const file = this.details?.files?.find((f) => f.path === this.diff.path);
+        const file = this.details?.all?.find((f) => f.path === this.diff.path);
         if (file) {
           if (this.compare) this.openCompareDiff(this.compare.base, this.compare.target, file, cx, { notify: false });
           else if (this.selected) {
@@ -1656,7 +1683,7 @@ export class History {
 
   // Two-column commit inspector for the wide Bottom Inspector: metadata + files on left, diff on right.
   detailsPaneWide(t, mono) {
-    const commit = this.compare ? null : this.commits[this.index.get(this.selected)], d = this.details;
+    const commit = this.compare ? null : this.commits[this.index.get(this.selected)], d = this.details, shown = this.shownFiles();
     if (!this.compare && !commit) {
       return v_flex().flex_1().min_h(0).items_center().justify_center().text_color(t.dim).child("Select a commit in the graph to inspect its changes.");
     }
@@ -1681,13 +1708,14 @@ export class History {
                 .child(h_flex().pt(4).pb(4).gap(8).items_center().text_size(11.5).border_t(1).border_color(t.border)
                   .child(div().text_color(t.muted).child(count(d.files.length + d.more, "file")))
                   .when(add > 0 || del > 0, (b) => b.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`))))
-                .when(d.files.length === 0, (b) => b.child(div().text_size(11.5).text_color(t.dim).child("No differences between these commits.")));
+                .when(d.files.length === 0, (b) => b.child(div().text_size(11.5).text_color(t.dim).child("No differences between these commits.")))
+                .when(d.files.length > 0, (b) => b.child(this.filterBar(t)));
             }))
           .when(Boolean(d && !d.error), (el) => {
             const { base, target } = this.compare;
             return el
-              .children(this.compareFileRows(d.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openCompareDiff(base, target, f, cx, { popup: this.vertical() }), t, (f, e) => this.commitFileMenu(target, f, e)))
-              .when(d.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`)));
+              .children(this.compareFileRows(shown.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openCompareDiff(base, target, f, cx, { popup: this.vertical() }), t, (f, e) => this.commitFileMenu(target, f, e)))
+              .when(shown.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${shown.more} more`)));
           }))
       : v_flex().id("gcw-details-left").size_full().min_h(0).border_r(1).border_color(t.border)
         .child(v_flex().id("gcw-details-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).px(12).py(10).gap(4)
@@ -1707,11 +1735,12 @@ export class History {
                 .when(Boolean(lines), (b) => b.child(v_flex().pt(4).pb(4).children(lines.split("\n").map((line) => div().text_size(11.5).text_color(t.muted).child(line || " ")))))
                 .child(h_flex().pt(8).pb(4).gap(8).items_center().text_size(11.5).border_t(1).border_color(t.border)
                   .child(div().text_color(t.muted).child(count(d.files.length + d.more, "file")))
-                  .when(add > 0 || del > 0, (b) => b.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`))));
+                  .when(add > 0 || del > 0, (b) => b.child(div().text_color(t.ansi2).child(`+${add}`)).child(div().text_color(t.ansi1).child(`−${del}`))))
+                .when(d.files.length > 0, (b) => b.child(this.filterBar(t)));
             }))
           .when(Boolean(d && !d.error), (el) => el
-            .children(this.compareFileRows(d.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openDiff(commit, f, cx), t, !commit.uncommitted ? (f, e) => this.commitFileMenu(commit.hash, f, e) : null))
-            .when(d.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`)))));
+            .children(this.compareFileRows(shown.files, "gwf", this.diff?.path ?? null, (f, cx) => this.openDiff(commit, f, cx), t, !commit.uncommitted ? (f, e) => this.commitFileMenu(commit.hash, f, e) : null))
+            .when(shown.more > 0, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${shown.more} more`)))));
 
     // Vertical: no diff beside the files (a click on a file opens it in a window); a commit shows its message on top.
     if (this.vertical()) {
@@ -1775,24 +1804,28 @@ export class History {
         .when(add > 0, (b) => b.child(div().text_color(t.ansi2).child(`+${add}`)))
         .when(del > 0, (b) => b.child(div().text_color(t.ansi1).child(`−${del}`)))));
     // View all files: the commit's whole tree, the changed files marked (read in sync()).
-    const all = viewAllFiles() && !commit.uncommitted, tree = this.fileTree ??= new TreeState();
-    let list = ok ? d.files : [];
+    const all = viewAllFiles() && !commit.uncommitted, filter = this.fileFilter, filtered = filter.active;
+    const tree = filtered ? filter.tree : this.fileTree ??= new TreeState();
+    const shown = this.shownFiles();
+    let list = shown.files, matches = shown.matches, total = ok ? d.all.length : 0;
     if (ok && all && this.allFiles?.hash === commit.hash) {
       const changed = new Map(d.files.map((f) => [f.path, f]));
-      list = [...this.allFiles.paths.map((p) => changed.get(p) ?? { path: p, status: "", unchanged: true, add: 0, del: 0 }),
-        ...d.files.filter((f) => f.status === "D" && !this.allFiles.paths.includes(f.path))];
+      const gone = d.files.filter((f) => f.status === "D" && !this.allFiles.paths.includes(f.path));
+      list = [...filter.apply(this.allFiles.paths).map((p) => changed.get(p) ?? { path: p, status: "", unchanged: true, add: 0, del: 0 }), ...filter.apply(gone)];
+      matches = list.length; total = this.allFiles.paths.length + gone.length;
     }
     const menu = !commit.uncommitted ? (f, ev) => this.commitFileMenu(commit.hash, f, ev) : null;
     const pickFile = (f, cx) => (f.unchanged ? this.openPlainFile(commit, f, cx) : this.openDiff(commit, f, cx, { popup: true }));
     const files = v_flex().id("gcv-files").size_full().min_h(0).overflow_y_scrollbar().track_scroll(this.detailsScroll).px(10).pt(10).pb(8).gap(1)
       .child(header)
       .when(ok, (e) => e
-        .child(v_flex().pb(2).border_b(1).border_color(t.border).child(fileToolbar(t, "gvf-bar", { viewAll: commit.uncommitted ? null : all })))
+        .child(v_flex().pb(2).border_b(1).border_color(t.border).child(fileToolbar(t, "gvf-bar", { viewAll: commit.uncommitted ? null : all }))
+          .when(total > 0, (b) => b.child(div().px(6).child(this.filterBar(t, matches, total)))))
         .when(all && this.allFiles?.hash !== commit.hash, (b) => b.child(div().p(6).text_size(11.5).text_color(t.dim).child("Reading the files of the commit…")))
         .when(all && this.allFiles?.hash === commit.hash && Boolean(this.allFiles.error), (b) => b.child(div().p(6).text_size(11.5).text_color(t.ansi1).child(this.allFiles.error)))
         .children(fileEntries(list, { t, id: "gvf", row: (f, o) => this.commitFileRow(f, "gvf", this.diff?.path ?? null, pickFile, t, menu, o),
-          isOpen: (dir, marked) => tree.isOpen(dir, marked, all), toggle: (dir, open, cx) => { tree.toggle(dir, open); cx.notify(); } }))
-        .when(d.more > 0 && !all, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${d.more} more`))));
+          isOpen: (dir, marked) => tree.isOpen(dir, marked, all && !filtered), toggle: (dir, open, cx) => { tree.toggle(dir, open); cx.notify(); } }))
+        .when(shown.more > 0 && !all, (b) => b.child(div().pt(4).text_size(11).text_color(t.dim).child(`and ${shown.more} more`))));
     return v_resizable(`${this.detailsSplitId}-msg-${this.host.inspectorGen}`).size_full()
       .on_resize((sizes) => { const h = Math.round(sizes?.[0] ?? 0); if (h >= 80) setShared("git-client.commitMessageHeight", h); })
       .child(resizable_panel().size(Number.isFinite(msgH) && msgH >= 80 ? msgH : 220).size_range(80).child(message))

@@ -1,6 +1,6 @@
 {
   "app": "git-client-app",
-  "description": "Stage files and hunks, commit with an optional AI message, fetch, pull, push, review file history and blame, and manage branches, pull requests, tags, remotes, worktrees, stashes and submodules. Search the commit graph or drag branches to merge, fast-forward, rebase or ask an agent to merge and resolve conflicts.",
+  "description": "Stage files and hunks, commit with an optional AI message, fetch, pull, push, review file history and blame, and manage branches, pull requests, tags, remotes, worktrees, stashes and submodules. Filter the changed files, search the commit graph or drag branches to merge, fast-forward, rebase or ask an agent to merge and resolve conflicts.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-client-app",
   "credit": { "text": "Based on Git Graph for Herdr by rabeeh-ta (MIT license).", "url": "https://github.com/rabeeh-ta/herdr-git-graph" },
   "settings": [
@@ -27,6 +27,14 @@
         { "value": "bottom", "label": "Bottom" },
         { "value": "right", "label": "Right (vertical)" }
       ]
+    },
+    {
+      "id": "fileFuzzy",
+      "type": "bool",
+      "key": "git-client.fileFuzzy",
+      "default": true,
+      "label": "Fuzzy file filter",
+      "hint": "The filter of the changed files finds letters in order, with gaps (chjs finds changes.js). Off: it finds the exact text. The Fuzzy switch next to the filter changes it too."
     },
     {
       "id": "avatars",

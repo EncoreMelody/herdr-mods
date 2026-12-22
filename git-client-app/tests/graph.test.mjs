@@ -343,4 +343,5 @@ await import("./changes.test.mjs");
 await import("./branches.test.mjs");
 await import("./phase3.test.mjs");
 await import("./graph-v2.test.mjs");
+await import("./file-filter.test.mjs");
 console.log("all tests passed");

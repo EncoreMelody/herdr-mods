@@ -15,7 +15,7 @@ A popup, 760 px wide, at the top of the window (56 px down), `popover` backgroun
 - At the left, a 34 px tile with radius 10. In the list view and the settings it is the `accent` color with a book icon (`repo.svg`, 18 px, `accent_foreground`). In the choices view it is the repository's letter tile (see below), with a back button (30 px, `back.svg`) before it.
 - A title (15 px, medium) and a subtitle (11.5 px, `dim`): `Open a repository` and `61 repositories in 2 folders`; the repository name and its full path; `Settings` and `Repo Launcher`.
 - At the right of the list view: the **Reuse open space** switch (12 px label, then a 30×18 switch, `accent` when on, a white 14 px knob that slides in 140 ms), a 1 px divider, a Refresh button (`refresh.svg`; it turns while a search runs) and a Settings button (`settings.svg`).
-- At the right of the choices view: a star button. A favorite has the filled star in `#f5a524`.
+- At the right of the choices view: the Git button (when the repository can open in Git, see the rows) and a star button. A favorite has the filled star in `#f5a524`.
 
 ### List view
 
@@ -27,6 +27,7 @@ A popup, 760 px wide, at the top of the window (56 px down), `popover` backgroun
      - The name (13.5 px, medium) with the matched letters in `accent` and bold. After it, when a space is open, the branch of that space (11 px, `dim`, `branch.svg`).
      - Below, the parent folder (11 px, `dim`), with `~` for the home folder and native slashes. Letters matched in the path are in `accent`.
      - The open-space pill, when the repository has an open space: 20 px, radius 10, the space name (at most 130 px) and ` +N` for more spaces. Working: a turning spinner in `working`. Blocked: a dot and text in `blocked`. Done: in `done`. Else a dot and text in the space color. The fill is the same color at 12% alpha.
+     - When the `git-client` mod is installed and on, a 28 px Git button (`git.svg`, 15 px, `dim`; not on the home folder). It closes the popup and opens `git-client` in a dialog (82% × 85%) with `{ folder, on, modal: true }`. `Ctrl+G` does the same, and so does the last choice of the choices view, **Git**.
      - A 28 px star button: outline star in `dim`, or the filled star in `#f5a524`.
      - The selected row has a 1 px `accent` border at 50% alpha, an `accent` fill at 11% alpha and a `↵` key cap at the end. A favorite row that is not selected has a `#f5a524` fill at 5% alpha.
 3. **Empty states** (300 px tall, centered): a 54 px circle in `accent` at 10% alpha with a 24 px icon, a 14 px medium title and a 12 px `dim` line.
