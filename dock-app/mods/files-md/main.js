@@ -6,7 +6,8 @@
 // The field at the top filters every file and folder of the root with a fuzzy match (fuzzy.js).
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, appHome, shared, props, hc, notify, checking } from "herdr";
+import { layout, setShared, spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, appHome, shared, props, hc, notify, checking, nextCommand } from "herdr";
+import { WatchTracker, companionContext, isPanelSuspended, publishReady, shouldDiscardRead, unsupportedContextNotice } from "./panel-bridge.js";
 import { tokens, matchEntry, segments } from "./fuzzy.js";
 import { sanitizeMarkdown } from "./markdown.js";
 
@@ -83,7 +84,7 @@ function location() {
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
-const key = () => JSON.stringify(location());
+
 // File extension → the editor's language. The editor colors py, cs, rs, go, java, c, cpp, ruby, sql, php, lua,
 // js, json, html, css, yaml and bash by those names (checked in the app); other names show as plain text.
 // An extension that is not listed is passed as it is, so a language the editor learns later just works.
@@ -278,6 +279,10 @@ async function fileIndex(root, on) {
 
 export default class Files extends View {
   init(_props, cx) {
+    this.props = props() || _props || {};
+    this.companion = this.props.powerDockRole === "companion";
+    this.loadedKey = null;
+    this.watches = new WatchTracker();
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set();
     this.handle = cx.focus_handle(); // the panel's own keyboard focus, for Esc in a dialog
@@ -296,7 +301,7 @@ export default class Files extends View {
     this.docSearch.on("change", (_e, cx) => { this.docQuery = this.docSearch.value(); this.docMatchIdx = 0; cx.notify(); });
     this.docSearch.on("submit", (_e, cx) => this.stepDocMatch(1, cx));
     this.docSearchOpen = false; this.docQuery = ""; this.docMatchIdx = 0; this.docSelection = null;
-    const p = props() ?? {};
+    const p = this.props;
     if (p.openFile) {
       this.direct = {
         path: String(p.openFile),
@@ -310,19 +315,68 @@ export default class Files extends View {
       sweepImages();
       return;
     }
-    this.refresh(cx);
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (kitOff()) continue;
+        if (c === "pd-suspend") { if (this.paused()) this.suspend(); cx.notify(); continue; }
+        if (c === "pd-context") {
+          if (this.paused()) this.suspend();
+          else if (this.resumeDue || JSON.stringify(this.source()) !== this.context?.key) this.resume(cx, false);
+          cx.notify();
+          continue;
+        }
+        if (c === "refresh" && !this.paused()) { this.indexStale = true; this.refresh(cx, false); cx.notify(); continue; }
+        if (c === "focus" && !this.paused()) this.handle.focus();
+        cx.notify();
+      }
+    });
+    if (this.paused()) { this.resumeDue = true; return; }
+    this.resume(cx);
     // The panel opens with the keyboard in the filter. The field is on the screen only after
     // the first frame, so focus it again a moment later.
     this.filter.focus();
     cx.timer.after(40, cx => { if (!this.file) this.filter.focus(); cx.notify(); });
-    cx.timer.every(10000, cx => {
-      if (kitOff()) return;
-      if (window()?.visible === false) { this.resumeDue = true; return; }
-      this.refresh(cx);
-    });
     sweepImages();
     // The optional third-party reader adds a menu item when it is installed.
     try { readTextFile(`${appHome()}/mods/markdown-reader/mod.json`).then(text => { this.reader = text !== null; }).catch(() => {}); } catch {}
+  }
+
+  source() {
+    if (!this.companion) return location();
+    const context = companionContext(this.props, shared);
+    return { cwd: context?.supported ? context.cwd : null, on: null, projectRev: context?.projectRev };
+  }
+
+  paused() {
+    if (this.direct) return false;
+    return kitOff() || window()?.visible === false || isPanelSuspended({
+      panelId: "files", propsObj: this.props, sharedGet: shared, layoutTree: layout(), windowVisible: window()?.visible,
+    }) || (this.companion && !this.source().cwd);
+  }
+
+  suspend() {
+    this.watches.cancelAll();
+    this.poll?.cancel();
+    this.poll = null;
+    this.watched = null;
+    this.resumeDue = true;
+    if (this.context && (!this.companion || this.loadedKey !== this.context?.key)) this.context = { ...this.context, inactive: true };
+    this.loading = this.indexing = false;
+  }
+
+  resume(cx, drawing = false) {
+    this.resumeDue = false;
+    if (this.companion) {
+      if (JSON.stringify(this.source()) !== this.loadedKey) this.refresh(cx, drawing);
+      return;
+    }
+    this.refresh(cx, drawing);
+    this.poll ??= cx.timer.every(10000, cx => {
+      if (this.paused()) { this.suspend(); return; }
+      this.refresh(cx);
+    });
   }
 
   watch(root, cx) {
@@ -330,13 +384,21 @@ export default class Files extends View {
     this.watched = root;
     const context = this.context;
     cx.spawn(async cx => {
-      try { while (this.context === context) { await watchFolder(root); if (this.current(context)) { this.indexStale = true; this.refresh(cx); if (this.query) this.search(cx); } } }
-      catch { if (this.context === context) this.watched = null; }
+      while (this.current(context)) {
+        const events = await this.watches.wait(watchFolder, root);
+        if (!events || !this.current(context)) break;
+        this.indexStale = true;
+        this.refresh(cx);
+        if (this.query) this.search(cx);
+      }
+      if (this.context === context) this.watched = null;
     });
   }
 
   current(context) {
-    return this.context === context && key() === context.key;
+    if (!context || this.context !== context || context.inactive || this.paused()) return false;
+    const source = this.source();
+    return !shouldDiscardRead(context.projectRev, source.projectRev) && JSON.stringify(source) === context.key;
   }
 
   async loadFolder(path, context) {
@@ -350,11 +412,14 @@ export default class Files extends View {
 
   // `drawing`: render() calls it. Herdr does not allow cx.notify() there.
   refresh(cx, drawing = false) {
-    const { cwd, on } = location(), next = key();
-    if (next !== this.context?.key) {
-      if (this.context) this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+    const source = this.source(), { cwd, on, projectRev } = source, next = JSON.stringify(source);
+    if (next !== this.context?.key || this.context?.inactive) {
+      this.watches.cancelAll();
+      this.indexing = false;
+      this.results = this.lastSearch = this.forwardFile = null;
+      if (this.context && !this.companion) this.saved.set(this.context.key, { folders: this.folders, file: this.file });
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.context = { key: next, cwd, on, projectRev }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.show(null); this.watched = null; this.error = null; this.limited = false;
       this.loading = false;
       this.index = null; this.indexStale = true; this.indexError = null;
@@ -375,9 +440,14 @@ export default class Files extends View {
           await this.loadFolder(path, context);
         }
         if (!this.current(context)) return;
-        this.error = null; this.watch(cwd, cx);
+        this.error = null; this.loadedKey = context.key; if (!this.companion) this.watch(cwd, cx);
       } catch (e) { if (this.current(context)) this.error = String(e); }
-      finally { if (this.context === context) this.loading = false; cx.notify(); }
+      finally {
+        if (this.context === context) this.loading = false;
+        if (this.companion && this.current(context)) publishReady({ panelId: "files", sharedGet: shared,
+          sharedSet: setShared, projectRev, ok: !this.error, code: this.error ? "NOT_FOUND" : undefined, runFn: run });
+        cx.notify();
+      }
     });
   }
 
@@ -404,6 +474,7 @@ export default class Files extends View {
 
   // Runs the filter on the index. Builds the index first when there is none or the files changed.
   search(cx, drawing = false) {
+    if (this.paused()) return;
     const show = () => { if (!drawing) cx.notify(); };
     this.query = this.filter.value();
     const words = tokens(this.query);
@@ -414,7 +485,7 @@ export default class Files extends View {
       cx.spawn(async cx => {
         try { const index = await fileIndex(context.cwd, context.on); if (this.current(context)) { this.index = index; this.indexError = null; } }
         catch (e) { if (this.current(context)) this.indexError = String(e?.message ?? e); }
-        finally { this.indexing = false; if (this.current(context)) this.search(cx); else cx.notify(); }
+        finally { if (this.current(context)) { this.indexing = false; this.search(cx); } else cx.notify(); }
       });
     }
     // When the text only grows, a match must be in the last matches: search only those.
@@ -605,6 +676,7 @@ export default class Files extends View {
   }
 
   contextMenu(entry, path, e) {
+    if (!this.current(this.context) || (this.companion && shared("power-dock.panelMode")?.files?.mode !== "active-rw")) return;
     const items = this.menuItems(entry, path);
     // 31 px a row, 5 px padding top and bottom, 9 px a divider.
     const height = items.length * 31 + 10 + items.filter((it, i) => it.sep && i > 0).length * 9;
@@ -745,7 +817,7 @@ export default class Files extends View {
     this.staged = null;
   }
 
-  async close() { this.unstage(); }
+  async close() { this.suspend(); this.unstage(); }
 
   // The size that 100% means: the image's own size, or, when it is not known (SVG, WebP, macOS,
   // Linux), the box of the visible area, which the image fits inside.
@@ -908,8 +980,15 @@ export default class Files extends View {
   }
 
   render(cx) {
-    if (kitOff()) return offView();
-    if (!this.direct && (key() !== this.context?.key || (this.resumeDue && window()?.visible !== false))) { this.resumeDue = false; this.refresh(cx, true); }
+    if (kitOff()) { this.suspend(); return offView(); }
+    if (!this.direct && !checking()) {
+      if (this.paused()) {
+        if (!this.resumeDue) this.suspend();
+        const notice = this.companion && unsupportedContextNotice(companionContext(this.props, shared));
+        return notice ? div().p(14).text_color(theme().muted).child(notice) : div();
+      }
+      if (this.resumeDue || JSON.stringify(this.source()) !== this.context?.key) this.resume(cx, true);
+    }
     const t = theme();
     const remoteEditor = this.file && this.on && !this.picture && !String(this.fileError ?? "").startsWith("Binary file")
       ? this.preferredRemoteEditor() : null;
@@ -968,6 +1047,12 @@ export default class Files extends View {
             ? [this.file, this.picture?.w ? `${this.picture.w}×${this.picture.h}` : null, this.picture ? kb(this.picture.bytes) : null].filter(Boolean).join(" · ")
             : this.root?.split(/[\\/]/).pop() ?? ""))
         .when(Boolean(this.picture), el => el.child(this.zoomBar(t)))
+        .when(this.companion && !this.direct && Boolean(this.root), el => el.child(div().id("files-refresh").flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(12)
+          .text_color(this.loading ? t.accent : t.muted).bg(t.background)
+          .hover(s => s.bg(t.hover)).tooltip("Refresh files")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { this.keepKeys(); this.indexStale = true; this.refresh(cx, false); })
+          .child("Refresh")))
         .when(Boolean(this.file) && Boolean(this.code) && !this.rendered && !this.picture, el => el.child(div().id("files-wrap").flex_none().px(8).py(3).rounded(6).cursor_pointer().text_size(12)
           .text_color(this.softWrap ? t.accent : t.muted).bg(this.softWrap ? t.raised : t.background)
           .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.keepKeys(); this.toggleWrap(cx); }).child("Wrap")))

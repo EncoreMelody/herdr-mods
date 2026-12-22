@@ -7,7 +7,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createCachedIo, runContextProbe } from "./context-probe.mjs";
 
 const PROTOCOL = 1;
@@ -43,6 +43,9 @@ const logPath = path.join(dataDir, "daemon.log");
 
 const selfFile = fileURLToPath(import.meta.url);
 const selfDir = path.dirname(selfFile);
+const helperCorePath = process.env.POWERMODS_POWER_DOCK_HELPER ||
+  path.join(selfDir, "..", "power-dock", "helper-core.mjs");
+let helper, helperStats, helperStale = false;
 const watchFiles = [
   selfFile,
   path.join(selfDir, "context-probe.mjs"),
@@ -225,18 +228,22 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let done = false;
     req.on("data", (chunk) => {
+      if (done) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
+        done = true;
         const err = new Error("Payload too large");
         err.statusCode = 413;
         reject(err);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (done) return;
+      done = true;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) return resolve({});
       try {
@@ -289,14 +296,15 @@ function clearGraceTimer() {
 
 function scheduleGraceOrExit() {
   clearGraceTimer();
-  const delay = (stale || retiring) ? 0 : EMPTY_GRACE_MS;
+  if (leases.size || helper?.hasActiveCompanion()) return;
+  const delay = (stale || retiring || helperStale) ? 0 : EMPTY_GRACE_MS;
   if (delay === 0) {
     shutdownClean("last lease released (immediate)");
     return;
   }
   graceTimer = setTimeout(() => {
     graceTimer = null;
-    if (leases.size === 0) shutdownClean("empty grace elapsed");
+    if (leases.size === 0 && !helper?.hasActiveCompanion()) shutdownClean("empty grace elapsed");
   }, delay);
   graceTimer.unref?.();
 }
@@ -308,6 +316,8 @@ function sweepLeases() {
   for (const [id, exp] of leases.entries()) {
     if (now >= exp) leases.delete(id);
   }
+  checkHelperStale();
+  if (helper?.hasActiveCompanion()) return;
   if (hadLease && leases.size === 0 && !graceTimer) {
     shutdownClean("all leases expired");
   } else if (!hadLease && now - startedAt >= STARTUP_TTL_MS) {
@@ -322,21 +332,62 @@ function removeDiscoveryIfMine() {
   } catch {}
 }
 
-function shutdownClean(reason) {
+async function shutdownClean(reason) {
   if (exiting) return;
   exiting = true;
   retiring = true;
   clearGraceTimer();
   if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
-  releaseLock();
+  const closed = new Promise(resolve => server ? server.close(resolve) : resolve());
+  if (helper) {
+    try { await Promise.race([helper.dispose(), sleep(4000)]); }
+    catch { log("PowerDock cleanup failed"); }
+  }
   removeDiscoveryIfMine();
+  releaseLock();
   log(`shutdown: ${reason}`);
-  const finish = () => process.exit(0);
-  if (server) {
-    try { server.close(finish); } catch { finish(); }
-    setTimeout(finish, 300).unref?.();
-  } else {
-    finish();
+  await Promise.race([closed, sleep(300)]);
+  process.exit(0);
+}
+
+function checkHelperStale() {
+  if (!helperStats || helperStale) return;
+  for (const [file, original] of helperStats) {
+    const current = statSnapshot(file);
+    if (current?.mtimeMs !== original?.mtimeMs || current?.size !== original?.size) helperStale = true;
+  }
+}
+
+async function routePowerDock(req, res, urlPath) {
+  if (!helper && !statSnapshot(helperCorePath)) return sendJson(res, 404, { ok: false, code: "NOT_FOUND" });
+  try {
+    const body = req.method === "POST" ? await readJsonBody(req) : {};
+    if (!helper) {
+      const files = [helperCorePath, path.join(path.dirname(helperCorePath), "protocol.js")];
+      helperStats ??= new Map(files.map(file => [file, statSnapshot(file)]));
+      const { createPowerDockHelper } = await import(pathToFileURL(helperCorePath).href);
+      const root = path.join(path.dirname(dataDir), "power-dock");
+      helper ??= createPowerDockHelper({
+        host: "core", token, port: boundPort, dataDir: root,
+        diagPath: path.join(root, "diagnostics.helper.json"),
+        onCompanionExit() {
+          checkHelperStale();
+          if (leases.size === 0 && (hadLease || retiring || stale || helperStale)) scheduleGraceOrExit();
+        },
+      });
+    }
+    checkHelperStale();
+    if (exiting || (urlPath === "/power-dock/ensure" && !helper.hasActiveCompanion() &&
+        (helperStale || retiring || checkStale()))) {
+      return sendJson(res, 409, { ok: false, code: "HELPER_STALE", reason: "helper_stale" });
+    }
+    const result = await helper.handleRequest({ method: req.method, url: req.url, body });
+    if (urlPath === "/power-dock/health") result.body.helperStale = helperStale;
+    return sendJson(res, result.status, result.body);
+  } catch (err) {
+    const status = err.statusCode || 503;
+    const code = status === 413 ? "CAPACITY_EXCEEDED" : status === 400 ? "CORRUPT_JSON" : "LAUNCH_FAILED";
+    return sendJson(res, status, { ok: false, code });
   }
 }
 
@@ -391,6 +442,7 @@ async function handleRequest(req, res) {
 
   const urlPath = String(req.url || "").split("?")[0];
   const method = req.method || "";
+  if (urlPath.startsWith("/power-dock/")) return routePowerDock(req, res, urlPath);
 
   if (urlPath === "/health") {
     if (method !== "GET") return sendJson(res, 405, { ok: false, error: "Method not allowed" });
@@ -435,6 +487,7 @@ async function handleRequest(req, res) {
     if (body.instanceId && body.instanceId !== instanceId) {
       return sendJson(res, 409, { ok: false, error: "instanceId mismatch" });
     }
+    if (helper?.hasActiveCompanion()) return sendJson(res, 409, { ok: false, reason: "companion_active" });
     retiring = true;
     if (leases.size > 0) {
       return sendJson(res, 409, { ok: false, reason: "leases_active", leases: leases.size });

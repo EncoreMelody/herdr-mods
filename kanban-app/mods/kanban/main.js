@@ -15,6 +15,9 @@ import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
   setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys, checking } from "herdr";
 import * as fs from "fs/promises";
+import * as api from "herdr";
+import { atEvent, buildPlacementMenu, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu } from "./bar-bridge.js";
+import { createPrimaryController } from "./primary-controller.js";
 import { icon, tint, mono, iconButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
 import {
   reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
@@ -37,11 +40,11 @@ const KEY_WIDTH = "kanban.width"; // widest a column may be, in px; absent: colu
 const KEY_ORDER = "kanban.order"; // ids of the columns, left to right; absent: the order of COLUMNS
 const KEY_DENSITY = "kanban.density"; // "auto" | "compact" | "normal"; absent: auto
 const KEY_CARDS = "kanban.cards"; // "auto" | "summary" | "full"; absent: auto (summary while the board is compact)
-const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog"; absent: auto. Shared with the Dock bar (tabs-dock)
+const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog" | "powerdock"; absent: auto. Shared with the Dock bar (tabs-dock)
 const KEY_PANEL_DIALOG = "kanban.panelDialog"; // { id, panel }: the panel dialog that is open now; null: none
 // Where the panel buttons open their panel. The button in the bar goes auto -> side -> dialog -> auto.
 // Auto opens a dialog when the bar is narrower than PANEL_NARROW px (a small monitor), else the side panel.
-const PANEL_OPENS = ["auto", "side", "dialog"];
+const PANEL_OPENS = ["auto", "side", "dialog", "powerdock"];
 const PANEL_NARROW = 1600;
 const DIALOG_TITLE = 36; // px: the title row of a panel dialog
 const PANEL_HEAD = 28; // px: the title row of the side panel (the block "panel-head")
@@ -284,8 +287,8 @@ const STR = {
     cards_auto: "Auto", cards_summary: "Summary", cards_full: "Full",
     cardsAuto: "Auto (summary in compact density)",
     cardsTip: "Cards: {mode}. Click to switch to {next}.",
-    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog",
-    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal now)", opensNowSide: "{mode} (side panel now)",
     opensTip: "Panels open in: {mode}. Click to switch to {next}.",
     appsLabel: "Apps", appsTip: "Apps & tools",
@@ -339,8 +342,8 @@ const STR = {
     cards_auto: "Auto", cards_summary: "Resumido", cards_full: "Completo",
     cardsAuto: "Auto (resumido na densidade compacta)",
     cardsTip: "Cartões: {mode}. Clique para mudar para {next}.",
-    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal",
-    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal agora)", opensNowSide: "{mode} (painel lateral agora)",
     opensTip: "Os painéis abrem em: {mode}. Clique para mudar para {next}.",
     appsLabel: "Apps", appsTip: "Apps e ferramentas",
@@ -430,6 +433,15 @@ export default class Kanban extends View {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.part = ["bar", "panel-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.props.part) ? this.props.part : "board";
+    if (this.part === "pin-menu") {
+      this.cursor = 0;
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+    }
+    if (this.part === "bar" && !api.checking()) {
+      this.pd = createPrimaryController({ api, name: "kanban", mods: () => window()?.platform === "windows" ? this.pdMods : null, mkdir: fs.mkdir,
+        entries: () => this.liveEntries() });
+    }
     if (this.part === "panel-head") {
       // The names and the icons of the panels, from dock/panels.json. A save of the file shows at once.
       this.info = new Map(PANELS.map((p) => [p.id, p]));
@@ -496,6 +508,12 @@ export default class Kanban extends View {
       cx.spawn(async (cx) => {
         for (;;) {
           const cmd = String(await nextCommand());
+          if (this.pd?.handle(cmd, cx)) continue;
+          if (String(cmd).startsWith("pd-menu:")) {
+          const id = cmd.split(":")[1];
+          this.openPinMenu({ id }, barButtons().pinned.includes(id));
+          continue;
+        }
           if (cmd === "panel-open") this.stepPanelOpen();
           else if (cmd === "apps") this.openApps();
           else if (cmd === "gear") this.openGear();
@@ -786,6 +804,7 @@ export default class Kanban extends View {
       if (text === null) this.entries = [];
       else {
         const mods = new Set(await fs.readdir(`${appHome()}/mods`));
+        this.pdMods = mods;
         const list = JSON.parse(text)?.panels;
         if (!Array.isArray(list)) throw new Error('expected {"panels": [...]}');
         const seen = new Set(), entries = [];
@@ -824,14 +843,14 @@ export default class Kanban extends View {
   syncGit(root, body, live) {
     const current = body?.children.find((node) => node.id === "changes");
     if (!current || (!isGitStack(current) && current.type !== "block")) return false;
-    const source = isGitStack(current) ? current.children[0].content : current.content;
+    const source = isGitStack(current) ? current.children.find(child => child.id === GIT_TABS.changes).content : current.content;
     if (!source?.mod) return false;
     const entries = ["repos", "prs"].map((id) => live.find((e) => e.id === id && isGitEntry(e))).filter(Boolean);
     const children = [
       { id: GIT_TABS.changes, type: "block", title: "Repository", content: source },
       ...entries.map((e) => ({
         id: GIT_TABS[e.id], type: "block", title: e.label,
-        content: { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
+        content: movedContent(api, e.id) ?? { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
       })),
     ];
     const active = children.some((child) => child.id === current.active) ? current.active : GIT_TABS.changes;
@@ -883,7 +902,7 @@ export default class Kanban extends View {
    *  Also hides the tokenhound status bar block when `tokenhound.showStatus` is false. When the mod or block is on
    *  again, the bar shows it again, or puts the mod back. A side panel that shows a hidden block closes.
    *  One attempt for each layout and wanted change, as in inject(). */
-  reconcile(root) {
+  reconcile(root, cx) {
     const name = shared("layout"), off = offMods();
     const hideThStatus = shared(KEY_TOKENHOUND_STATUS) === false;
     const isThStatus = (n) => n?.content?.mod === "tokenhound" && n?.content?.props?.part === "status";
@@ -939,6 +958,9 @@ export default class Kanban extends View {
     if (live.length < this.entries.length && this.entries.some((e) => e.id === id) && !live.some((e) => e.id === id)) return;
     const gitTab = id === "git-changes" ? GIT_TABS.changes
       : live.some((e) => e.id === id && isGitEntry(e)) ? GIT_TABS[id] : null;
+    const moving = gitTab === GIT_TABS.changes ? "changes" : id;
+    if (this.pd && focusOrTogglePanel(api, moving)) return;
+    if (this.panelOpen() === "powerdock" && openInPowerDock(api, moving, this.pdOptions())) return;
     if (gitTab) id = "changes";
     const command = live.find((e) => e.id === id && e.opens === "command");
     if (command) return this.runEntry(command); // a command of a group menu
@@ -964,18 +986,34 @@ export default class Kanban extends View {
 
   panelOpen() {
     const v = shared(KEY_PANEL_OPEN);
-    return PANEL_OPENS.includes(v) ? v : "auto";
+    return this.panelOpens().includes(v) ? v : "auto";
+  }
+
+  // "PowerDock" is a choice only on Windows, with the power-dock mod installed and on. Else a saved "powerdock" is Auto.
+  panelOpens() {
+    const ready = this.pd && window()?.platform === "windows" && powerDockReady(this.pdMods, shared(KEY_OFF));
+    return ready ? PANEL_OPENS : PANEL_OPENS.filter((v) => v !== "powerdock");
+  }
+
+  pdOptions() {
+    return { root: layout(), disabled: shared(KEY_OFF), mods: this.pdMods, routing: shared("power-dock.routing"), entries: this.liveEntries() };
+  }
+
+  /** The state and the actions of a panel for the menus: the menus are other copies, with no list of entries. */
+  pdInfo(id) {
+    const panel = this.panelOpens().includes("powerdock") ? shared("power-dock.routing")?.panels?.[panelKey(id)] : null;
+    return { pdState: panel?.state && panel.state !== "local" ? panel.state : null, pdStatus: panelStatusLabel(panel), actions: this.placements(id) };
   }
 
   stepPanelOpen() {
-    const i = PANEL_OPENS.indexOf(this.panelOpen());
-    setShared(KEY_PANEL_OPEN, PANEL_OPENS[(i + 1) % PANEL_OPENS.length]);
+    const list = this.panelOpens();
+    setShared(KEY_PANEL_OPEN, list[(list.indexOf(this.panelOpen()) + 1) % list.length]);
   }
 
   /** True when a panel button opens a dialog now: always in Dialog, below PANEL_NARROW px of bar in Auto. */
   dialogNow() {
     const v = this.panelOpen();
-    return v === "dialog" || (v === "auto" && typeof this.barW === "number" && this.barW < PANEL_NARROW);
+    return v === "dialog" || (v !== "side" && typeof this.barW === "number" && this.barW < PANEL_NARROW);
   }
 
   /** Opens the panel `id` in a dialog: a title row (this mod, part "panel-title") over `content`, the same mod
@@ -988,7 +1026,8 @@ export default class Kanban extends View {
     const git = isGitStack(node) ? { ...node, active: gitTab ?? GIT_TABS.changes } : null;
     const rawContent = git ? (git.children.find((child) => child.id === git.active) ?? git.children[0]).content : node.content;
     const isGit = id === "changes" || rawContent?.mod === "git-client";
-    const content = rawContent?.mod === "git-client" ? { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } } : rawContent;
+    if (this.pd && (!git || git.active === GIT_TABS.changes) && focusOrTogglePanel(api, id)) return;
+    const content = { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } };
     const entry = [...PANELS, ...(this.entries ?? [])].find((e) => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
@@ -1004,7 +1043,7 @@ export default class Kanban extends View {
       ] },
     });
     liveDialogs().add(overlay);
-    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { mods: git.children.map((child) => child.content.mod) } : {}) });
+    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { active: git.active, mods: git.children.map((child) => child.content.mod) } : {}) });
   }
 
   /** Moves the panel `id` from the side panel to a dialog: hides the side panel and opens the dialog. */
@@ -1115,15 +1154,15 @@ export default class Kanban extends View {
 
   /** Opens the menu of a group button at the pointer: one row per panel of the group, with its full name. The rows
    *  come from the last render (lit = open now). A popup is as tall as its content, so the height is set here. */
-  openGroup(group) {
+  openGroup(group, event) {
     if (group === "git" && !this.groups?.has(group)) return this.togglePanel("changes");
     if (group === "quick-actions") return this.openApps();
     const members = this.groups?.get(group);
     if (!members?.length) return;
     const info = this.groupInfo(group);
     openOverlay({
-      mod: "kanban", kind: "popup", width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
-      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
+      mod: "kanban", kind: "popup", at: atEvent(event), width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
+      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, ...this.pdInfo(m.id), sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
     });
   }
 
@@ -1135,9 +1174,11 @@ export default class Kanban extends View {
       .text_size(13).text_color(it.on ? t.accent : t.foreground)
       .when(it.on, (e) => e.bg(tint(t.accent, "1a")))
       .hover((s) => s.bg(it.on ? tint(t.accent, "33") : t.hover))
+      .on_mouse_down("right", this.placeMenu(it))
       .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
       .child(panelGlyph(it.icon, 15, it.on ? t.accent : t.muted))
       .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
+      .when(Boolean(it.pdStatus), (e) => e.child(this.pdTag(t, it)))
       .when(it.on, (e) => e.child(svg(icon("tick")).size(13).flex_none().text_color(t.accent)));
     // A row of another section (an entry's "section" in panels.json) starts after a line.
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
@@ -1219,16 +1260,23 @@ export default class Kanban extends View {
       const on = isPanelOn(it.id);
       const isPinned = pinnedSet.has(it.pinId);
       const key = shortcutFor(it, "kanban.panel-");
+      const extColor = it.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
       return h_flex().id(`kb-apps-p-${it.id}`).w_full().h(MENU_ROW).pl(9).pr(4).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(on ? t.accent : t.foreground)
         .when(on, (e) => e.bg(tint(t.accent, "1c")))
         .hover((s) => s.bg(on ? tint(t.accent, "30") : t.hover))
+        .on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          if (this.overlay) closeOverlay(this.overlay);
+          this.openPinMenu({ id: it.pinId, actions: it.actions }, false, e);
+        })
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.entryId ?? it.id); })
         .child(panelGlyph(it.icon, 15, on ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
         .when(on, (e) => e.child(tag(this.s("tagOpen"), t.accent, tint(t.accent, "26"))))
-        .when(!on, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
+        .when(!on && Boolean(it.pdStatus), (e) => e.child(tag(it.pdStatus, extColor, tint(extColor, "22"))).child(svg(icon("open")).size(11).flex_none().text_color(extColor)))
+        .when(!on && !it.pdStatus, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
         .when(on, (e) => e.child(svg(icon("tick")).size(12).flex_none().text_color(t.accent)))
         .child(div().id(`kb-apps-pin-${it.pinId}`).size(22).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
           .tooltip(this.s(isPinned ? "unpinFromBar" : "pinToBar"))
@@ -1243,11 +1291,12 @@ export default class Kanban extends View {
       const key = shortcutFor(it, "kanban.panel-");
       return h_flex().id(`kb-apps-v-${it.id}`).w_full().h(MENU_ROW).px(9).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_mouse_down("right", this.placeMenu(it))
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
         .child(panelGlyph(it.icon, 15, t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
-        .child(tag(this.s("tagTab"), amber, tint(amber, "22")));
+        .child(this.pdTag(t, it) ?? tag(this.s("tagTab"), amber, tint(amber, "22")));
     };
 
     const cmdRow = (it) => {
@@ -1279,26 +1328,40 @@ export default class Kanban extends View {
   }
 
   /** Right-click menu on a bar panel button or dynamic chip: Pin to bar / Unpin from bar. */
-  openPinMenu(item, pinned) {
+  openPinMenu(item, pinned, event, pinnable = true) {
+    const actions = item.actions ?? this.placements(item.id);
     openOverlay({
-      mod: "kanban", kind: "popup", width: 185, height: MENU_PAD * 2 + MENU_ROW,
-      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned },
+      mod: "kanban", kind: "popup", at: atEvent(event), width: actions.length ? 242 : 185,
+      height: MENU_PAD * 2 + MENU_ROW * (actions.length + (pinnable ? 1 : 0)),
+      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned, actions, pinnable },
     });
   }
 
+  // The right-click menu of a menu row that has no pin (a view, an entry of a group): the PowerDock actions.
+  placeMenu(item) {
+    return (e, cx) => {
+      cx.stop_propagation();
+      if (!item.actions?.length) return;
+      if (this.overlay) closeOverlay(this.overlay);
+      this.openPinMenu(item, false, e, false);
+    };
+  }
+
+  // The PowerDock state of a menu row, or null.
+  pdTag(t, item) {
+    if (!item.pdStatus) return null;
+    const color = item.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
+    return div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10)
+      .bg(tint(color, "22")).text_color(color).child(item.pdStatus);
+  }
+
+  placements(id) {
+    return this.pd && window()?.platform === "windows" ? buildPlacementMenu(panelKey(id), this.pdOptions()) : [];
+  }
+
   pinMenu(t) {
-    const { id, pinned } = this.props;
-    const row = h_flex().id("kb-pin-menu-act").w_full().h(MENU_ROW).px(10).gap(9).flex_none().items_center().rounded(6)
-      .cursor_pointer().text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (pinned) unpinPanel(id);
-        else pinPanel(id);
-        if (this.overlay) closeOverlay(this.overlay);
-      })
-      .child(svg(icon(pinned ? "pin-off" : "pin")).size(14).flex_none().text_color(pinned ? t.muted : t.accent))
-      .child(div().flex_1().min_w(0).truncate().child(this.s(pinned ? "unpinFromBar" : "pinToBar")));
-    return v_flex().id("kb-pin-menu-root").w_full().p(MENU_PAD).child(row);
+    return renderPinMenu(this, t, { api, v_flex, h_flex, svg, pinPanel, unpinPanel,
+      name: "kanban", pad: MENU_PAD, height: MENU_ROW });
   }
 
   /** Opens the editor of the bar panels: Pinned in bar (reorder + unpin) and In Apps menu (pin). */
@@ -1453,6 +1516,7 @@ export default class Kanban extends View {
   /** Herdr calls this when the block goes. For the title row of a dialog: the dialog closed (the close
    *  button, Esc or a click beside it), so the bar stops showing its button as lit. */
   async close() {
+    this.pd?.close();
     if (this.part !== "panel-title") return;
     liveDialogs().delete(this.overlay);
     const open = shared(KEY_PANEL_DIALOG);
@@ -2032,7 +2096,7 @@ export default class Kanban extends View {
 
   /** Builds the Panels softDock (mode button + pinned panels + optional dynamic chip) and populates `this.appsData`
    *  for the Apps launcher popover. Also syncs dock/panels.json blocks into the layout. */
-  panelItems(t, iconOnly = false) {
+  panelItems(t, iconOnly, cx) {
     const root = layout(), panel = sidePanel(root), body = find(root, "panel-body");
     if (!panel || !body) { this.appsData = null; return { panelDock: [], hasApps: false }; }
     // The entries that may use the panel stack: not the id of any other node of the layout.
@@ -2041,9 +2105,10 @@ export default class Kanban extends View {
     const live = this.liveEntries();
     const usable = live.filter((e) => !isGitEntry(e) && e.opens !== "command" && !taken.has(e.id) && !PANELS.some((p) => p.id === e.id));
     // One layout edit for each render: the title row of the side panel and the off mods wait for the panel edit.
-    const injecting = this.loaded ? this.syncGit(root, body, live) || this.inject(root, body, usable.filter((e) => e.opens === "panel")) : false;
+    const routed = this.pd?.render(root, cx);
+    const injecting = routed || (this.loaded ? this.syncGit(root, body, live) || this.inject(root, body, usable.filter((e) => e.opens === "panel")) : false);
     const heading = !injecting && this.loaded ? this.ensureHead(root) : false;
-    if (!injecting && !heading) this.reconcile(root);
+    if (!injecting && !heading) this.reconcile(root, cx);
     // A panel dialog that shows a mod that is now off closes.
     const openDialog = shared(KEY_PANEL_DIALOG);
     if (openDialog?.id && liveDialogs().has(openDialog.id)) {
@@ -2067,6 +2132,20 @@ export default class Kanban extends View {
     this.groups = new Map(allPanels.filter((it) => it.members).map((g) => [g.group, g.members]));
     this.buttonItems = allPanels.map((it) => (it.members ? { id: it.id, ...this.groupInfo(it.group) } : { id: it.id, label: it.label, icon: it.icon }));
 
+    // A group button shows the state of the first of its panels that is not here.
+    const pdPanel = (it) => {
+      if (!this.pd || offMods().has("power-dock")) return null;
+      const routed = (it.members ? it.members.map((m) => m.id) : [it.id]).map((id) => shared("power-dock.routing")?.panels?.[panelKey(id)]);
+      return routed.find((p) => p && p.state !== "local") ?? null;
+    };
+    const pdState = (it) => {
+      const s = pdPanel(it)?.state;
+      return s && s !== "local" ? s : null;
+    };
+    const withStatus = (it, text) => {
+      const status = panelStatusLabel(pdPanel(it));
+      return status ? text + " · " + status : text;
+    };
     const prefs = barButtons(), pinnedSet = new Set(prefs.pinned);
     const byId = new Map(allPanels.map((it) => [it.id, it]));
     const pinnedPanels = prefs.pinned.map((id) => byId.get(id)).filter(Boolean);
@@ -2080,9 +2159,9 @@ export default class Kanban extends View {
       panels: unpinnedPanels.map((it) => {
         const info = it.members ? this.groupInfo(it.group) : it;
         const mod = it.mod ?? (it.id === "files" ? "files" : it.id === "group-git" ? "git-client" : undefined);
-        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, label: info.label, icon: info.icon, mod };
+        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, actions: this.placements(it.id), label: info.label, pdState: pdState(it), pdStatus: panelStatusLabel(pdPanel(it)), icon: info.icon, mod };
       }),
-      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod })),
+      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod, ...this.pdInfo(e.id) })),
       commands: appCommands.map((e) => ({ id: e.id, label: e.label, icon: e.icon, run: e.run, args: e.args, group: e.group, section: e.section })),
     };
 
@@ -2093,19 +2172,19 @@ export default class Kanban extends View {
     const makePinnedBtn = (it) => {
       if (!it.members) {
         return dockButton(t, it.key, it.icon, it.label, it.on, () => this.togglePanel(it.entryId),
-          { tooltip: withKey(it.tip, { ...it, mod: it.mod ?? (it.id === "files" ? "files" : undefined) }), iconOnly, onRightClick: () => this.openPinMenu(it, true) });
+          { tooltip: withKey(withStatus(it, it.tip), { ...it, mod: it.mod ?? (it.id === "files" ? "files" : undefined) }), iconOnly, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
       }
       const info = this.groupInfo(it.group);
-      return dockButton(t, `kb-group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), () => this.openGroup(it.group),
-        { tooltip: withKey(`${info.label}: ${it.members.map((m) => m.label).join(", ")}`, { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: () => this.openPinMenu({ id: it.id }, true) });
+      return dockButton(t, `kb-group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), (_, e) => this.openGroup(it.group, e),
+        { tooltip: withKey(withStatus(it, `${info.label}: ${it.members.map((m) => m.label).join(", ")}`), { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
     };
     const shownPanelBtns = pinnedPanels.map(makePinnedBtn);
     if (activeUnpinned) {
       const info = activeUnpinned.members ? this.groupInfo(activeUnpinned.group) : activeUnpinned;
       shownPanelBtns.push(dynamicChip(t, `kb-dyn-${activeUnpinned.id}`, info.icon, info.label,
-        () => (activeUnpinned.members ? this.openGroup(activeUnpinned.group) : this.togglePanel(activeUnpinned.entryId)),
-        () => this.openPinMenu(activeUnpinned, false),
-        { tooltip: this.s("dynamicTip", { name: info.label }), iconOnly }));
+        (_, e) => (activeUnpinned.members ? this.openGroup(activeUnpinned.group, e) : this.togglePanel(activeUnpinned.entryId)),
+        e => this.openPinMenu(activeUnpinned, false, e),
+        { tooltip: withStatus(activeUnpinned, this.s("dynamicTip", { name: info.label })), iconOnly, external: pdState(activeUnpinned) }));
     }
 
     const panelDock = allPanels.length > 0
@@ -2168,11 +2247,11 @@ export default class Kanban extends View {
   /** Where the panel buttons open their panel: Auto / Side / Modal. Coupled exclusively to the Panels softDock. */
   panelOpenButton(t, iconOnly = false) {
     const v = this.panelOpen(), now = this.dialogNow();
-    const next = PANEL_OPENS[(PANEL_OPENS.indexOf(v) + 1) % PANEL_OPENS.length];
+    const list = this.panelOpens(), next = list[(list.indexOf(v) + 1) % list.length], dock = v === "powerdock";
     const name = (x) => this.s(`opens_${x}`);
     const mode = v === "auto" ? this.s(now ? "opensNowDialog" : "opensNowSide", { mode: name(v) }) : name(v);
-    return modeButton(t, "kb-panel-open", this.s(`mode_${v}`), now, () => this.stepPanelOpen(),
-      { tooltip: this.s("opensTip", { mode, next: name(next) }), iconOnly });
+    return modeButton(t, "kb-panel-open", this.s(`mode_${v}`), now || dock, () => this.stepPanelOpen(),
+      { tooltip: this.s("opensTip", { mode, next: name(next) }), iconOnly, glyph: dock ? "power-dock" : null });
   }
 
   /** The card view button: lit while the cards are set to summary. */
@@ -2211,7 +2290,7 @@ export default class Kanban extends View {
     // from LABELS_WIDE px. tabs-dock reads the same density with the same rule, so the right ends match.
     const d = this.density();
     const iconOnly = d === "normal" ? false : d === "compact" ? true : !(this.barW >= LABELS_WIDE);
-    const { panelDock, hasApps } = this.panelItems(t, iconOnly); // once per render: it also adds the file's blocks to the layout
+    const { panelDock, hasApps } = this.panelItems(t, iconOnly, cx); // once per render: it also adds the file's blocks to the layout
     const regions = onBoard ? this.regionButtons(t, iconOnly) : [];
     const regionGroup = regions.length ? [buttonGroup(t, regions)] : [];
     const appsBtn = appsButton(t, "kb-apps", this.s("appsLabel"), () => this.openApps(), { tooltip: this.s("appsTip"), iconOnly });

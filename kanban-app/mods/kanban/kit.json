@@ -103,7 +103,7 @@
       "key": "kanban.panelOpen",
       "default": "auto",
       "label": "Where panels open",
-      "hint": "Auto opens a panel at the side when the window is wide, else in a dialog. Shared by the Kanban bar and the Dock bar.",
+      "hint": "Auto opens a panel at the side when the window is wide, else in a dialog. PowerDock opens it in the companion window (Windows only; without PowerDock, it works as Auto). Shared by the Kanban bar and the Dock bar.",
       "options": [
         {
           "value": "auto",
@@ -116,6 +116,10 @@
         {
           "value": "dialog",
           "label": "Dialog"
+        },
+        {
+          "value": "powerdock",
+          "label": "PowerDock"
         }
       ]
     }

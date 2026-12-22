@@ -2,6 +2,9 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, layouts, settings, props, appHome, readTextFile, watchFolder, nextCommand, notify, keys } from "herdr";
 import * as fs from "fs/promises";
+import * as api from "herdr";
+import { atEvent, buildPlacementMenu, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu } from "./bar-bridge.js";
+import { createPrimaryController } from "./primary-controller.js";
 
 // The dock: the tab bar draws one button per entry of dock/panels.json, and adds
 // the side panel of each entry to the layout by itself. A new button is one new
@@ -22,7 +25,7 @@ import * as fs from "fs/promises";
 // buttons show only their icons, and the names go to the tooltips.
 //
 // A panel button (side panel or tab entry) opens its panel in the side panel (a tab entry: in its tab) or in a
-// dialog. The first button of the panel group sets where: Auto, Side panel or Dialog. Auto opens a dialog when
+// dialog. The first button of the panel group sets where: Auto, Side panel, Dialog or PowerDock (the companion window). Auto opens a dialog when
 // the window is narrower than PANEL_NARROW px. The setting and the open dialog are shared with the Kanban bar.
 // The side panel has a title row too (props.part "panel-head"): the name of the shown panel and a button that opens
 // it in a dialog. The bar adds this block to its layout by itself (see ensureHead).
@@ -42,10 +45,10 @@ const KEY_DENSITY = "kanban.density";
 const DENSITIES = ["auto", "compact", "normal"];
 
 // Where the panel buttons open their panel, shared with the Kanban bar (the same keys and values as in mods/kanban).
-const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog"; absent: auto
+const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog" | "powerdock"; absent: auto
 const KEY_AGENT_CARDS = "agent-cards.enabled"; // false: the sidebar shows Herdr's own agents list
 const KEY_PANEL_DIALOG = "kanban.panelDialog"; // { id, panel }: the panel dialog that is open now; null: none
-const PANEL_OPENS = ["auto", "side", "dialog"];
+const PANEL_OPENS = ["auto", "side", "dialog", "powerdock"];
 // The mods that the person turned off in the mods-hub: a list of mod folder names. The same key and the same rules
 // as in mods/kanban. The bar shows no button of an entry whose mod is off, hides the blocks of an off mod in its
 // layout, and shows Herdr's own mod in a block of an off replacement mod (ORIGINALS). It undoes only what it did.
@@ -167,8 +170,8 @@ const STR = {
     density_auto: "Auto", density_compact: "Compact", density_normal: "Normal",
     densityNow: "{mode} (compact now)", densityNowNormal: "{mode} (normal now)",
     densityTip: "Density: {mode}. Click to switch to {next}.",
-    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog",
-    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal now)", opensNowSide: "{mode} (side panel now)",
     opensTip: "Panels open in: {mode}. Click to switch to {next}.",
     appsLabel: "Apps", appsTip: "Apps & tools",
@@ -185,8 +188,8 @@ const STR = {
     density_auto: "Auto", density_compact: "Compacta", density_normal: "Normal",
     densityNow: "{mode} (compacta agora)", densityNowNormal: "{mode} (normal agora)",
     densityTip: "Densidade: {mode}. Clique para mudar para {next}.",
-    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal",
-    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal agora)", opensNowSide: "{mode} (painel lateral agora)",
     opensTip: "Os painéis abrem em: {mode}. Clique para mudar para {next}.",
     appsLabel: "Apps", appsTip: "Apps e ferramentas",
@@ -221,26 +224,38 @@ const softDock = (t, children) => h_flex().h(30).flex_none().px(3).gap(2).items_
   .bg(t.surface || tint(t.foreground, "0d")).border_1().border_color(tint(t.foreground, "14")).children(children);
 
 // A button inside a softDock: elevated raised surface when active. The same as dockButton in mods/kanban/ui.js.
-function dockButton(t, id, symbolPath, label, on, onClick, { tooltip = "", iconOnly = false, menu = false, onRightClick = null } = {}) {
+function dockButton(t, id, symbolPath, label, on, onClick, { tooltip = "", iconOnly = false, menu = false, onRightClick = null, external = null } = {}) {
   const tip = tooltip || (iconOnly ? label : "");
+  let press;
+  const moving = external === "moving-to-companion" || external === "moving-to-primary";
+  const extColor = external === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
+  const extGlyph = svg("mods/tabs-dock/open.svg").size(10).flex_none().text_color(extColor);
+  const extIcon = moving ? extGlyph.loop("opacity", { from: 0.35, to: 1, period: 900 }) : extGlyph;
   const glyph = String(symbolPath).endsWith(".svg")
-    ? svg(symbolPath).size(14).flex_none().text_color(on ? t.accent : t.muted)
+    ? svg(symbolPath).size(14).flex_none().text_color(on ? t.accent : external ? extColor : t.muted)
     : image(symbolPath).size(14).flex_none();
   return h_flex().id(id).h(24).px(iconOnly ? 6 : 8).gap(5).flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
     .when(Boolean(tip), (e) => e.tooltip(tip))
-    .when(on, (e) => e.bg(t.raised).text_color(t.foreground))
-    .when(!on, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover)))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .when(Boolean(onRightClick), (e) => e.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); onRightClick(cx); }))
-    .on_click((_e, cx) => onClick(cx))
+    .when(on, (e) => e.bg(t.raised).text_color(t.foreground).when(Boolean(external), (b) => b.border_1().border_color(tint(extColor, "44"))))
+    .when(!on && Boolean(external), (e) => e.bg(tint(extColor, "16")).border_1().border_color(tint(extColor, "44")).text_color(t.foreground).hover((s) => s.bg(tint(extColor, "28"))))
+    .when(!on && !external, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover)))
+    .on_mouse_down("left", (e, cx) => { press = e; cx.stop_propagation(); })
+    .when(Boolean(onRightClick), (e) => e.on_mouse_down("right", (e, cx) => { cx.stop_propagation(); onRightClick(e, cx); }))
+    .on_click((_e, cx) => onClick(cx, press))
     .child(glyph)
     .when(!iconOnly, (e) => e.child(label))
-    .when(menu, (e) => e.gap(iconOnly ? 2 : 4).child(svg("mods/tabs-dock/chevron-down.svg").size(10).flex_none().text_color(on ? t.accent : t.dim)));
+    .when(Boolean(external), (e) => e.child(extIcon))
+    .when(menu, (e) => e.gap(iconOnly ? 2 : 4).child(svg("mods/tabs-dock/chevron-down.svg").size(10).flex_none().text_color(on ? t.accent : external ? extColor : t.dim)));
 }
 
 // Temporary dashed chip for an open unpinned panel inside the Panels softDock. The same as dynamicChip in mods/kanban/ui.js.
-function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { tooltip = "", iconOnly = false } = {}) {
+function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { tooltip = "", iconOnly = false, external = null } = {}) {
   const color = t.done || t.accent;
+  const moving = external === "moving-to-companion" || external === "moving-to-primary";
+  const extColor = external === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
+  const extGlyph = svg("mods/tabs-dock/open.svg").size(10).flex_none().text_color(extColor);
+  const extIcon = moving ? extGlyph.loop("opacity", { from: 0.35, to: 1, period: 900 }) : extGlyph;
+  let press;
   const glyph = String(symbolPath).endsWith(".svg")
     ? svg(symbolPath).size(13).flex_none().text_color(color)
     : image(symbolPath).size(13).flex_none();
@@ -248,15 +263,16 @@ function dynamicChip(t, id, symbolPath, label, onClick, onRightClick, { tooltip 
     .bg(tint(color, "22")).border_1().border_dashed().border_color(tint(color, "77")).text_color(color)
     .hover((s) => s.bg(tint(color, "36")))
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); onRightClick(cx); })
-    .on_click((_e, cx) => onClick(cx))
+    .on_mouse_down("left", (e, cx) => { press = e; cx.stop_propagation(); })
+    .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); onRightClick(e, cx); })
+    .on_click((_e, cx) => onClick(cx, press))
     .child(glyph)
-    .when(!iconOnly, (e) => e.child(label));
+    .when(!iconOnly, (e) => e.child(label))
+    .when(Boolean(external), (e) => e.child(extIcon));
 }
 
 // The mode button at the left of the Panels softDock: Auto / Side / Modal. The same as modeButton in mods/kanban/ui.js.
-function modeButton(t, id, label, dialogNow, onClick, { tooltip = "", iconOnly = false } = {}) {
+function modeButton(t, id, label, dialogNow, onClick, { tooltip = "", iconOnly = false, glyph = null } = {}) {
   return h_flex().id(id).h(22).px(iconOnly ? 5 : 7).gap(4).flex_none().items_center().rounded(6).text_size(11).cursor_pointer()
     .bg(dialogNow ? tint(t.accent, "2b") : tint(t.foreground, "0f"))
     .text_color(dialogNow ? t.accent : t.muted)
@@ -264,7 +280,7 @@ function modeButton(t, id, label, dialogNow, onClick, { tooltip = "", iconOnly =
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); })
-    .child(svg(`mods/tabs-dock/${dialogNow ? "dialog" : "panel"}.svg`).size(12).flex_none().text_color(dialogNow ? t.accent : t.muted))
+    .child(svg(`mods/tabs-dock/${glyph ?? (dialogNow ? "dialog" : "panel")}.svg`).size(12).flex_none().text_color(dialogNow ? t.accent : t.muted))
     .when(!iconOnly, (e) => e.child(label));
 }
 
@@ -387,6 +403,15 @@ export default class Tabs extends View {
     const p = (given && Object.keys(given).length ? given : props()) || {};
     this.props = p;
     this.part = ["panel-title", "git-tabs", "panel-head", "group-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu", "tab-menu"].includes(p.part) ? p.part : "bar";
+    if (this.part === "pin-menu") {
+      this.cursor = 0;
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+    }
+    if (this.part === "bar" && !api.checking()) {
+      this.pd = createPrimaryController({ api, name: "tabs-dock", mods: () => window()?.platform === "windows" ? this.pdMods : null, mkdir: fs.mkdir,
+        entries: () => this.liveEntries() });
+    }
     if (this.part === "panel-head") {
       // The names and the icons of the panels, from dock/panels.json. A save of the file shows at once.
       this.info = new Map(BUILTIN.map(b => [b.id, b]));
@@ -449,6 +474,12 @@ export default class Tabs extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (this.pd?.handle(c, cx)) continue;
+        if (String(c).startsWith("pd-menu:")) {
+          const id = c.split(":")[1];
+          this.openPinMenu({ id }, barButtons().pinned.includes(id));
+          continue;
+        }
         if (c === "agent-cards") setShared(KEY_AGENT_CARDS, shared(KEY_AGENT_CARDS) === false);
         else this.toggle(c);
         cx.notify();
@@ -463,6 +494,7 @@ export default class Tabs extends View {
       const text = await readTextFile(`${appHome()}/dock/panels.json`);
       if (text !== null) {
         const mods = new Set(await fs.readdir(`${appHome()}/mods`));
+        this.pdMods = mods;
         const list = JSON.parse(text)?.panels;
         if (!Array.isArray(list)) throw new Error('expected {"panels": [...]}');
         const seen = new Set(), entries = [];
@@ -549,6 +581,9 @@ export default class Tabs extends View {
     if (live.length < this.entries.length && this.entries.some(e => e.id === id) && !live.some(e => e.id === id)) return;
     const gitTab = id === "git-changes" ? GIT_TABS.changes
       : live.some((e) => e.id === id && isGitEntry(e)) ? GIT_TABS[id] : null;
+    const moving = gitTab === GIT_TABS.changes ? "changes" : id;
+    if (this.pd && focusOrTogglePanel(api, moving)) return;
+    if (this.panelOpen() === "powerdock" && openInPowerDock(api, moving, this.pdOptions())) return;
     if (gitTab) id = "changes";
     const command = live.find(e => e.id === id && e.opens === "command");
     if (command) return this.runEntry(command);
@@ -575,18 +610,35 @@ export default class Tabs extends View {
 
   panelOpen() {
     const v = shared(KEY_PANEL_OPEN);
-    return PANEL_OPENS.includes(v) ? v : "auto";
+    return this.panelOpens().includes(v) ? v : "auto";
+  }
+
+  // "PowerDock" is a choice only on Windows, with the power-dock mod installed and on. Else a saved "powerdock" is Auto.
+  panelOpens() {
+    const ready = this.pd && window()?.platform === "windows" && powerDockReady(this.pdMods, shared(KEY_OFF));
+    return ready ? PANEL_OPENS : PANEL_OPENS.filter((v) => v !== "powerdock");
+  }
+
+  pdOptions() {
+    return { root: layout(), disabled: shared(KEY_OFF), mods: this.pdMods, routing: shared("power-dock.routing"), entries: this.liveEntries() };
+  }
+
+  /** The state and the actions of a panel for the menus: the menus are other copies, with no list of entries. */
+  pdInfo(id) {
+    const panel = this.panelOpens().includes("powerdock") ? shared("power-dock.routing")?.panels?.[panelKey(id)] : null;
+    return { pdState: panel?.state && panel.state !== "local" ? panel.state : null, pdStatus: panelStatusLabel(panel), actions: this.placements(id) };
   }
 
   stepPanelOpen() {
-    setShared(KEY_PANEL_OPEN, PANEL_OPENS[(PANEL_OPENS.indexOf(this.panelOpen()) + 1) % PANEL_OPENS.length]);
+    const list = this.panelOpens();
+    setShared(KEY_PANEL_OPEN, list[(list.indexOf(this.panelOpen()) + 1) % list.length]);
   }
 
   // True when a panel button opens a dialog now: always in Dialog; in Auto, when the window is narrower than
   // PANEL_NARROW px. The window is this bar and the sidebar beside it (the Kanban bar is the whole window wide).
   dialogNow() {
     const v = this.panelOpen();
-    if (v !== "auto") return v === "dialog";
+    if (v === "side" || v === "dialog") return v === "dialog"; // a panel that PowerDock cannot show opens as in Auto
     if (typeof this.barW !== "number") return false;
     const sidebar = find(layout(), "sidebar");
     return this.barW + (sidebar && !sidebar.hidden ? sidebar.size?.px ?? 0 : 0) < PANEL_NARROW;
@@ -601,7 +653,8 @@ export default class Tabs extends View {
     const git = isGitStack(node) ? { ...node, active: gitTab ?? GIT_TABS.changes } : null;
     const rawContent = git ? (git.children.find((child) => child.id === git.active) ?? git.children[0]).content : node.content;
     const isGit = id === "changes" || rawContent?.mod === "git-client";
-    const content = rawContent?.mod === "git-client" ? { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } } : rawContent;
+    if (this.pd && (!git || git.active === GIT_TABS.changes) && focusOrTogglePanel(api, id)) return;
+    const content = { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } };
     const entry = [...BUILTIN, ...(this.entries ?? [])].find(e => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
@@ -617,7 +670,7 @@ export default class Tabs extends View {
       ] },
     });
     liveDialogs().add(overlay);
-    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { mods: git.children.map((child) => child.content.mod) } : {}) });
+    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { active: git.active, mods: git.children.map((child) => child.content.mod) } : {}) });
   }
 
   // Moves the panel `id` from the side panel to a dialog: hides the side panel and opens the dialog.
@@ -694,15 +747,15 @@ export default class Tabs extends View {
 
   // Opens the menu of a group button at the pointer: one row per entry of the group, with its full name. The rows
   // come from the last render (lit = open now). A popup is as tall as its content, so the height is set here.
-  openGroup(group) {
+  openGroup(group, event) {
     if (group === "git" && !this.groups?.has(group)) return this.toggle("changes");
     if (group === "quick-actions") return this.openApps();
     const members = this.groups.get(group);
     if (!members?.length) return;
     const info = this.groupInfo(group);
     openOverlay({
-      mod: "tabs-dock", kind: "popup", width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
-      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
+      mod: "tabs-dock", kind: "popup", at: atEvent(event), width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
+      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, ...this.pdInfo(m.id), sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
     });
   }
 
@@ -714,9 +767,11 @@ export default class Tabs extends View {
       .text_size(13).text_color(it.on ? t.accent : t.foreground)
       .when(it.on, (e) => e.bg(tint(t.accent, "1a")))
       .hover((s) => s.bg(it.on ? tint(t.accent, "33") : t.hover))
+      .on_mouse_down("right", this.placeMenu(it))
       .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
       .child(panelGlyph(it.icon, 15, it.on ? t.accent : t.muted))
       .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
+      .when(Boolean(it.pdStatus), (e) => e.child(this.pdTag(t, it)))
       .when(it.on, (e) => e.child(svg("mods/tabs-dock/tick.svg").size(13).flex_none().text_color(t.accent)));
     // A row of another section (an entry's "section" in panels.json) starts after a line.
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
@@ -798,16 +853,23 @@ export default class Tabs extends View {
       const on = isPanelOn(it.id);
       const isPinned = pinnedSet.has(it.pinId);
       const key = shortcutFor(it, "tabs-dock.");
+      const extColor = it.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
       return h_flex().id(`apps-p-${it.id}`).w_full().h(MENU_ROW).pl(9).pr(4).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(on ? t.accent : t.foreground)
         .when(on, (e) => e.bg(tint(t.accent, "1c")))
         .hover((s) => s.bg(on ? tint(t.accent, "30") : t.hover))
+        .on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          if (this.overlay) closeOverlay(this.overlay);
+          this.openPinMenu({ id: it.pinId, actions: it.actions }, false, e);
+        })
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.entryId ?? it.id); })
         .child(panelGlyph(it.icon, 15, on ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
         .when(on, (e) => e.child(tag(this.s("tagOpen"), t.accent, tint(t.accent, "26"))))
-        .when(!on, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
+        .when(!on && Boolean(it.pdStatus), (e) => e.child(tag(it.pdStatus, extColor, tint(extColor, "22"))).child(svg("mods/tabs-dock/open.svg").size(11).flex_none().text_color(extColor)))
+        .when(!on && !it.pdStatus, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
         .when(on, (e) => e.child(svg("mods/tabs-dock/tick.svg").size(12).flex_none().text_color(t.accent)))
         .child(div().id(`apps-pin-${it.pinId}`).size(22).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
           .tooltip(this.s(isPinned ? "unpinFromBar" : "pinToBar"))
@@ -822,11 +884,12 @@ export default class Tabs extends View {
       const key = shortcutFor(it, "tabs-dock.");
       return h_flex().id(`apps-v-${it.id}`).w_full().h(MENU_ROW).px(9).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_mouse_down("right", this.placeMenu(it))
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
         .child(panelGlyph(it.icon, 15, t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
-        .child(tag(this.s("tagTab"), amber, tint(amber, "22")));
+        .child(this.pdTag(t, it) ?? tag(this.s("tagTab"), amber, tint(amber, "22")));
     };
 
     const cmdRow = (it) => {
@@ -858,26 +921,40 @@ export default class Tabs extends View {
   }
 
   // Right-click menu on a bar panel button or dynamic chip: Pin to bar / Unpin from bar.
-  openPinMenu(item, pinned) {
+  openPinMenu(item, pinned, event, pinnable = true) {
+    const actions = item.actions ?? this.placements(item.id);
     openOverlay({
-      mod: "tabs-dock", kind: "popup", width: 185, height: MENU_PAD * 2 + MENU_ROW,
-      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned },
+      mod: "tabs-dock", kind: "popup", at: atEvent(event), width: actions.length ? 242 : 185,
+      height: MENU_PAD * 2 + MENU_ROW * (actions.length + (pinnable ? 1 : 0)),
+      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned, actions, pinnable },
     });
   }
 
+  // The right-click menu of a menu row that has no pin (a view, an entry of a group): the PowerDock actions.
+  placeMenu(item) {
+    return (e, cx) => {
+      cx.stop_propagation();
+      if (!item.actions?.length) return;
+      if (this.overlay) closeOverlay(this.overlay);
+      this.openPinMenu(item, false, e, false);
+    };
+  }
+
+  // The PowerDock state of a menu row, or null.
+  pdTag(t, item) {
+    if (!item.pdStatus) return null;
+    const color = item.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
+    return div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10)
+      .bg(tint(color, "22")).text_color(color).child(item.pdStatus);
+  }
+
+  placements(id) {
+    return this.pd && window()?.platform === "windows" ? buildPlacementMenu(panelKey(id), this.pdOptions()) : [];
+  }
+
   pinMenu(t) {
-    const { id, pinned } = this.props;
-    const row = h_flex().id("pin-menu-act").w_full().h(MENU_ROW).px(10).gap(9).flex_none().items_center().rounded(6)
-      .cursor_pointer().text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (pinned) unpinPanel(id);
-        else pinPanel(id);
-        if (this.overlay) closeOverlay(this.overlay);
-      })
-      .child(svg(`mods/tabs-dock/${pinned ? "pin-off" : "pin"}.svg`).size(14).flex_none().text_color(pinned ? t.muted : t.accent))
-      .child(div().flex_1().min_w(0).truncate().child(this.s(pinned ? "unpinFromBar" : "pinToBar")));
-    return v_flex().id("pin-menu-root").w_full().p(MENU_PAD).child(row);
+    return renderPinMenu(this, t, { api, v_flex, h_flex, svg, pinPanel, unpinPanel,
+      name: "tabs-dock", pad: MENU_PAD, height: MENU_ROW });
   }
 
   useNamer() {
@@ -1016,6 +1093,7 @@ export default class Tabs extends View {
   // Herdr calls this when the block goes. For the title row of a dialog: the dialog closed (the close button,
   // Esc or a click beside it), so the bars stop showing its button as lit.
   async close() {
+    this.pd?.close();
     if (this.part !== "panel-title") return;
     liveDialogs().delete(this.overlay);
     const open = shared(KEY_PANEL_DIALOG);
@@ -1028,14 +1106,14 @@ export default class Tabs extends View {
   syncGit(root, body, live) {
     const current = body?.children.find((node) => node.id === "changes");
     if (!current || (!isGitStack(current) && current.type !== "block")) return false;
-    const source = isGitStack(current) ? current.children[0].content : current.content;
+    const source = isGitStack(current) ? current.children.find(child => child.id === GIT_TABS.changes).content : current.content;
     if (!source?.mod) return false;
     const entries = ["repos", "prs"].map((id) => live.find((e) => e.id === id && isGitEntry(e))).filter(Boolean);
     const children = [
       { id: GIT_TABS.changes, type: "block", title: "Repository", content: source },
       ...entries.map((e) => ({
         id: GIT_TABS[e.id], type: "block", title: e.label,
-        content: { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
+        content: movedContent(api, e.id) ?? { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
       })),
     ];
     const active = children.some((child) => child.id === current.active) ? current.active : GIT_TABS.changes;
@@ -1114,7 +1192,7 @@ export default class Tabs extends View {
   // tokenhound status bar block when `tokenhound.showStatus` is false. When the mod or block is on again, the bar
   // shows it again, or puts the mod back. A side panel that shows an off mod closes.
   // One attempt for each layout and wanted change, as in inject(). Returns true when it edits the layout.
-  reconcile(root) {
+  reconcile(root, cx) {
     const name = shared("layout"), off = offMods();
     const hideThStatus = shared(KEY_TOKENHOUND_STATUS) === false;
     const isThStatus = (n) => n?.content?.mod === "tokenhound" && n?.content?.props?.part === "status";
@@ -1213,7 +1291,7 @@ export default class Tabs extends View {
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.part === "panel-title") return this.panelTitle(t);
     if (this.part === "git-tabs") return this.gitTabs(t);
@@ -1280,11 +1358,12 @@ export default class Tabs extends View {
     const hidden = hiddenEntries();
     const commands = live.filter(e => e.opens === "command" && !hidden.has(e.id));
     const panelEntries = wanted.filter(e => e.opens === "panel");
-    const injecting = panel && body && this.version ? this.syncGit(root, body, live) || this.inject(root, body, panelEntries) : false;
+    const routed = this.pd?.render(root, cx);
+    const injecting = routed || (panel && body && this.version ? this.syncGit(root, body, live) || this.inject(root, body, panelEntries) : false);
     // One layout edit for each render: the title row of the side panel, the agents swap and the off mods wait
     // for the panel edit.
     const heading = !injecting && body ? this.ensureHead(root) : false;
-    if (!injecting && !heading) this.reconcile(root);
+    if (!injecting && !heading) this.reconcile(root, cx);
     // A panel dialog that shows a mod that is now off closes.
     const openDialog = shared(KEY_PANEL_DIALOG);
     if (openDialog?.id && liveDialogs().has(openDialog.id)) {
@@ -1313,11 +1392,12 @@ export default class Tabs extends View {
     const tip = (name) => this.s("panelTip", { name });
     // Where the panels open: Auto / Side / Modal. Coupled exclusively to the Panels softDock.
     const opens = this.panelOpen(), dialogNow = this.dialogNow();
-    const nextOpens = PANEL_OPENS[(PANEL_OPENS.indexOf(opens) + 1) % PANEL_OPENS.length];
+    const opensList = this.panelOpens(), toDock = opens === "powerdock";
+    const nextOpens = opensList[(opensList.indexOf(opens) + 1) % opensList.length];
     const opensName = (x) => this.s(`opens_${x}`);
     const opensMode = opens === "auto" ? this.s(dialogNow ? "opensNowDialog" : "opensNowSide", { mode: opensName(opens) }) : opensName(opens);
-    const modeBtn = modeButton(t, "panel-open", this.s(`mode_${opens}`), dialogNow, () => this.stepPanelOpen(),
-      { tooltip: this.s("opensTip", { mode: opensMode, next: opensName(nextOpens) }), iconOnly });
+    const modeBtn = modeButton(t, "panel-open", this.s(`mode_${opens}`), dialogNow || toDock, () => this.stepPanelOpen(),
+      { tooltip: this.s("opensTip", { mode: opensMode, next: opensName(nextOpens) }), iconOnly, glyph: toDock ? "power-dock" : null });
 
     // Strict 3-category split: Panels (stateful Side/Modal toggles), Views (tab entries), Tools & Quick Actions (commands).
     const rawPanels = [
@@ -1328,6 +1408,20 @@ export default class Tabs extends View {
     this.groups = new Map(allPanels.filter((it) => it.members).map((g) => [g.group, g.members]));
     this.buttonItems = allPanels.map((it) => (it.members ? { id: it.id, ...this.groupInfo(it.group) } : { id: it.id, label: it.label, icon: it.icon }));
 
+    // A group button shows the state of the first of its panels that is not here.
+    const pdPanel = (it) => {
+      if (!this.pd || offMods().has("power-dock")) return null;
+      const routed = (it.members ? it.members.map((m) => m.id) : [it.id]).map((id) => shared("power-dock.routing")?.panels?.[panelKey(id)]);
+      return routed.find((p) => p && p.state !== "local") ?? null;
+    };
+    const pdState = (it) => {
+      const s = pdPanel(it)?.state;
+      return s && s !== "local" ? s : null;
+    };
+    const withStatus = (it, text) => {
+      const status = panelStatusLabel(pdPanel(it));
+      return status ? text + " · " + status : text;
+    };
     const prefs = barButtons(), pinnedSet = new Set(prefs.pinned);
     const byId = new Map(allPanels.map((it) => [it.id, it]));
     const pinnedPanels = prefs.pinned.map((id) => byId.get(id)).filter(Boolean);
@@ -1341,9 +1435,9 @@ export default class Tabs extends View {
       panels: unpinnedPanels.map((it) => {
         const info = it.members ? this.groupInfo(it.group) : it;
         const mod = it.mod ?? (it.id === "files" ? "files-md" : it.id === "group-git" ? "git-client" : undefined);
-        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, label: info.label, icon: info.icon, mod };
+        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, actions: this.placements(it.id), label: info.label, pdState: pdState(it), pdStatus: panelStatusLabel(pdPanel(it)), icon: info.icon, mod };
       }),
-      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod })),
+      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod, ...this.pdInfo(e.id) })),
       commands: appCommands.map((e) => ({ id: e.id, label: e.label, icon: e.icon, run: e.run, args: e.args, group: e.group, section: e.section })),
     };
 
@@ -1354,19 +1448,19 @@ export default class Tabs extends View {
     const makePinnedBtn = (it) => {
       if (!it.members) {
         return dockButton(t, it.key, it.icon, it.label, it.on, () => this.toggle(it.entryId),
-          { tooltip: withKey(it.tip, { ...it, mod: it.mod ?? (it.id === "files" ? "files-md" : undefined) }), iconOnly, onRightClick: () => this.openPinMenu(it, true) });
+          { tooltip: withKey(withStatus(it, it.tip), { ...it, mod: it.mod ?? (it.id === "files" ? "files-md" : undefined) }), iconOnly, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
       }
       const info = this.groupInfo(it.group);
-      return dockButton(t, `group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), () => this.openGroup(it.group),
-        { tooltip: withKey(`${info.label}: ${it.members.map((m) => m.label).join(", ")}`, { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: () => this.openPinMenu({ id: it.id }, true) });
+      return dockButton(t, `group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), (_, e) => this.openGroup(it.group, e),
+        { tooltip: withKey(withStatus(it, `${info.label}: ${it.members.map((m) => m.label).join(", ")}`), { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
     };
     const shownPanelBtns = pinnedPanels.map(makePinnedBtn);
     if (activeUnpinned) {
       const info = activeUnpinned.members ? this.groupInfo(activeUnpinned.group) : activeUnpinned;
       shownPanelBtns.push(dynamicChip(t, `dyn-${activeUnpinned.id}`, info.icon, info.label,
-        () => (activeUnpinned.members ? this.openGroup(activeUnpinned.group) : this.toggle(activeUnpinned.entryId)),
-        () => this.openPinMenu(activeUnpinned, false),
-        { tooltip: this.s("dynamicTip", { name: info.label }), iconOnly }));
+        (_, e) => (activeUnpinned.members ? this.openGroup(activeUnpinned.group, e) : this.toggle(activeUnpinned.entryId)),
+        e => this.openPinMenu(activeUnpinned, false, e),
+        { tooltip: withStatus(activeUnpinned, this.s("dynamicTip", { name: info.label })), iconOnly, external: pdState(activeUnpinned) }));
     }
 
     const hasApps = unpinnedPanels.length > 0 || views.length > 0 || appCommands.length > 0;

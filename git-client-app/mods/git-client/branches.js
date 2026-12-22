@@ -53,7 +53,7 @@ export class Branches {
       this.worktreesLoaded = false; this.worktreesLoading = false;
     }
     const visible = force || this.host.tab === "branches" || this.host.isWide?.();
-    if (!visible) { this.dirty = true; return; }
+    if (!visible || this.host.isSuspended?.()) { this.dirty = true; return; }
     if (!h.root) return;
     this.dirty = false;
     const root = h.root, on = h.on, context = h.context, seq = this.seq = (this.seq ?? 0) + 1;

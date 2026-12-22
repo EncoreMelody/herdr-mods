@@ -1,3 +1,10 @@
+import { mkdir, readdir } from "fs/promises";
+import { createDraftWriter } from "./draft-writer.js";
+import { draftKey, readDraft, checkConflict, invalidateQuotaCache } from "./draft-store.js";
+import { sha256Hex } from "./protocol.js";
+import { recordDiagnostic } from "./diagnostics.js";
+import { WatchTracker, isPanelSuspended, draftsDir, companionContext, publishReady,
+  unsupportedContextNotice, formatRecoveryBanner } from "./panel-bridge.js";
 import { BasePicker } from "./base-picker.js";
 // Spec Board for the Herdr app: the SDD specs (tasks/prd-<slug>/) of the shown
 // space's repository and of its git worktrees, with their status, phase and
@@ -9,7 +16,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, EditorState, Editor, TextView } from "gpui-base";
 import {
   theme, settings, props, shared, setShared, spaces, panes, focused, run, notify, nextCommand,
-  watchFolder, closeOverlay, exec, window, hc,
+  watchFolder, closeOverlay, exec, window, hc, checking, layout, appHome, readTextFile, writeTextFile,
 } from "herdr";
 import { findRepo, scan, sortSpecs, rowsOf, PHASES, phaseIndex, hilText, reviewStatus, groupOf, join, native, isWin, useMachine, machine, readText, git as gitIn } from "./data.js";
 import { machineInfo, writeFileOn } from "./remote.js";
@@ -156,10 +163,48 @@ const REMOTE_POLL_MS = 15000;
 /** The longest time that one read of the specs may take. */
 const READ_LIMIT_MS = 60000;
 
+// Keep editor state out of the writer so navigation can release it immediately.
+function specDraftSession({ storeIo, dir, onStatus }) {
+  let scheduler;
+  const writer = createDraftWriter({ storeIo, dir, onStatus, scheduleFn: (ms, fn) => scheduler?.(ms, fn) });
+  return {
+    capture(record, schedule) {
+      scheduler = schedule;
+      try { return writer.schedule(record); }
+      finally { scheduler = null; }
+    },
+    async flush(key) {
+      if (key) return writer.flushNow(key);
+      const results = Object.values(await writer.flushNow());
+      return results.find(r => !r.ok) || { ok: true, revision: Math.max(0, ...results.map(r => r.revision || 0)) };
+    },
+    async lookup(key, disk) {
+      const saved = await writer.flushNow(key);
+      if (!saved.ok) return saved;
+      const found = await readDraft(storeIo, dir, key);
+      if (!found.ok || found.record.status !== "active") return found;
+      return { ...found, ...checkConflict(found.record, { currentHash: sha256Hex(disk) }) };
+    },
+    clear: writer.clearMatching,
+    dispose: writer.dispose,
+  };
+}
+
 export default class SpecBoard extends View {
   init(given, cx) {
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.keys = cx.focus_handle();
+    this.watches = new WatchTracker();
+    this.timers = [];
+    this.suspended = true;
+    this.companion = this.props.powerDockRole === "companion";
+    this.draftDir = draftsDir(appHome(), shared);
+    this.dismissedRecovery = new Set();
+    this.drafts = specDraftSession({ storeIo: { mkdir, readdir, readTextFile, writeTextFile }, dir: this.draftDir,
+      onStatus: status => {
+        this.draftStatus = status;
+        if (!status.ok) this.logDraft("draft-write", status);
+      } });
     this.width = 0;
     this.repo = null;
     this.specs = [];
@@ -168,6 +213,7 @@ export default class SpecBoard extends View {
     this.reads = 0; // the number of the newest read: an older one is dropped
     this.error = "";
     this.loc = "";
+    this.loadedLoc = "";
     this.sel = null; // slug (lower case) of the open spec
     this.tab = "prd";
     this.doc = null; // a file of the Tasks or Reviews tab, relative to the spec
@@ -197,34 +243,29 @@ export default class SpecBoard extends View {
     this.docMatchIdx = 0;
     this.docSelection = null;
     this.docSelectionPath = null;
-    cx.timer.every(1500, (cx) => {
-      if (kitOff()) return;
-      if (window()?.visible === false) { this.followDue = true; return; }
-      this.follow(cx);
-    });
-    // The timers only ask for a read. render() does it, and Herdr does not draw a hidden copy
-    // (the other child of a stack), so a hidden board runs no git. It reads when it shows again.
-    this.due = null; // null | { poll }
-    cx.timer.every(30000, (cx) => {
-      if (kitOff() || this.machine) return;
-      this.due = { poll: false };
-      if (window()?.visible !== false) cx.notify();
-    });
-    cx.timer.every(REMOTE_POLL_MS, (cx) => {
-      if (kitOff() || !this.machine || this.demo) return;
-      this.due = { poll: true };
-      if (window()?.visible !== false) cx.notify();
-    });
-    this.follow(cx);
+    if (checking()) return;
+    if (!this.paused()) this.resume(cx, false);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (c === "pd-flush") { this.observeFlush(cx); cx.notify(); continue; }
+        if (c === "pd-suspend") { if (this.paused()) this.suspend(cx); cx.notify(); continue; }
+        if (c === "pd-context") {
+          if (this.paused()) this.suspend(cx);
+          else if (this.suspended) this.resume(cx, false);
+          else this.follow(cx, false);
+          cx.notify();
+          continue;
+        }
+        if (this.paused() || this.locked()) continue;
+        if (c === "focus") this.keys.focus();
+        if (c === "back" || c.startsWith("tab-") || c.startsWith("doc-")) this.leaveEdit(cx);
         if (c === "refresh") this.refresh(cx);
         else if (c === "new") this.openNew(cx);
         else if (c === "demo") { this.demo = this.demo ? null : demoSpecs(); this.sel = null; this.refresh(cx); }
         else if (c === "back") { this.sheet = null; if (this.doc) this.doc = null; else this.select(null, cx); }
         else if (c.startsWith("open-")) this.select(this.specs.find((s) => s.slug.toLowerCase() === c.slice(5).toLowerCase()) ?? null, cx);
-        else if (c.startsWith("tab-")) { this.tab = c.slice(4); this.doc = null; this.edit = null; }
+        else if (c.startsWith("tab-")) { this.tab = c.slice(4); this.doc = null; }
         else if (c.startsWith("doc-") && this.selected) { this.doc = c.slice(4); }
         else if (c === "edit" && this.selected) { const sp = this.selected; const rel = this.doc ?? this.tabsOf(sp).find((x) => x.id === this.tab)?.file; if (rel) this.startEdit(join(sp.path, rel), cx); }
         else if (c === "delete" && this.selected) this.askDelete(this.selected, cx);
@@ -233,6 +274,197 @@ export default class SpecBoard extends View {
         cx.notify();
       }
     });
+  }
+
+  paused() {
+    return kitOff() || window()?.visible === false || isPanelSuspended({
+      panelId: "specs", propsObj: this.props, layoutTree: layout(), sharedGet: shared, windowVisible: window()?.visible,
+    }) || (this.companion && !companionContext(this.props, shared)?.supported);
+  }
+
+  locked() {
+    return this.companion ? shared("power-dock.panelMode")?.specs?.mode !== "active-rw" :
+      shared("power-dock.routing")?.panels?.specs?.state === "uncertain" || !!this.flushLock;
+  }
+
+  suspend(cx) {
+    if (this.suspended) return;
+    this.suspended = true;
+    this.leaveEdit(cx);
+    this.watchGen++;
+    this.reads++;
+    this.loading = false;
+    if (!this.companion || this.loading || this.loadedLoc !== this.loc) this.loc = "";
+    this.watches.cancelAll();
+    this.watched.clear();
+    for (const task of this.timers) task.cancel();
+    this.timers = [];
+  }
+
+  resume(cx, drawing) {
+    this.suspended = false;
+    this.follow(cx, drawing);
+    if (this.companion) return;
+    const every = (ms, fn) => this.timers.push(cx.timer.every(ms, cx => {
+      if (this.paused()) this.suspend(cx);
+      else fn(cx);
+    }));
+    every(1500, cx => this.follow(cx));
+    every(30000, cx => { if (!this.machine) this.refresh(cx); });
+    every(REMOTE_POLL_MS, cx => { if (this.machine && !this.demo) this.refresh(cx, true); });
+  }
+
+  draftTarget(path) {
+    const worktree = this.repo?.worktrees?.filter(w => path.toLowerCase().startsWith(w.path.toLowerCase() + "/"))
+      .sort((a, b) => b.path.length - a.path.length)[0]?.path || this.repo?.root || this.cwd;
+    const target = { worktree, panelId: "specs", targetRel: path.slice(worktree.length + 1) };
+    return { ...target, key: draftKey(target) };
+  }
+
+  logDraft(step, status) {
+    const filePath = this.draftDir.slice(0, -6) + "diagnostics.spec-board.json";
+    const rawEvent = { panel: "specs", role: this.companion ? "companion" : "primary", step,
+      outcome: status.outcome || (status.ok ? "ok" : "error"), code: status.code, draftRevision: status.revision };
+    void recordDiagnostic({ source: "spec-board", rawEvent, filePath,
+      io: { readTextFile, writeTextFile: async (file, text) => writeTextFile(file, text, await readTextFile(file)) } });
+  }
+
+  capture(ed, cx) {
+    if (!ed?.target || ed.readonly || this.suppressDraftCapture) return;
+    const text = ed.state.value();
+    if (text === ed.captured) return;
+    ed.captured = text;
+    ed.dirty = true;
+    this.hasDraftChanges = true;
+    this.draftStatus = null;
+    this.drafts.capture({ ...ed.target, payload: { text }, baseHash: sha256Hex(ed.original) },
+      cx ? (ms, fn) => cx.timer.after(ms, tick => {
+        fn();
+        tick.timer.after(100, later => later.notify());
+      }) : null);
+  }
+
+  leaveEdit(cx) {
+    const ed = this.edit;
+    if (!ed) return;
+    this.capture(ed);
+    this.edit = null;
+    ed.state.release();
+    this.recovery = null;
+    if (ed.dirty) cx.spawn(async cx => { await this.drafts.flush(ed.target.key); cx.notify(); });
+  }
+
+  observeFlush(cx) {
+    const request = shared("power-dock.flushRequest")?.specs;
+    const mode = shared("power-dock.panelMode")?.specs;
+    const pending = this.companion ? mode?.returning && mode.reqId : shared("power-dock.routing")?.panels?.specs?.reqId;
+    this.flushLock = pending && request?.reqId === pending;
+    if (this.edit && this.edit.readonly !== this.locked()) {
+      const ed = this.edit;
+      this.capture(ed);
+      const text = ed.state.value();
+      ed.state.release();
+      this.makeEditor(ed, text);
+    }
+    if (!this.flushLock || this.lastFlush === pending) return;
+    this.lastFlush = pending;
+    invalidateQuotaCache(this.draftDir);
+    cx.spawn(async cx => {
+      const result = await this.drafts.flush();
+      if (shared("power-dock.flushRequest")?.specs?.reqId !== pending) return;
+      setShared("power-dock.flushAck", { ...shared("power-dock.flushAck"), specs: {
+        reqId: pending, ok: result.ok, draftRevision: result.revision || 0, code: result.code } });
+      if (this.companion) run("power-dock.forward");
+      this.logDraft("flush", result);
+      cx.notify();
+    });
+  }
+
+  checkDraft(path, disk, cx) {
+    if (this.machine || this.demo || this.recovery?.path === path && this.recovery.disk === disk) return;
+    const target = this.draftTarget(path);
+    const check = this.recovery = { path, disk, target, loading: true };
+    cx.spawn(async cx => {
+      const found = await this.drafts.lookup(target.key, disk);
+      if (this.recovery !== check) return;
+      check.loading = false;
+      if (found.ok && found.record.status === "active") {
+        check.record = found.record;
+        check.conflict = found.conflict;
+        check.hidden = this.dismissedRecovery.has(target.key);
+        if (found.conflict) this.logDraft("recover", { outcome: "conflict" });
+      } else if (!found.ok && found.code !== "NOT_FOUND") {
+        check.error = found.code;
+        this.logDraft("draft-read", found);
+      } else if (check.openOnEmpty && !this.edit && !this.locked() && !this.paused() && this.texts.get(path) === disk) {
+        check.openOnEmpty = false;
+        this.startEdit(path, cx, { skipCheck: true });
+        return;
+      }
+      cx.notify();
+    });
+  }
+
+  recover(action, cx) {
+    const r = this.recovery;
+    if (!r?.record || this.locked()) return;
+    const { key, revision } = r.record;
+    if (action === "keep") {
+      this.dismissedRecovery.add(key);
+      r.hidden = true;
+      this.logDraft("recover", { code: "USER_DECLINED", outcome: "declined", revision });
+    } else if (action === "discard") {
+      cx.spawn(async cx => {
+        const result = await this.drafts.clear(key, revision);
+        if (this.recovery === r) {
+          if (result.ok && result.cleared) this.recovery = null;
+          else if (!result.ok) r.error = result.code || "WRITE_FAILED";
+          else {
+            this.recovery = null;
+            this.checkDraft(r.path, r.disk, cx);
+          }
+        }
+        this.logDraft("draft-clear", result);
+        cx.notify();
+      });
+    } else if (r.conflict && !r.confirm) r.confirm = true;
+    else {
+      this.dismissedRecovery.delete(key);
+      this.startEdit(r.path, cx, r.record);
+      this.logDraft("recover", { ok: true, revision });
+    }
+    cx.notify();
+  }
+
+  draftBanner(t, path) {
+    const r = this.recovery;
+    const box = v_flex().px(10).py(5).gap(5).text_size(12).bg(t.raised);
+    if (!this.edit && r?.path === path && r.record && !r.hidden) {
+      box.child(formatRecoveryBanner(r.record, r.conflict));
+      if (r.error) box.child("Discard failed · " + r.error);
+      if (r.confirm) {
+        box.child("Compare the draft below with the disk version in the viewer. Restore into the editor?");
+        box.child(div().id("draft-preview").h(110).overflow_y_scroll().child(r.record.payload.text));
+      }
+      return box.child(h_flex().gap(6)
+        .child(this.btn(t, "restore", r.confirm ? "Confirm restore (R)" : "Restore (R)", cx => this.recover("restore", cx)))
+        .child(this.btn(t, "keep", "Keep for later (K)", cx => this.recover("keep", cx)))
+        .child(this.btn(t, "discard", "Discard (D)", cx => this.recover("discard", cx))));
+    }
+    const status = this.draftStatus;
+    const error = r?.error || (status?.ok === false && status.code);
+    if (error) return box.child("Draft not protected · " + error);
+    if (this.edit && status?.revision && status.key === this.edit.target?.key)
+      return box.child("Saved draft rev " + status.revision);
+    return div();
+  }
+
+  async close() {
+    this.watches.cancelAll();
+    for (const task of this.timers) task.cancel();
+    this.capture(this.edit);
+    if (this.hasDraftChanges) await this.drafts.flush();
+    this.drafts.dispose();
   }
 
   /** The language: the kit setting when it is set, else the `lang` prop, else English. */
@@ -247,10 +479,17 @@ export default class SpecBoard extends View {
 
   /** Rescans when the shown space moves to another folder. `drawing`: render() calls it. */
   follow(cx, drawing = false) {
-    const loc = location();
-    const key = `${loc.machine ?? ""}|${loc.cwd ?? ""}`;
+    const context = companionContext(this.props, shared);
+    const loc = this.companion ? { cwd: context?.cwd, machine: null } : location();
+    const key = JSON.stringify([loc.machine, loc.cwd, context?.projectRev]);
     if (key === this.loc) return;
+    this.leaveEdit(cx);
+    this.recovery = null;
+    this.watchGen++;
+    this.watches.cancelAll();
+    this.watched.clear();
     this.loc = key;
+    this.projectRev = context?.projectRev;
     this.machine = loc.machine;
     this.cwd = loc.cwd;
     this.texts.clear();
@@ -275,6 +514,7 @@ export default class SpecBoard extends View {
    * new state itself.
    */
   refresh(cx, poll = false, drawing = false) {
+    if (this.paused()) return;
     const show = () => { if (!drawing) cx.notify(); };
     if (this.loading) { if (!poll) this.again = true; return; }
     if (this.demo) {
@@ -305,14 +545,17 @@ export default class SpecBoard extends View {
           for (const [path, text] of texts) if (this.edit?.path !== path) this.texts.set(path, text);
         } else {
           this.forgetChanged(specs);
-          this.watch(tasksDirs, cx);
+          if (!this.companion) this.watch(tasksDirs, cx);
         }
+        this.loadedLoc = this.loc;
       } catch (e) {
         if (read === this.reads) this.error = errText(e);
       } finally {
         // A newer read owns `loading`.
         if (read === this.reads) {
           this.loading = false;
+          if (this.companion && !this.paused()) publishReady({ panelId: "specs", sharedGet: shared, sharedSet: setShared,
+            projectRev: this.projectRev, ok: !this.error, code: this.error ? "NOT_FOUND" : undefined, runFn: run });
           cx.notify();
           if (this.again) { this.again = false; this.refresh(cx); }
         }
@@ -357,15 +600,18 @@ export default class SpecBoard extends View {
   watch(dirs, cx) {
     const key = [...dirs].sort().join("|");
     if (key === [...this.watched].sort().join("|")) return;
+    this.watches.cancelAll();
     this.watched = new Set(dirs);
     const gen = ++this.watchGen;
     for (const dir of dirs) {
       cx.spawn(async (cx) => {
         for (;;) {
-          try { await watchFolder(native(dir)); } catch { return; }
-          if (gen !== this.watchGen) return;
-          this.texts.clear();
-          this.times.clear();
+          if (!await this.watches.wait(watchFolder, native(dir))) { this.watched.delete(dir); return; }
+          if (gen !== this.watchGen || this.paused()) return;
+          for (const path of this.texts.keys()) if (this.edit?.path !== path) {
+            this.texts.delete(path);
+            this.times.delete(path);
+          }
           this.refresh(cx);
         }
       });
@@ -377,8 +623,14 @@ export default class SpecBoard extends View {
     if (this.texts.has(path)) return this.texts.get(path);
     if (this.demo) return null;
     this.texts.set(path, undefined);
+    const loc = this.loc, reads = this.reads;
     cx.spawn(async (cx) => {
       const t = await readText(path).catch(() => null);
+      if (loc !== this.loc || reads !== this.reads || this.paused()) {
+        if (loc === this.loc && this.texts.get(path) === undefined) this.texts.delete(path);
+        cx.notify();
+        return;
+      }
       this.texts.set(path, t);
       const spec = this.specs.find((s) => path.startsWith(s.path + "/"));
       this.times.set(path, spec?.time ?? 0);
@@ -403,6 +655,7 @@ export default class SpecBoard extends View {
   }
 
   select(spec, cx) {
+    this.leaveEdit(cx);
     this.sel = spec ? spec.slug.toLowerCase() : null;
     this.doc = null;
     this.edit = null;
@@ -582,12 +835,31 @@ export default class SpecBoard extends View {
     else exec("sh", ["-c", 'open "$1" 2>/dev/null || xdg-open "$1"', "sh", spec.path]).catch(() => {});
   }
 
-  startEdit(path, cx) {
-    const original = this.texts.get(path) ?? "";
+  startEdit(path, cx, restored = null) {
+    if (this.locked() || this.paused() || typeof this.texts.get(path) !== "string") return;
+    this.leaveEdit(cx);
+    const original = this.texts.get(path);
+    const target = this.demo || this.machine ? null : this.draftTarget(path);
+    if (target && !restored) {
+      this.checkDraft(path, original, cx);
+      const r = this.recovery;
+      if (r.loading) { r.openOnEmpty = true; this.keys.focus(); cx.notify(); return; }
+      if (r.record || r.error) { r.hidden = false; this.keys.focus(); cx.notify(); return; }
+    }
+    const ed = this.edit = { path, target, original, error: "", captured: original, revision: restored?.revision };
+    this.makeEditor(ed, restored?.payload ? restored.payload.text : original);
+    ed.captured = ed.state.value();
+    cx.notify();
+  }
+
+  makeEditor(ed, value) {
+    const { path, original } = ed;
+    ed.readonly = this.locked();
     const t = theme();
     const state = EditorState.new({
       language: path.endsWith(".json") ? "json" : "markdown",
       value: original,
+      readonly: ed.readonly,
       soft_wrap: this.softWrap !== false,
       tab_size: 2,
       line_numbers: false,
@@ -601,8 +873,17 @@ export default class SpecBoard extends View {
         quote: t.dim, list: t.ansi6, link: t.accent,
       },
     });
-    this.edit = { path, state, original, error: "" };
-    cx.notify();
+    ed.state = state;
+    state.on("change", (_ev, cx) => {
+      if (this.edit === ed && ed.state === state && !this.suppressDraftCapture) {
+        this.capture(ed, cx);
+        cx.notify();
+      }
+    });
+    if (value !== original) {
+      this.suppressDraftCapture = true;
+      try { state.set_value(value); } finally { this.suppressDraftCapture = false; }
+    }
   }
 
   toggleWrap(cx) {
@@ -612,7 +893,10 @@ export default class SpecBoard extends View {
   }
 
   saveEdit(cx) {
+    if (this.locked() || this.paused() || !this.edit) return;
     const ed = this.edit;
+    this.capture(ed);
+    const on = machine();
     const value = ed.state.value();
     if (this.demo) {
       this.texts.set(ed.path, value);
@@ -622,9 +906,19 @@ export default class SpecBoard extends View {
     }
     cx.spawn(async (cx) => {
       try {
-        await writeFileOn(machine(), native(ed.path), value, ed.original);
+        const flushed = ed.target && await this.drafts.flush(ed.target.key);
+        if (this.edit !== ed || this.locked() || ed.state.value() !== value) return;
+        await writeFileOn(on, native(ed.path), value, ed.original);
+        const revision = flushed?.revision || ed.revision;
+        if (revision && flushed.ok) await this.drafts.clear(ed.target.key, revision);
+        if (this.edit !== ed) return;
         this.texts.set(ed.path, value);
-        this.edit = null;
+        ed.original = value;
+        if (ed.state.value() === value) {
+          this.recovery = null;
+          ed.state.release();
+          this.edit = null;
+        }
         this.toast(this.s("saved"), ed.path.split("/").slice(-2).join("/"), "success");
       } catch {
         ed.error = this.s("conflict");
@@ -635,12 +929,18 @@ export default class SpecBoard extends View {
 
   reloadEdit(cx) {
     const path = this.edit.path;
-    this.edit = null;
+    this.leaveEdit(cx);
     this.texts.delete(path);
     cx.notify();
   }
 
   onKey(e, cx) {
+    if (!this.edit && this.recovery?.record && !this.recovery.hidden && !this.sheet &&
+        ["r", "k", "d"].includes(e.key) && this.keys.is_focused()) {
+      this.recover({ r: "restore", k: "keep", d: "discard" }[e.key], cx);
+      cx.stop_propagation();
+      return;
+    }
     if (e.key === "f" && (e.modifiers?.control || e.modifiers?.platform) && !this.edit && !this.sheet && this.selected) {
       this.openDocSearch(cx);
       cx.stop_propagation();
@@ -1013,7 +1313,7 @@ export default class SpecBoard extends View {
           .border_b_2().border_color(on ? t.accent : tint(t.background, "00"))
           .text_size(12).text_color(on ? t.foreground : x.file === null ? t.dim : t.muted).when(on, (e) => e.font_medium())
           .hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { this.tab = x.id; this.doc = null; this.edit = null; cx.notify(); })
+          .on_click((_e, cx) => { this.tab = x.id; this.doc = null; this.leaveEdit(cx); cx.notify(); })
           .child(this.s(`t_${x.id}`))
           .when(x.count != null && x.count > 0, (e) => e.child(div().h(16).px(5).rounded(8).flex().items_center().text_size(10)
             .bg(tint(t.foreground, "14")).text_color(t.muted).child(String(x.count))));
@@ -1189,8 +1489,9 @@ export default class SpecBoard extends View {
     const path = join(spec.path, rel);
     const editing = this.edit?.path === path;
     const text = editing ? null : this.text(path, this.cx);
+    if (typeof text === "string") this.checkDraft(path, text, this.cx);
     const bar = h_flex().h(38).flex_none().px(10).gap(6).items_center().border_b_1().border_color(t.border)
-      .when(sub, (e) => e.child(this.iconBtn(t, "sb-doc-back", "chevron-left", this.s("back"), (cx) => { this.doc = null; this.edit = null; cx.notify(); })))
+      .when(sub, (e) => e.child(this.iconBtn(t, "sb-doc-back", "chevron-left", this.s("back"), (cx) => { this.doc = null; this.leaveEdit(cx); cx.notify(); })))
       .child(svg(icon("file-text")).size(13).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(rel))
       .when(!editing && typeof text === "string", (e) => e
@@ -1202,7 +1503,7 @@ export default class SpecBoard extends View {
           .text_color(this.softWrap !== false ? t.accent : t.muted)
           .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => { cx.stop_propagation(); this.toggleWrap(cx); })
           .child(this.s("wrap")))
-        .child(this.btn(t, "sb-cancel", this.s("cancel"), (cx) => { this.edit = null; cx.notify(); }, { compact: true }))
+        .child(this.btn(t, "sb-cancel", this.s("cancel"), (cx) => { this.leaveEdit(cx); cx.notify(); }, { compact: true }))
         .when(Boolean(this.edit?.error), (x) => x.child(this.btn(t, "sb-reload", this.s("reload"), (cx) => this.reloadEdit(cx), { compact: true })))
         .child(this.btn(t, "sb-save", this.s("save"), (cx) => this.saveEdit(cx), { compact: true, tone: "primary", symbol: "save" })));
     const renderedText = typeof text === "string" ? (rel.endsWith(".json") ? "```json\n" + text + "\n```" : this.renderedMd(text)) : "";
@@ -1248,7 +1549,7 @@ export default class SpecBoard extends View {
     } else {
       body = this.message(t, text === null ? this.s("noFile", { name: rel }) : this.s("loading"));
     }
-    return v_flex().flex_1().min_h(0).child(bar).when(Boolean(findBar), (e) => e.child(findBar)).when(Boolean(selBar), (e) => e.child(selBar)).child(body);
+    return v_flex().flex_1().min_h(0).child(bar).child(this.draftBanner(t, path)).when(Boolean(findBar), (e) => e.child(findBar)).when(Boolean(selBar), (e) => e.child(selBar)).child(body);
   }
 
   // ---- sheets -------------------------------------------------------------------
@@ -1326,10 +1627,18 @@ export default class SpecBoard extends View {
   // ---- render -----------------------------------------------------------------------
 
   render(cx) {
-    if (kitOff()) return offView();
+    if (kitOff()) { this.suspend(cx); return offView(); }
+    if (!checking()) {
+      this.observeFlush(cx);
+      if (this.paused()) {
+        this.suspend(cx);
+        const message = this.companion && unsupportedContextNotice(companionContext(this.props, shared));
+        return message ? div().p(12).text_color(theme().muted).child(message) : div();
+      }
+      if (this.suspended) this.resume(cx, true);
+      else if (this.companion) this.follow(cx, true);
+    }
     this.cx = cx;
-    if (this.followDue && window()?.visible !== false) { this.followDue = false; this.follow(cx, true); }
-    if (this.due && window()?.visible !== false) { const { poll } = this.due; this.due = null; this.refresh(cx, poll, true); }
     const t = theme();
     const wide = this.width >= WIDE;
     if (wide && !this.selected && this.specs.length) {
@@ -1355,7 +1664,7 @@ export default class SpecBoard extends View {
     }
     return v_flex().id("spec-board").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       .track_focus(this.keys)
-      .on_mouse_down("left", () => { if (this.props?.overlay ?? shared("kanban.panelDialog")?.id) this.keys.focus(); })
+      .on_mouse_down("left", () => { if (this.recovery?.record || this.props?.overlay || shared("kanban.panelDialog")?.id) this.keys.focus(); })
       .on_mouse_down("back", (_e, cx) => {
         if (this.sheet) { this.sheet = null; cx.stop_propagation(); cx.notify(); return; }
         if (this.edit) return;

@@ -28,7 +28,8 @@ export const KEY = {
 };
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/");
-export const dataDir = () => `${slash(appHome())}/data`;
+// The companion window of PowerDock has its own app folder. The runner reads the folder of the main window.
+export const dataDir = () => `${slash(shared("power-dock.primaryAppHome") || appHome())}/data`;
 export const defsPath = () => `${dataDir()}/automations.json`;
 export const runsPath = () => `${dataDir()}/automation-runs.json`;
 export const runDir = (runId) => `${dataDir()}/automation-runs/${runId}`;

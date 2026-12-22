@@ -64,7 +64,15 @@ export class PullRequests {
       cx.notify();
     });
 
-    cx.timer.every(REFRESH_MS, (cx) => {
+    this.startPolling(cx);
+  }
+
+  stopPolling() { this.poll?.cancel(); this.poll = null; }
+
+  startPolling(cx) {
+    if (this.poll || this.host.isSuspended?.()) return;
+    this.poll = cx.timer.every(REFRESH_MS, (cx) => {
+      if (this.host.isSuspended?.()) { this.stopPolling(); return; }
       if (this.host.off() || !this.target || !this.isSectionOpen() || appWindow()?.visible === false) return;
       this.reload(cx, { silent: true });
     });

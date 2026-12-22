@@ -2,7 +2,8 @@
 // tab reads the repository (one watcher, one timer) and tells the Changes tab after every read.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, h_resizable, v_resizable, resizable_panel } from "gpui-base";
-import { spaces, panes, focused, exec, theme, settings, props, shared, setShared, openOverlay, closeOverlay, nextCommand, notify } from "herdr";
+import { isPanelSuspended, companionContext, publishReady, unsupportedContextNotice } from "./panel-bridge.js";
+import { checking, layout, window as appWindow, spaces, panes, focused, exec, theme, settings, props, shared, setShared, openOverlay, closeOverlay, nextCommand, notify, run } from "herdr";
 import { READ, menuFor, menuHeight } from "./git.js";
 import { perform, openDialog, atEvent } from "./act.js";
 import { icon } from "./menu.js";
@@ -86,7 +87,10 @@ const KEY_INSP_LEFT_W = "git-client.inspectorLeftWidth";
 const KEY_INSP_POS = "git-client.inspectorPosition", KEY_INSP_W = "git-client.inspectorWidth", KEY_INSP_TOP = "git-client.inspectorTopHeight";
 
 export class Client {
-  init(cx) {
+  init(given, cx) {
+    this.props = props() || given || {};
+    this.companion = this.props.powerDockRole === "companion";
+    this.projectRev = companionContext(this.props, shared)?.projectRev;
     this.folder = props()?.folder ?? null;
     this.folderOn = props()?.on ?? null;
     this.tab = TABS.some((t) => t.id === props()?.tab) ? props().tab : "changes";
@@ -116,12 +120,33 @@ export class Client {
     // repository or a worktree. It ends with Back, or when the terminal focus moves (base is the location then).
     this.jump = null;
     this.changes.init(cx); this.branches.init(cx); this.stash.init(cx); this.submodules.init(cx); this.sidebar.init(cx); this.prs.init(cx); this.history.init(cx);
+    if (checking()) return;
     if (this.isModal) {
       cx.timer.after(50, () => { if (!this.isTyping()) this.handle.focus(); });
     }
     // git-client.<tab>, .commit, .fetch, .pull, .push, .refresh, .split, .unified, .toggle, .toggle-sidebar.
     cx.spawn(async (cx) => {
-      for (;;) { const c = String(await nextCommand()); if (!kitOff()) this.command(c, cx); cx.notify(); }
+      for (;;) {
+        const c = String(await nextCommand());
+        if (c === "pd-flush") { this.observeFlush(cx); cx.notify(); continue; }
+        if (c === "pd-suspend") { if (this.isSuspended()) { this.history.suspend(); this.prs.stopPolling(); } cx.notify(); continue; }
+        if (c === "pd-context") {
+          if (this.isSuspended()) { this.history.suspend(); this.prs.stopPolling(); }
+          else {
+            const rev = companionContext(this.props, shared)?.projectRev;
+            if (rev !== undefined && (rev !== this.projectRev || this.loadedRev !== rev)) {
+              this.projectRev = rev;
+              this.loadedRev = null;
+              this.history.sync(cx);
+            }
+            if (!this.companion && !this.history.poll) this.history.startTimers(cx);
+          }
+          cx.notify();
+          continue;
+        }
+        if (!this.isSuspended() && !this.locked()) { if (c === "focus") this.handle.focus(); else this.command(c, cx); }
+        cx.notify();
+      }
     });
   }
 
@@ -230,7 +255,42 @@ export class Client {
   }
 
   off() { return kitOff(); }
-  async close() { await this.changes?.dispose?.(); }
+  isSuspended() {
+    return checking() || kitOff() || appWindow()?.visible === false ||
+      isPanelSuspended({ panelId: "changes", propsObj: this.props, layoutTree: layout(),
+        sharedGet: shared, windowVisible: appWindow()?.visible }) ||
+      (this.companion && !companionContext(this.props, shared)?.supported);
+  }
+
+  locked() {
+    if (this.isSuspended()) return true;
+    if (this.companion) return shared("power-dock.panelMode")?.changes?.mode !== "active-rw" ||
+      this.projectRev !== companionContext(this.props, shared)?.projectRev || this.loadedRev !== this.projectRev;
+    return this.flushLock || shared("power-dock.routing")?.panels?.changes?.state === "uncertain";
+  }
+
+  observeFlush(cx) {
+    const request = shared("power-dock.flushRequest")?.changes;
+    const mode = shared("power-dock.panelMode")?.changes;
+    const pending = this.companion ? mode?.returning && mode.reqId : shared("power-dock.routing")?.panels?.changes?.reqId;
+    this.flushLock = !!pending && request?.reqId === pending;
+    if (!this.flushLock || this.lastFlush === pending) return;
+    this.lastFlush = pending;
+    cx.spawn(async cx => {
+      const result = await this.changes.flushDraft(true);
+      if (shared("power-dock.flushRequest")?.changes?.reqId !== pending) return;
+      setShared("power-dock.flushAck", { ...shared("power-dock.flushAck"), changes: {
+        reqId: pending, ok: result.ok, draftRevision: result.revision || 0, code: result.code } });
+      if (this.companion) run("power-dock.forward");
+      cx.notify();
+    });
+  }
+
+  async close() {
+    this.history.suspend();
+    this.prs.stopPolling();
+    await this.changes?.dispose?.();
+  }
 
   // The repository of the panel: props.folder (a pane), else the focused pane's folder and machine.
   location() {
@@ -242,6 +302,7 @@ export class Client {
 
   // The folder that the panel shows without a jump: props.folder, else the focused terminal's.
   baseLocation() {
+    if (this.companion) return { cwd: companionContext(this.props, shared)?.cwd, on: null, projectRev: this.projectRev };
     if (this.folder) return { cwd: this.folder, on: this.folderOn };
     const space = spaces().find((s) => s.active), f = focused();
     const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
@@ -251,7 +312,15 @@ export class Client {
 
   ctx() { return this.history.ctx; }
   onRead(cx, target = "full") {
+    if (this.isSuspended() || this.history.key() !== this.history.context) return;
+    if (this.companion && this.projectRev !== companionContext(this.props, shared)?.projectRev) return;
     this.changes.reload(cx);
+    this.loadedRev = this.projectRev;
+    if (this.companion) {
+      const ok = ["ready", "empty"].includes(this.history.state);
+      publishReady({ panelId: "changes", sharedGet: shared, sharedSet: setShared, projectRev: this.projectRev,
+        ok, code: ok ? undefined : "NOT_FOUND", runFn: run });
+    }
     if (target === "full" || target === "stash") this.stash.reload(cx);
     if (target === "full") this.branches.reload(cx, this.isWide());
     if (target === "full" || target === "submodules") this.submodules.reload(cx, this.isWide());
@@ -648,7 +717,44 @@ export class Client {
   }
 
   render(cx) {
-    if (kitOff()) return offView();
+    if (!checking()) {
+      this.observeFlush(cx);
+      if (this.isSuspended()) {
+        if (!this.suspended) {
+          this.suspended = true;
+          this.history.suspend();
+          this.prs.stopPolling();
+          if (this.companion && this.loadedRev === this.projectRev) {
+            if (this.changes.dirtyDraft) cx.spawn(async () => { await this.changes.flushDraft(); });
+          } else this.changes.suspend(cx);
+        }
+        if (kitOff()) return offView();
+        const message = this.companion && unsupportedContextNotice(companionContext(this.props, shared));
+        return message ? div().p(14).text_color(theme().muted).child(message) : div();
+      }
+      if (!this.companion) this.prs.startPolling(cx);
+      const rev = companionContext(this.props, shared)?.projectRev;
+      const repoChanged = this.companion && rev !== this.projectRev;
+      if (this.suspended || repoChanged) {
+        this.suspended = false;
+        if (this.companion) {
+          if (repoChanged || this.loadedRev !== rev) {
+            this.projectRev = rev;
+            this.loadedRev = null;
+            this.jump = null; this.subs = []; this.fileView.close();
+            this.history.context = null;
+            this.history.refresh(cx, true, { force: true });
+          } else {
+            this.history.resumeDue = false;
+          }
+        } else {
+          this.projectRev = rev;
+          this.loadedRev = null;
+          this.history.context = null;
+          this.history.refresh(cx, true, { force: true });
+        }
+      }
+    }
     noteViewport();
     // The signal first: a submodule changes the location, and sync() then reads it.
     const show = shared("git-client.show");
@@ -701,6 +807,9 @@ export class Client {
     // The terminal focus moved: the jump ends and the panel follows the terminal again.
     if (this.jump && JSON.stringify(this.baseLocation()) !== this.jump.base) this.followTerminal(cx, false);
     this.history.sync(cx);
+    if (!checking() && this.locked()) return v_flex().size_full().p(14).gap(10)
+      .text_color(theme().muted).child("Preparing Git for the current project…")
+      .child(div().child(this.changes.message || ""));
     // Another repository: the file of the view is not there.
     if (this.fileView.path && this.fileView.context !== this.history.context) this.fileView.close();
     const t = theme(), wide = this.isWide();
@@ -719,6 +828,7 @@ export class Client {
         }
       })
       .on_key_down((e, cx) => {
+        if (!this.isTyping() && this.changes.recoveryKey(e, cx)) { cx.stop_propagation(); return; }
         if (String(e.key).toLowerCase() === "f5" && !e.modifiers?.control && !e.modifiers?.platform && !e.modifiers?.alt) {
           if (e.modifiers?.shift) this.fetchAndRefresh(cx);
           else this.refreshAll(cx);

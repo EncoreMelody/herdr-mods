@@ -10,7 +10,7 @@
 // to a folder of the same computer. Every function here takes `on`, the machine (null: this
 // computer), and place(on) gives the folders of the mod there.
 
-import { exec, appHome, window, readTextFile } from "herdr";
+import { exec, appHome, window, readTextFile, shared } from "herdr";
 import { machineInfo, writeFileOn } from "./remote.js";
 
 const isWindows = () => window()?.platform === "windows";
@@ -73,11 +73,12 @@ const places = new Map(); // machine → a promise of its place
  */
 export const forgetPlace = (on = null) => places.delete(on ?? "");
 
+// In the companion window of PowerDock the clones stay in the folder of the main window: the skill links point there.
 export function place(on = null) {
   const key = on ?? "";
   if (!places.has(key)) {
     const work = (async () => {
-      const home = on ? `${(await machineInfo(on)).home}/.config/herdr-app` : slash(appHome());
+      const home = on ? `${(await machineInfo(on)).home}/.config/herdr-app` : slash(shared("power-dock.primaryAppHome") || appHome());
       const cache = `${home}/cache/skill-bundles`;
       const p = { on, appHome: home, cache, sourcesRoot: `${cache}/sources`, script: `${modDir()}/link-skills.mjs`, shared: {} };
       if (!on) return p;

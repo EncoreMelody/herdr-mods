@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "PowerDock",
+  "focusable": true,
+  "overlay": { "width": 680, "height": 440 }
+}

@@ -32,7 +32,8 @@ export const dayPath = (start) => `${folder()}/${dateKey(start)}.md`;
 /** Makes a folder: fs under the app folder, else PowerShell (fs writes only under ~/.config/herdr-app). */
 async function makeFolder(dir) {
   if (dir.toLowerCase().startsWith(slash(appHome()).toLowerCase() + "/")) {
-    await fs.mkdir(dir, { recursive: true });
+    // In the companion window of PowerDock this folder is a junction, and fs refuses it. The write shows a real problem.
+    await fs.mkdir(dir, { recursive: true }).catch(() => {});
     return;
   }
   const quoted = `'${dir.replace(/'/g, "''")}'`;

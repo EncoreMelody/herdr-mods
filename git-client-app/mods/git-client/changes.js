@@ -2,7 +2,12 @@
 // hunks, and the commit box (amend, commit all, push after, AI message).
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, h_resizable, resizable_panel } from "gpui-base";
-import { exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
+import { mkdir, readdir } from "fs/promises";
+import { draftsDir, formatRecoveryBanner } from "./panel-bridge.js";
+import { draftKey, invalidateQuotaCache, readDraft } from "./draft-store.js";
+import { createDraftWriter } from "./draft-writer.js";
+import { recordDiagnostic } from "./diagnostics.js";
+import { appHome, shared, writeTextFile, exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
 import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, menuHeight, opPathArgs, opOf, OP_FILES, gitError, isImagePath, isSvgPath, parseUnmerged } from "./git.js";
 import { perform, openDialog, openErrorDialog, atEvent, openMergeTool } from "./act.js";
 import { describeError } from "./errors.js";
@@ -32,6 +37,35 @@ function parseNumstat(text) {
   return out;
 }
 
+function commitDraftSession({ storeIo, dir, onStatus }) {
+  let schedule;
+  const writer = createDraftWriter({ storeIo, dir, onStatus, scheduleFn: (ms, fn) => schedule?.(ms, fn) });
+  const recordFor = worktree => ({ panelId: "changes", worktree, targetRel: "commit-message" });
+  const keyFor = worktree => draftKey(recordFor(worktree));
+  return {
+    capture(snapshot, scheduleFn) {
+      schedule = scheduleFn;
+      const { worktree, head, text, amend, all } = snapshot;
+      try { writer.schedule({ ...recordFor(worktree), head, payload: { text, amend, all } }); }
+      finally { schedule = null; }
+    },
+    async lookup(worktree) {
+      const key = keyFor(worktree);
+      const result = await writer.flushNow(key);
+      return result.ok ? readDraft(storeIo, dir, key) : result;
+    },
+    async flush(worktree, handoff = false) {
+      if (handoff) invalidateQuotaCache(dir);
+      if (worktree) return writer.flushNow(keyFor(worktree));
+      const results = Object.values(await writer.flushNow());
+      return results.find(r => !r.ok) || { ok: true, revision: Math.max(0, ...results.map(r => r.revision || 0)) };
+    },
+    latestRevision: worktree => writer.latestRevision(keyFor(worktree)),
+    clearMatching: (worktree, revision) => writer.clearMatching(keyFor(worktree), revision),
+    dispose: writer.dispose,
+  };
+}
+
 export class Changes {
   constructor(host) { this.host = host; }
 
@@ -47,11 +81,22 @@ export class Changes {
     cx.spawn(async () => { await sweepStagedImages(); });
     this.amend = false; this.all = false; this.push = false; this.hover = null;
     this.message = "";
+    this.editSeq = 0;
+    this.dismissedRecovery = new Set();
+    this.draftDir = draftsDir(appHome(), shared);
+    this.drafts = commitDraftSession({ dir: this.draftDir, storeIo: { readTextFile, writeTextFile, mkdir, readdir },
+      onStatus: status => {
+        if (status.key === this.currentDraftKey) this.draftStatus = status;
+        if (!status.ok) this.logDraft("draft-write", status);
+      } });
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
     this.input.set_auto_grow(2, 8);
     this.input.on("change", (_e, cx) => {
+      if (this.suppressDraftCapture || this.input.value() === this.message || this.host.locked()) return;
+      this.autoFilled = false;
       const had = Boolean(this.message.trim());
       this.message = this.input.value();
+      this.captureDraft(cx);
       if (had !== Boolean(this.message.trim())) cx.notify();
     });
     // Ctrl+Enter (Cmd+Enter) commits; a plain Enter is a new line of the message.
@@ -67,13 +112,129 @@ export class Changes {
   listsBySide() { return { conflict: this.conflicts(), staged: this.stagedFiles(), unstaged: this.unstagedFiles() }; }
 
   // A new folder: nothing of the old one stays.
-  resetFolder() {
+  resetFolder(cx) {
+    const outgoing = this.draftWorktree;
+    if (outgoing && this.dirtyDraft) cx.spawn(async () => { await this.drafts.flush(outgoing); });
+    this.editSeq++;
+    this.draftWorktree = this.draftHead = this.currentDraftKey = null;
+    this.restoredRevision = this.draftStatus = this.recovery = null;
+    this.headChanged = this.draftPending = this.autoFilled = false;
     this.staged = new Map(); this.unstaged = new Map(); this.op = null; this.opSides = null; this.sel = null; this.picked = emptySelection(); this.closed = false;
     this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null; this.amend = false; this.all = false;
-    this.message = ""; this.input.set_value("");
+    this.setMessage("");
   }
 
-  dispose() { return this.image?.dispose?.(); }
+  logDraft(step, status) {
+    const filePath = this.draftDir.slice(0, -6) + "diagnostics.git-client.json";
+    const rawEvent = { step, role: this.host.companion ? "companion" : "primary", panel: "changes",
+      outcome: status.outcome || (status.ok ? "ok" : "error"), code: status.code, draftRevision: status.revision };
+    void recordDiagnostic({ source: "git-client", rawEvent, filePath,
+      io: { readTextFile, writeTextFile: async (file, text) => writeTextFile(file, text, await readTextFile(file)) } });
+  }
+
+  setMessage(value) {
+    this.suppressDraftCapture = true;
+    try { this.message = value; this.input.set_value(value); }
+    finally { this.suppressDraftCapture = false; }
+  }
+
+  captureDraft(cx) {
+    if (!this.draftWorktree || this.recovery || this.autoFilled || this.draftPending) return;
+    this.editSeq++;
+    this.draftStatus = null;
+    this.dirtyDraft = true;
+    this.drafts.capture({ worktree: this.draftWorktree, head: this.draftHead, text: this.message,
+      amend: this.amend, all: this.all }, cx && ((ms, fn) => cx.timer.after(ms, tick => {
+        fn();
+        tick.timer.after(100, later => later.notify());
+      })));
+  }
+
+  flushDraft(handoff = false) {
+    return this.drafts.flush(null, handoff);
+  }
+
+  suspend(cx) {
+    this.seq = (this.seq || 0) + 1;
+    this.context = null;
+    if (this.dirtyDraft) cx.spawn(async () => { await this.flushDraft(); });
+  }
+
+  async dispose() {
+    if (this.dirtyDraft) await this.flushDraft();
+    this.drafts.dispose();
+    await this.image?.dispose?.();
+  }
+
+  lookupDraft(cx, worktree) {
+    const context = this.context;
+    this.draftPending = true;
+    cx.spawn(async cx => {
+      const res = await this.drafts.lookup(worktree);
+      if (this.context !== context || worktree !== this.draftWorktree) return;
+      this.draftPending = false;
+      if (res.ok && res.record.status === "active") {
+        this.recovery = res.record;
+        this.kept = this.dismissedRecovery.has(res.record.key);
+        this.headChanged = !!res.record.payload.amend && res.record.head !== this.draftHead;
+        if (this.host.isWide()) this.host.openInspector("changes", cx, { notify: false });
+      } else if (!res.ok && res.code !== "NOT_FOUND") {
+        this.draftStatus = res;
+        this.logDraft("draft-read", res);
+      }
+      cx.notify();
+    });
+  }
+
+  recoveryKey(e, cx) {
+    if (!this.recovery || this.kept || !["r", "k", "d"].includes(e.key) ||
+        e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return false;
+    this.recover(e.key, cx);
+    return true;
+  }
+
+  recover(action, cx) {
+    const record = this.recovery;
+    if (!record || this.host.locked()) return;
+    if (action === "k") {
+      this.kept = true;
+      this.dismissedRecovery.add(record.key);
+      this.logDraft("recover", { code: "USER_DECLINED", outcome: "declined", revision: record.revision });
+    } else if (action === "d") {
+      cx.spawn(async cx => {
+        const result = await this.drafts.clearMatching(record.worktree, record.revision);
+        if (this.recovery === record && result.cleared) this.recovery = null;
+        if (this.recovery === record && !result.cleared) this.lookupDraft(cx, record.worktree);
+        this.logDraft("draft-clear", result);
+        cx.notify();
+      });
+    } else {
+      this.recovery = null;
+      this.dismissedRecovery.delete(record.key);
+      this.setMessage(record.payload.text);
+      this.amend = !!record.payload.amend;
+      this.all = !!record.payload.all;
+      this.restoredRevision = record.revision;
+      this.logDraft("recover", { ok: true, revision: record.revision });
+      cx.timer.after(40, () => this.input.focus());
+    }
+    cx.notify();
+  }
+
+  recoveryBox(t) {
+    const box = v_flex().p(8).gap(6).text_size(12).text_color(t.foreground);
+    const button = (label, action) => div().id("recover-" + action).rounded(5).px(8).py(4).bg(t.raised)
+      .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_, cx) => {
+        if (action === "show") { this.kept = false; this.host.handle.focus(); cx.notify(); }
+        else this.recover(action, cx);
+      }).child(label);
+    if (this.kept) return box.child(button("Review saved commit message", "show"));
+    return box.child(formatRecoveryBanner({ ...this.recovery, baseHead: this.recovery.head }))
+      .when(this.headChanged, el => el.child("HEAD changed. Review the message before amending."))
+      .child(h_flex().gap(4).flex_wrap().child(button("Restore (R)", "r"))
+        .child(button("Keep for later (K)", "k")).child(button("Discard (D)", "d")));
+  }
+
 
   showingImage() {
     return Boolean(this.sel && isImagePath(this.sel.path) && !(isSvgPath(this.sel.path) && this.imageAsText));
@@ -82,10 +243,19 @@ export class Changes {
   // After every read of the repository: the counts, the operation in progress and the shown diff.
   reload(cx) {
     const h = this.host.history, root = h.root, on = h.on, context = h.context;
-    if (context !== this.context) { this.context = context; this.resetFolder(); }
+    if (context !== this.context) { this.resetFolder(cx); this.context = context; }
+    if (root && !on && !this.draftWorktree) {
+      this.draftWorktree = root;
+      this.draftHead = h.head;
+      this.currentDraftKey = draftKey({ worktree: root, panelId: "changes", targetRel: "commit-message" });
+      this.lookupDraft(cx, root);
+    } else if (this.draftWorktree && h.head !== this.draftHead) {
+      if (this.amend) this.headChanged = true;
+      else this.draftHead = h.head;
+    }
     // No cx.notify() here: reload can run inside a render (a new folder), and a render follows anyway.
     if (!root) return;
-    const seq = this.seq = (this.seq ?? 0) + 1, stale = () => this.seq !== seq || this.host.history.context !== context;
+    const seq = this.seq = (this.seq ?? 0) + 1, stale = () => this.host.isSuspended() || this.seq !== seq || this.host.history.context !== context;
     const git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
     const repoKey = `${on ?? ""}\0${root}`;
     const hasStaged = this.stagedFiles().length > 0;
@@ -389,6 +559,7 @@ export class Changes {
   ctx() { return this.host.ctx(); }
 
   run(action, cx, opts = { quiet: true }) {
+    if (this.host.locked()) return;
     const ctx = this.ctx();
     if (!ctx) return;
     if (openDialog(action, ctx)) return;
@@ -481,13 +652,21 @@ export class Changes {
   }
 
   toggleAmend(cx) {
+    if (this.host.locked()) return;
+    const rev = this.host.projectRev, context = this.context, head = this.draftHead;
     this.amend = !this.amend;
+    if (!this.amend) this.headChanged = false;
+    if (this.message && !this.autoFilled) this.captureDraft(cx);
     const h = this.host.history;
     // An empty field gets the message of the last commit, to change it.
     if (this.amend && !this.message.trim() && h.root && h.head) {
       cx.spawn(async (cx) => {
         const r = await exec("git", [...READ, "log", "-1", "--format=%B"], { cwd: h.root, on: h.on });
-        if (r.code === 0 && this.amend && !this.message.trim()) { this.message = r.stdout.trim(); this.input.set_value(this.message); }
+        if (this.host.locked() || context !== this.context || rev !== this.host.projectRev || head !== h.head) return;
+        if (r.code === 0 && this.amend && !this.message.trim()) {
+          this.autoFilled = true;
+          this.setMessage(r.stdout.trim());
+        }
         cx.notify();
       });
     }
@@ -496,7 +675,7 @@ export class Changes {
 
   canCommit() {
     const h = this.host.history;
-    if (!this.message.trim() || !h.root || this.busy || this.committing || !this.ctx()) return false;
+    if (this.host.locked() || this.recovery || this.draftPending || !this.message.trim() || !h.root || this.busy || this.committing || !this.ctx()) return false;
     if (this.amend) return Boolean(h.head);
     if (this.all) return this.files().length > 0 && !this.conflicts().length;
     return this.stagedFiles().length > 0;
@@ -512,26 +691,52 @@ export class Changes {
   commit(cx) {
     if (!this.canCommit()) return;
     const ctx = this.ctx(), values = { message: this.message.trim(), amend: this.amend, all: this.all }, push = this.push;
+    const context = this.context, worktree = this.draftWorktree, seq = this.editSeq;
+    const current = () => context === this.context && context === this.host.history.context &&
+      this.host.history.key() === context && !this.host.locked();
     this.committing = true;
     cx.spawn(async (cx) => {
-      const done = await perform({ type: "commit" }, values, ctx, { toast: true });
-      if (done.ok) {
-        this.message = ""; this.input.set_value(""); this.amend = false; this.all = false;
-        if (push) await this.host.pushNow(cx);
+      try {
+        const flushed = worktree ? await this.drafts.flush(worktree) : { ok: true };
+        if (!current() || seq !== this.editSeq) return;
+        let committedRevision = flushed.revision || this.restoredRevision || 0;
+        if (!flushed.ok) {
+          committedRevision = null;
+          notify({ title: "Draft not protected", body: "Commit will continue. The previous draft will be kept.", level: "warning" });
+        }
+        const done = await perform({ type: "commit" }, values, ctx, { toast: true });
+        if (!done.ok || !current()) return;
+        const latestRevision = this.drafts.latestRevision(worktree) || this.restoredRevision || 0;
+        if (committedRevision !== null && latestRevision === committedRevision && seq === this.editSeq) {
+          const cleared = committedRevision ? await this.drafts.clearMatching(worktree, committedRevision) : { cleared: true };
+          if (cleared.cleared && current() && seq === this.editSeq) {
+            this.setMessage("");
+            this.restoredRevision = null;
+            this.amend = this.all = this.autoFilled = this.headChanged = false;
+          }
+        }
+        if (push && current()) await this.host.pushNow(cx);
+      } finally {
+        this.committing = false;
+        cx.notify();
       }
-      this.committing = false; cx.notify();
     });
     cx.notify();
   }
 
   generate(cx) {
     const h = this.host.history;
-    if (!h.root || this.generating) return;
+    if (this.host.locked() || !h.root || this.generating) return;
+    const context = this.context, seq = this.editSeq;
     this.generating = true;
     cx.spawn(async (cx) => {
       try {
         const message = await generateMessage({ root: h.root, on: h.on, all: this.all });
-        this.message = message; this.input.set_value(message);
+        if (context === this.context && seq === this.editSeq && !this.host.locked()) {
+          this.autoFilled = false;
+          this.setMessage(message);
+          this.captureDraft(cx);
+        }
       } catch (e) {
         openErrorDialog(describeError({ type: "aiMessage" }, String(e?.message ?? e)), this.ctx());
       }
@@ -681,14 +886,21 @@ export class Changes {
   }
 
   commitBox(t) {
+    if (this.host.locked()) return div().p(8).child(this.message);
+    if (this.draftPending) return div().p(8).child("Checking for saved drafts…");
+    if (this.recovery) return this.recoveryBox(t);
+    const status = this.draftStatus;
     const enabled = this.canCommit(), typing = this.host.typing;
     return v_flex().flex_none().bg(t.chrome).p(8).gap(6).border_t(1).border_color(t.border)
+      .when(!!this.headChanged, el => el.child("HEAD changed. Review the message before amending."))
+      .when(!!status?.revision || status?.ok === false, el => el.child(div().text_size(11).text_color(t.muted)
+        .child(status?.ok ? "Saved draft rev " + status.revision : "Draft not protected · " + status?.code)))
       .child(div().id("gc-message").w_full().px(8).py(6).rounded(8).border_1().border_color(typing ? t.accent : t.border).bg(t.background).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(this.toggle("gc-amend", "Amend", this.amend, (cx) => this.toggleAmend(cx), t))
-        .child(this.toggle("gc-all", "Commit all", this.all, (cx) => { this.all = !this.all; cx.notify(); }, t))
+        .child(this.toggle("gc-all", "Commit all", this.all, (cx) => { this.all = !this.all; this.captureDraft(cx); cx.notify(); }, t))
         .child(this.toggle("gc-push", "Push", this.push, (cx) => { this.push = !this.push; cx.notify(); }, t))
         .child(div().flex_1())
         .child(h_flex().id("gc-generate").h(28).px(8).gap(5).flex_none().items_center().rounded(7).border_1().border_color(t.border).text_size(11.5)

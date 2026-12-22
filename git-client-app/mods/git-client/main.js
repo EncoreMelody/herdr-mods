@@ -89,11 +89,12 @@ class DiffDialog {
 // One mod, several roles: the panel (a block, a dialog or a pane), and over the window the
 // right-click menu, the dialogs its actions ask first and the wide diff (props.role).
 export default class GitClient extends View {
-  init(_props, cx) {
+  init(given, cx) {
     const role = props()?.role;
     this.part = role === "menu" ? new Menu() : role === "refs" ? new RefsPopover() : role === "columns" ? new ColumnsMenu() : role === "dialog" ? new Dialog() : role === "error" ? new ErrorDialog() : role === "worktree" ? new WorktreeDialog() : role === "submoduleBranch" ? new SubmoduleBranchDialog() : role === "diff" ? new DiffDialog()
       : role === "agent" ? new AgentDialog() : new Client();
-    this.part.init(cx);
+    if (this.part instanceof Client) this.part.init(given, cx);
+    else this.part.init(cx);
   }
 
   async close(cx) { await this.part?.close?.(cx); }

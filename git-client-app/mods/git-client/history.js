@@ -4,6 +4,7 @@
 // refs and status feed the header and the Changes tab (host.onRead).
 //
 // Based on graph.js of Git Graph for Herdr by rabeeh-ta (MIT license).
+import { WatchTracker } from "./panel-bridge.js";
 import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle, InputState, Input, v_resizable, h_resizable, resizable_panel } from "gpui-base";
 import { spaces, panes, exec, watchFolder, readTextFile, theme, settings, shared, setShared, openOverlay, updates, run, window as appWindow } from "herdr";
@@ -186,13 +187,33 @@ export class History {
     this.search.on("change", (_e, cx) => { if (!this.search.value().trim() && this.filter) this.applySearch(cx); });
     this.search.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    this.watches = new WatchTracker();
     this.reset();
+    if (this.host.isSuspended?.()) { this.resumeDue = true; return; }
     sweepAvatars();
     this.refresh(cx);
+    this.startTimers(cx);
+  }
+
+  suspend() {
+    this.resumeDue = true;
+    this.loading = null;
+    this.loadSeq = (this.loadSeq || 0) + 1;
+    this.watchToken++;
+    this.watches?.cancelAll();
+    this.watching = null;
+    this.poll?.cancel();
+    this.warmTimer?.cancel();
+    this.poll = this.warmTimer = null;
+  }
+
+  startTimers(cx) {
+    if (this.poll || this.host.companion || this.host.isSuspended?.()) return;
     // Modals skip background warming, folder watching, and periodic polling for zero UI lag.
     if (!this.host.isModal) {
-      cx.timer.after(1500, (cx) => this.warm(cx));
-      cx.timer.every(15000, (cx) => {
+      this.warmTimer = cx.timer.after(1500, (cx) => this.warm(cx));
+      this.poll = cx.timer.every(15000, (cx) => {
+        if (this.host.isSuspended?.()) { this.suspend(); return; }
         if (this.host.off()) return;
         if (appWindow()?.visible === false) { this.resumeDue = true; return; }
         if (!this.watching) this.refresh(cx, true);
@@ -205,6 +226,7 @@ export class History {
 
   reset() {
     this.press = this.refDrag = this.refsHint = null;
+    this.watches?.cancelAll();
     Object.assign(this, folderState());
     this.watchToken++; this.watching = null;
   }
@@ -226,7 +248,7 @@ export class History {
 
   // Like manygit: read the folders open in other spaces ahead, one at a time, so switching to one shows it at once.
   warm(cx) {
-    if (this.host.folder || this.warming || this.filter) return;
+    if (this.host.isSuspended?.() || this.host.companion || this.host.folder || this.warming || this.filter) return;
     const machineOf = new Map(spaces().flatMap((s) => s.tabs.map((tab) => [tab.id, s.machine ?? null])));
     const todo = new Map();
     for (const p of panes()) {
@@ -241,6 +263,7 @@ export class History {
     cx.spawn(async () => {
       try {
         for (const [key, { cwd, on }] of order) {
+          if (this.host.isSuspended?.()) return;
           const scope = scopeOf(this);
           const read = await readFolder(cwd, on, { all: this.all, remotes: this.remotes, limit: INITIAL_PAGE, status: false }).catch(() => null);
           if (read && key !== this.context && !this.seen.has(key) && scope === scopeOf(this)) {
@@ -255,6 +278,7 @@ export class History {
   // load for the old one finds itself stale and drops its result.
   // full: the history and the refs too; else only the status.
   refresh(cx, full = true, { target = "full", force = false } = {}) {
+    if (this.host.isSuspended?.()) return;
     const { cwd, on } = this.host.location(), context = this.key();
     if (context !== this.context) {
       this.enter(context); full = true; target = "full";
@@ -272,7 +296,7 @@ export class History {
     const id = this.loadSeq = (this.loadSeq ?? 0) + 1;
     this.loading = { key: context, id }; this.again = null; this.againTarget = null; this.againForce = false;
     this.host.refreshing = true;
-    const stale = () => this.loadSeq !== id || this.key() !== context;
+    const stale = () => this.host.isSuspended?.() || this.loadSeq !== id || this.key() !== context;
     const firstLoad = !this.root;
     cx.spawn(async (cx) => {
       let changed = false;
@@ -282,7 +306,7 @@ export class History {
           const r = await readFolder(filter && this.root ? this.root : cwd, on, { all, remotes, limit, filter, branch: branchFilter });
           if (stale()) return;
           if (r.state === "norepo") { this.reset(); Object.assign(this, { state: "norepo", cwd, on }); changed = true; return; }
-          if (!on && !this.host.isModal) this.watch(r.root, r.commonDir, context, cx);
+          if (!on && !this.host.isModal && !this.host.companion && !this.host.isSuspended?.()) this.watch(r.root, r.commonDir, context, cx);
           // A second look that finds nothing new leaves the table as it is.
           const shown = this.state === "ready" || this.state === "empty";
           const same = shown && r.signature === this.signature && r.scope === this.scope
@@ -346,14 +370,21 @@ export class History {
 
   // Ref moves reload the history (debounced 250 ms); other edits only the status, at most every 1.5 s.
   watch(root, commonDir, context, cx) {
-    if (this.watching === root) return;
+    if (this.watching === root || this.host.isSuspended?.()) return;
+    this.watches.cancelAll();
+    this.watchToken++;
     this.watching = root;
     const token = this.watchToken;
     const loop = (dir, gitDir) => cx.spawn(async (cx) => {
       try {
         while (token === this.watchToken) {
           // Windows reports backslashes; the ref checks read slashes.
-          const paths = (await watchFolder(dir)).map((p) => p.replace(/\\/g, "/"));
+          const events = await this.watches.wait(watchFolder, dir);
+          if (!events || this.host.isSuspended?.()) {
+            if (token === this.watchToken) this.watching = null;
+            return;
+          }
+          const paths = events.map((p) => p.replace(/\\/g, "/"));
           if (token !== this.watchToken) return;
           const selfRecent = Date.now() - (this.lastActionAt ?? 0) < 900;
           if (paths.some((p) => (gitDir || inGitDir(p)) && isRefChange(p))) {
@@ -373,7 +404,7 @@ export class History {
   }
 
   refSoon(cx) {
-    if (this.refTimer) return;
+    if (this.host.isSuspended?.() || this.refTimer) return;
     this.refTimer = true;
     cx.timer.after(250, (cx) => {
       this.refTimer = false;
@@ -382,7 +413,7 @@ export class History {
   }
 
   statusSoon(cx) {
-    if (this.statusTimer) return;
+    if (this.host.isSuspended?.() || this.statusTimer) return;
     this.statusTimer = true;
     cx.timer.after(Math.max(0, 1500 - (Date.now() - (this.lastStatus ?? 0))), (cx) => {
       this.statusTimer = false; this.lastStatus = Date.now(); this.refresh(cx, false);
@@ -1542,10 +1573,14 @@ export class History {
 
   // Called on every render of the host, also while another tab shows: shared changes reach the reader.
   sync(cx) {
+    if (this.host.isSuspended?.()) { this.suspend(); return; }
+    this.startTimers(cx);
     if (!this.host.isModal && this.resumeDue && appWindow()?.visible !== false) {
       this.resumeDue = false;
-      if (!this.watching) this.refresh(cx, true);
-      this.warm(cx);
+      if (!this.host.companion) {
+        if (!this.watching) this.refresh(cx, true);
+        this.warm(cx);
+      }
     }
     if (this.key() !== this.context) this.refresh(cx);
     const changed = shared("git-client.changed");

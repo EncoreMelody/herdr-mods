@@ -4,6 +4,8 @@
 //
 // Roles (props.part):
 //   "status"   the status bar item ("ModsCore"). It keeps the core loaded, puts the API on globalThis and runs the queue.
+//   "service"  the worktree queue only, with no view, for the companion window of PowerDock. The issue actions, the
+//              reminders and the helper stay with the status copy of the main window.
 //   "trust"    the dialog that asks before the commands of a repository's .herdr/worktree.json run.
 //   "reminder" the dialog for setting, editing, snoozing, or completing an agent reminder.
 //   (none)     the dialog (mod.open:powermods-core): the setup commands of the Settings.
@@ -51,7 +53,7 @@ export default class PowerModsCore extends View {
   init(given, cx) {
     // Read props once: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
-    this.part = ["status", "trust", "reminder", "agents"].includes(this.props.part) ? this.props.part : "dialog";
+    this.part = ["status", "service", "trust", "reminder", "agents"].includes(this.props.part) ? this.props.part : "dialog";
     register();
     this.handle = cx.focus_handle();
 
@@ -88,6 +90,12 @@ export default class PowerModsCore extends View {
       });
       return;
     }
+    if (this.part === "service") {
+      this.copy = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      pump(cx, this.copy);
+      cx.timer.every(500, (cx) => pump(cx, this.copy));
+      return;
+    }
     if (this.part === "reminder") {
       initReminderDialog(this, cx);
       return;
@@ -112,6 +120,7 @@ export default class PowerModsCore extends View {
   /** A trust dialog closed without an answer (Esc, a click beside it): the commands do not run. */
   async close(cx) {
     if (this.part === "trust" && this.job && this.job.trust === undefined) this.job.trust = false;
+    if (this.part === "service") leave(this.copy);
     if (this.part === "status") {
       leave(this.copy);
       await releaseDaemon(this.copy, cx);
@@ -135,6 +144,7 @@ export default class PowerModsCore extends View {
   render() {
     const t = theme();
     if (this.part === "status") return this.statusView(t);
+    if (this.part === "service") return div();
     if (this.part === "trust") return this.trustView(t);
     if (this.part === "reminder") return renderReminderDialog(this, t);
     if (this.part === "agents") return renderAgentsDialog(this, t);
