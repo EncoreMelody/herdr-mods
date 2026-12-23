@@ -1,6 +1,6 @@
 {
   "app": "tab-namer-app",
-  "description": "F2 and the pencil of the agent cards rename the tab of an agent. A button asks a small AI model for a short name from the agent's session.",
+  "description": "F2, tab double-click or right-click in tabs-dock, and the pencil of the agent cards rename any tab (local or remote). A button asks a small AI model for a short name from the session or terminal screen.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/tab-namer-app",
   "settings": [
     {

@@ -5,7 +5,7 @@
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, shared, closeOverlay } from "herdr";
-import { hasFraction, levelColor, percent, statusColor } from "./feed.js";
+import { elapsedFraction, hasFraction, levelColor, percent, statusColor } from "./feed.js";
 import { countdown, duration, fill } from "./text.js";
 
 const ICON = "mods/tokenhound/gauge.svg";
@@ -90,7 +90,7 @@ function letterBadge(t, p, size) {
   const font = Math.max(7, Math.round(size * (text.length > 1 ? 0.36 : 0.46)));
   return div().size(size).flex_none().flex().items_center().justify_center().rounded(size / 2)
     .bg(tint(color)).border_1().border_color(color).text_color(color)
-    .text_size(font).font_semibold()
+    .text_size(font).font_medium()
     .child(text);
 }
 
@@ -100,11 +100,14 @@ const valueColor = (t, p, f) => statusColor(t, p.status) ?? (hasFraction(f) ? le
 const busyDot = (size) => div().size(size).flex_none().rounded(size / 2).bg(BUSY)
   .loop("opacity", { from: 0.35, to: 1, period: 1200 });
 
-function bar(t, fraction, height = 5) {
+function bar(t, fraction, height, elapsed) {
   const f = Math.min(1, Math.max(0, fraction));
   const color = levelColor(t, fraction);
-  return div().w_full().h(height).flex_none().rounded(height / 2).bg(tint(t.foreground, "14")).overflow_hidden()
-    .when(f > 0, (e) => e.child(div().h_full().w(`${(f * 100).toFixed(1)}%`).min_w(height).rounded(height / 2).bg(color)));
+  return div().relative().w_full().h(height).flex_none().rounded(height / 2).bg(tint(t.foreground, "14")).overflow_hidden()
+    .when(f > 0, (e) => e.child(div().h_full().w(`${(f * 100).toFixed(1)}%`).min_w(height).rounded(height / 2).bg(color)))
+    .when(elapsed != null, (e) => e.child(h_flex().absolute().top(0).left(0).h_full()
+      .w((elapsed * 100).toFixed(2) + "%").min_w(2)
+      .child(div().flex_1()).child(div().flex_none().w(2).h_full().bg(t.foreground))));
 }
 
 function statePill(t, m) {
@@ -131,8 +134,8 @@ function row(t, m, r) {
         .child(div().flex_initial().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(r.label ?? ""))
         .when(Boolean(r.scopeText), (e) => e.child(div().flex_shrink_1().min_w(0).truncate().px(6).py(1).rounded(4)
           .bg(t.raised).text_size(10).text_color(t.muted).child(r.scopeText))))
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(color).child(primaryText(m, r))))
-    .when(hasFraction(r.usedFraction), (e) => e.child(bar(t, r.usedFraction, 5)))
+      .child(div().flex_none().text_size(11.5).font_medium().text_color(color).child(primaryText(m, r))))
+    .when(hasFraction(r.usedFraction), (e) => e.child(bar(t, r.usedFraction, 5, elapsedFraction(r, m.now))))
     .when(Boolean(r.secondaryText || reset), (e) => e.child(h_flex().gap(8).w_full().text_size(10.5).text_color(t.dim)
       .child(div().flex_1().min_w(0).truncate().child(r.secondaryText ?? ""))
       .child(div().flex_none().child(reset))))
@@ -151,7 +154,7 @@ function card(t, m, p) {
       .when(rows.length > 0, (e) => e.border_b(1).border_color(tint(t.border, "99")))
       .child(badge(t, m, p, 26))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(13).font_semibold().text_color(t.foreground).child(p.displayName ?? p.providerId))
+        .child(div().truncate().text_size(13).font_medium().text_color(t.foreground).child(p.displayName ?? p.providerId))
         .when(Boolean(note), (e) => e.child(div().truncate().text_size(10.5).text_color(noteColor).child(note))))
       .when(active, (e) => e.child(h_flex().h(20).px(7).gap(5).flex_none().items_center().rounded(10)
         .bg(tint(BUSY, "1f")).text_size(10.5).font_medium().text_color(BUSY)
@@ -165,7 +168,7 @@ function message(t, m) {
   return v_flex().w_full().p(20).gap(8).items_center()
     .child(div().size(40).rounded(12).flex().items_center().justify_center().bg(tint(stateColor(t, m.state), "1a"))
       .child(svg(ICON).size(20).text_color(stateColor(t, m.state))))
-    .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(m.str[m.state] ?? m.state))
+    .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.str[m.state] ?? m.state))
     .child(div().max_w(320).text_center().text_size(11.5).text_color(t.dim).child(stateHint(m)));
 }
 
@@ -175,7 +178,7 @@ function header(t, m) {
   return h_flex().w_full().flex_none().px(14).py(11).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .child(div().size(26).flex_none().rounded(7).flex().items_center().justify_center().bg(tint(t.accent, "20"))
       .child(svg(ICON).size(15).flex_none().text_color(t.accent)))
-    .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(m.str.title))
+    .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.str.title))
     .child(statePill(t, m))
     .child(div().flex_1())
     .when(Boolean(age), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(age)))
@@ -315,13 +318,14 @@ export function sectionView(t, m, width, onClick) {
   const value = (p) => div().flex_none().text_size(11).text_color(valueColor(t, p, p.sessionUsedFraction))
     .child(hasFraction(p.sessionUsedFraction) ? percent(p.sessionUsedFraction) : "–");
   const line = (p) => {
+    const session = p.sessionRowKey ? p.rows?.find((r) => r.key === p.sessionRowKey) : null;
     const hovered = ui.hover === p.providerId && !narrow;
     return h_flex().id(`th-line-${p.providerId}`).w_full().gap(8).items_center()
       .on_hover((h, cx) => ui.setHover(h ? p.providerId : ui.hover === p.providerId ? null : ui.hover, cx))
       .child(badge(t, m, p, narrow ? 18 : 16))
       .when(!narrow, (e) => e.child(v_flex().flex_1().min_w(0).gap(3)
         .child(div().truncate().text_size(12).text_color(t.foreground).child(p.displayName ?? p.providerId))
-        .when(hasFraction(p.sessionUsedFraction), (el) => el.child(bar(t, p.sessionUsedFraction, 3)))))
+        .when(hasFraction(p.sessionUsedFraction), (el) => el.child(bar(t, p.sessionUsedFraction, 3, elapsedFraction(session, m.now))))))
       .when(p.isBusy === true, (e) => e.child(busyDot(6)))
       .when(hovered, (e) => e.child(iconButton(t, `th-hide-${p.providerId}`, "eye-off", m.str.hideProvider, () => ui.hide(p.providerId), 18)))
       .when(!hovered, (e) => e.child(value(p)));

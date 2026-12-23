@@ -9,7 +9,8 @@ import { exec, readTextFile, shared, setShared } from "herdr";
 import { pref, setPref } from "./links.js";
 
 export const MODES = {
-  issue: [["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
+  // "sdd" is first, so it is the default. The dialog shows it only for a Jira issue.
+  issue: [["sdd", "SDD flow"], ["work", "Work on it"], ["plan", "Plan first"], ["investigate", "Investigate only"]],
   pr: [["review", "Review"], ["comments", "Address review comments"], ["checks", "Fix failing checks"]],
   stack: [["stack-review", "Review stack"], ["stack-fix", "Fix stack to merge"]],
 };
@@ -45,6 +46,7 @@ export const placeholdersOf = (mode) => {
 };
 // One line on what each mode does, for the dialog.
 export const ABOUT = {
+  sdd: "Start the SDD flow for this Jira issue: /sdd-triar in auto mode.",
   work: "Implement it, test it, commit on the branch.",
   plan: "Read the code and write a plan, then wait for your go.",
   investigate: "Find the cause and report it; change nothing.",
@@ -71,6 +73,7 @@ Other fields of the issue:
 """`;
 
 export const DEFAULTS = {
+  sdd: `/sdd-triar --jira {key} --modo auto`,
   work: `Work on ${ISSUE_HEAD}
 
 Make the change on this branch with focused commits that mention {key}. Run the tests that cover it. Do not write to {tracker}.

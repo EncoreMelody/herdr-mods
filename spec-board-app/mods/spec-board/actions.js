@@ -3,7 +3,7 @@
 
 import { spaces, panes, agents, run, shared, knownAgents, hc } from "herdr";
 import { git, powershell, psQuote, native, join, norm, inside, isWin, homeDir, machine, readText, run as runOn } from "./data.js";
-import { agentStart } from "./core.js";
+import { agentStart, globalAgentArgs } from "./core.js";
 
 // The preferences (mods-hub Settings tab, kit.json). Read on every use.
 export const KEY = {
@@ -61,7 +61,8 @@ export async function agentArgv() {
   const key = agentKey();
   const list = await knownAgents(machine() ? { on: machine() } : undefined).catch(() => []);
   const a = list.find((x) => x.key === key) ?? list.find((x) => x.name?.toLowerCase() === key.toLowerCase());
-  return a?.run?.length ? a.run : [key];
+  const base = a?.run?.length ? a.run : [key];
+  return [...base, ...globalAgentArgs(a?.key ?? key)];
 }
 
 /** True when space `s` is on the machine of the board. */
@@ -154,11 +155,11 @@ export async function isTracked(spec) {
 export async function copySpec(spec, to) {
   const dest = join(to, "tasks", spec.dir);
   if (isWin()) {
-    await powershell(`$d=${psQuote(native(dest))}; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null; `
-      + `Copy-Item -LiteralPath ${psQuote(native(spec.path))} -Destination $d -Recurse -Force`);
+    await powershell(`$d=${psQuote(native(dest))}; New-Item -ItemType Directory -Force -Path $d | Out-Null; `
+      + `Get-ChildItem -LiteralPath ${psQuote(native(spec.path))} -Force | Copy-Item -Destination $d -Recurse -Force -ErrorAction Stop`);
     return dest;
   }
-  const r = await runOn("sh", ["-c", 'mkdir -p "$(dirname "$2")" && cp -R "$1" "$2"', "sh", spec.path, dest]);
+  const r = await runOn("sh", ["-c", 'mkdir -p "$2" && cp -R "$1/." "$2/"', "sh", spec.path, dest]);
   if (r.code !== 0) throw new Error((r.stderr || `exit ${r.code}`).trim());
   return dest;
 }

@@ -65,7 +65,7 @@ export function segmented(t, id, options, value, onPick) {
       const on = o.value === value;
       return h_flex().id(`${id}-${i}`).h(25).px(10).items_center().rounded(6).cursor_pointer().text_size(12)
         .bg(on ? t.raised : t.background).text_color(on ? t.foreground : t.muted)
-        .when(on, (el) => el.font_semibold().border_1().border_color(t.input))
+        .when(on, (el) => el.font_medium().border_1().border_color(t.input))
         .hover((st) => st.text_color(t.foreground))
         .when(Boolean(o.tip), (el) => el.tooltip(o.tip))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -81,7 +81,7 @@ export function keycapGroup(t, { id, chord, platform, recording = false, onEdit,
       .bg(tint(t.accent, "20")).border_1().border_color(t.accent)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(svg(icon("record")).size(12).flex_none().text_color(t.accent))
-      .child(div().text_size(11.5).font_semibold().text_color(t.accent).child("Press keys…"))
+      .child(div().text_size(11.5).font_medium().text_color(t.accent).child("Press keys…"))
       .child(div().id(`${id}-cancel`).h(18).px(5).flex().items_center().rounded(4).cursor_pointer()
         .text_size(10.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); onCancel?.(cx); })
@@ -101,7 +101,7 @@ export function keycapGroup(t, { id, chord, platform, recording = false, onEdit,
         ? div().px(2).text_size(10).text_color(t.dim).child("→")
         : div().h(19).px(5).flex().items_center().justify_center().rounded(4)
           .bg(t.raised).border_1().border_b(2).border_color(t.input)
-          .font_family(mono()).text_size(10.8).font_semibold().text_color(t.foreground)
+          .font_family(mono()).text_size(10.8).font_medium().text_color(t.foreground)
           .child(tok)
     )));
 
@@ -125,7 +125,7 @@ export function staticKeycaps(t, chord, platform) {
         ? div().px(1).text_size(10).text_color(t.dim).child("→")
         : div().h(20).px(6).flex().items_center().justify_center().rounded(4)
           .bg(t.raised).border_1().border_b(2).border_color(t.input)
-          .font_family(mono()).text_size(11).font_semibold().text_color(t.foreground)
+          .font_family(mono()).text_size(11).font_medium().text_color(t.foreground)
           .child(tok)
     )));
 }

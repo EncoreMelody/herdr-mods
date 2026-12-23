@@ -100,7 +100,7 @@ export class SubmoduleBranchDialog {
       .border_color(primary && enabled ? t.solid : t.input)
       .bg(primary && enabled ? t.solid : t.raised)
       .text_color(primary && enabled ? t.solid_foreground : enabled ? t.foreground : t.dim)
-      .text_size(12.5).font_medium()
+      .text_size(12.5)
       .when(enabled, (e) => e.cursor_pointer().hover((st) => st.opacity(0.88)).on_click(action))
       .child(text);
 
@@ -124,7 +124,7 @@ export class SubmoduleBranchDialog {
         cx.stop_propagation();
       })
       .child(h_flex().flex_none().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("Switch submodule branch"))
+        .child(div().flex_1().text_size(15).font_bold().child("Switch submodule branch"))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().flex_none().pt(4).truncate().text_size(11.5).text_color(t.muted).child(subtitle))
       .child(h_flex().flex_none().pt(12).gap(6).items_center()
@@ -158,7 +158,7 @@ export class SubmoduleBranchDialog {
               .flex().items_center().justify_center()
               .when(on, (e) => e.child(div().size(6).rounded(3).bg(t.accent))))
             .child(svg(icon(isLocal ? "branch" : "cloud")).size(12).flex_none().text_color(isCurrent ? t.accent : t.muted))
-            .child(div().flex_1().min_w(0).truncate().text_size(12.2).when(isCurrent, (e) => e.font_semibold()).child(b))
+            .child(div().flex_1().min_w(0).truncate().text_size(12.2).when(isCurrent, (e) => e.font_bold()).child(b))
             .when(isCurrent, (e) => e.child(pill("current", t.accent, t.accent + "22")))
             .when(isLocal && !isCurrent, (e) => e.child(pill("local", t.muted)))
             .when(isRemote, (e) => e.child(pill(d?.remote ?? "remote", t.dim)));
@@ -172,7 +172,7 @@ export class SubmoduleBranchDialog {
       .when(Boolean(this.error), (el) => el.child(v_flex().id("gsb-error").w_full().min_w(0).mt(10).p(8).gap(3).rounded(8)
         .bg(t.ansi1 + "14").border_1().border_color(t.ansi1 + "44")
         .child(div().w_full().min_w(0).text_size(11.5).text_color(t.ansi1).child(this.error.summary))
-        .when(Boolean(this.error.detail), (box) => box.child(div().id("gsb-error-more").pt(2).text_size(11).font_medium().text_color(t.accent).cursor_pointer()
+        .when(Boolean(this.error.detail), (box) => box.child(div().id("gsb-error-more").pt(2).text_size(11).text_color(t.accent).cursor_pointer()
           .hover((s) => s.opacity(0.85)).on_click(() => openErrorDialog(this.error, this.ctx)).child("Full output…")))))
       .child(div().flex_1())
       .child(h_flex().flex_none().pt(12).gap(8).justify_end()

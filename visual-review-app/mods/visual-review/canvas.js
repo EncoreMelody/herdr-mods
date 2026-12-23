@@ -184,7 +184,7 @@ function renderContainer(c, { zoom, panX, panY, t, onToggle }) {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => onToggle(c.id, cx))
         .child(svg(`${ICONS}/${collapsed ? "chevron-right" : "chevron-down"}.svg`).size(Math.max(10, Math.round(12 * zoom))).text_color(t.muted).flex_none())
-        .child(div().flex_1().min_w(0).truncate().text_size(fs).font_semibold().text_color(t.foreground).child(meta.label || c.id))
+        .child(div().flex_1().min_w(0).truncate().text_size(fs).font_medium().text_color(t.foreground).child(meta.label || c.id))
         .when(countParts.length > 0 && zoom >= 0.45, (el) =>
           el.child(div().flex_none().text_size(Math.max(9, fs - 1)).text_color(t.muted).child(countParts.join(" ")))),
     );
@@ -222,14 +222,14 @@ function renderOverviewNode(n, { zoom, panX, panY, selectedId, t, onOpenContaine
     .child(
       h_flex().gap(6).items_center().min_w(0)
         .child(svg(`${ICONS}/folder.svg`).size(Math.max(11, Math.round(13 * zoom))).text_color(t.accent).flex_none())
-        .child(div().flex_1().min_w(0).truncate().text_size(fs).font_semibold().text_color(t.foreground).child(meta.label || n.id)),
+        .child(div().flex_1().min_w(0).truncate().text_size(fs).font_medium().text_color(t.foreground).child(meta.label || n.id)),
     )
     .child(
       h_flex().gap(8).items_center().text_size(Math.max(9, fs - 2))
         .child(div().text_color(t.muted).child(`${meta.total || 0} item${meta.total === 1 ? "" : "s"}`))
-        .when(counts.added > 0, (el) => el.child(div().text_color(t.ansi2).font_semibold().child(`+${counts.added}`)))
-        .when(counts.modified > 0, (el) => el.child(div().text_color(t.ansi4).font_semibold().child(`~${counts.modified}`)))
-        .when(counts.deleted > 0, (el) => el.child(div().text_color(t.ansi1).font_semibold().child(`−${counts.deleted}`))),
+        .when(counts.added > 0, (el) => el.child(div().text_color(t.ansi2).font_medium().child(`+${counts.added}`)))
+        .when(counts.modified > 0, (el) => el.child(div().text_color(t.ansi4).font_medium().child(`~${counts.modified}`)))
+        .when(counts.deleted > 0, (el) => el.child(div().text_color(t.ansi1).font_medium().child(`−${counts.deleted}`))),
     );
 }
 
@@ -281,7 +281,7 @@ function renderCardNode(n, { zoom, panX, panY, selectedId, focusKey, queueCount 
   // Header row: badge + name + queue chip + kind/delta + Focus button (tier 2)
   const head = h_flex().w_full().gap(5).items_center().min_w(0)
     .child(badgeEl(state, t, Math.max(8, Math.round(10 * zoom))))
-    .child(div().flex_1().min_w(0).truncate().text_size(titleFs).font_semibold().text_color(isContext ? t.muted : t.foreground).child(isTable ? data.id : data.name))
+    .child(div().flex_1().min_w(0).truncate().text_size(titleFs).font_medium().text_color(isContext ? t.muted : t.foreground).child(isTable ? data.id : data.name))
     .when(queueCount > 0, (el) =>
       el.child(
         div().flex_none().px(5).h(Math.max(14, Math.round(16 * zoom))).rounded(8).bg(t.accent).text_color(t.accent_foreground)
@@ -345,10 +345,10 @@ function renderCardNode(n, { zoom, panX, panY, selectedId, focusKey, queueCount 
       // Size & quality metrics row
       const mRow = h_flex().gap(7).items_center().text_size(subFs).overflow_hidden();
       if (data.lines != null) mRow.child(div().text_color(t.muted).child(`${data.lines}L`));
-      if (data.added != null && state !== "deleted") mRow.child(div().text_color(t.ansi2).font_semibold().child(`+${data.added}`));
-      if (data.removed != null && state !== "added") mRow.child(div().text_color(t.ansi1).font_semibold().child(`−${data.removed}`));
+      if (data.added != null && state !== "deleted") mRow.child(div().text_color(t.ansi2).font_medium().child(`+${data.added}`));
+      if (data.removed != null && state !== "added") mRow.child(div().text_color(t.ansi1).font_medium().child(`−${data.removed}`));
       if (data.methods != null && data.methods > 0) mRow.child(div().text_color(t.muted).child(`${data.methods}m`));
-      if (data.cohesion) mRow.child(div().text_color(t.accent).font_semibold().child(`C${data.cohesion.score}`));
+      if (data.cohesion) mRow.child(div().text_color(t.accent).font_medium().child(`C${data.cohesion.score}`));
       if (data.ce > 0 || data.ca > 0) mRow.child(div().text_color(t.dim).child(`Ce ${data.ce} · Ca ${data.ca}`));
       body.child(mRow);
 
@@ -531,7 +531,7 @@ export function renderListView({ model, state, selectedId, t, onSelectNode, onJu
     section.child(
       h_flex().gap(6).items_center().pb(4).border_b(1).border_color(t.border)
         .child(svg(`${ICONS}/folder.svg`).size(13).text_color(t.accent))
-        .child(div().text_size(12).font_semibold().text_color(t.foreground).child(groupName))
+        .child(div().text_size(12).font_medium().text_color(t.foreground).child(groupName))
         .child(div().text_size(11).text_color(t.dim).child(`(${items.length})`)),
     );
 
@@ -558,7 +558,7 @@ export function renderListView({ model, state, selectedId, t, onSelectNode, onJu
             .child(
               h_flex().gap(8).items_center()
                 .child(badgeEl(d.state, t, 10))
-                .child(div().text_size(13).font_semibold().text_color(t.foreground).child(isTable ? d.id : d.name))
+                .child(div().text_size(13).font_medium().text_color(t.foreground).child(isTable ? d.id : d.name))
                 .child(div().text_size(11).text_color(t.dim).child(isTable ? "table" : d.kind))
                 .when(!isTable && d.added != null, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${d.added}`)))
                 .when(!isTable && d.removed != null && d.removed > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${d.removed}`)))

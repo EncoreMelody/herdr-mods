@@ -6,14 +6,17 @@ A Herdr app mod that opens a repository from the keyboard. Press `Ctrl+P`, type 
 
 - **Fuzzy search.** `hm` finds `herdr-mods`. The matched letters are highlighted. Words separated by a space can match the name or the folder.
 - **Favorites.** A star (or `Ctrl+S`) puts a repository in the **Favorites** section at the top. Favorites also rank higher in the search.
+- **Open in Git.** The Git icon on a row or in the header of the choices, `Ctrl+G`, or **Git** at the end of the choices opens the repository in the [Git](../git-client-app) mod, in a dialog. It makes no space and no terminal. It works for a repository on another machine too. The option shows only when the `git-client` mod is installed and on.
 - **Recent.** The 5 repositories that you opened last come next.
+- **Home folder.** Click **Home** under **No repository** to choose a terminal or agent in your home folder. Press `Ctrl+Shift+Enter` to open a terminal in a new space at home. Press `Ctrl+Alt+H` to choose a terminal or agent with **New space** selected. Both shortcuts use the machine selected with `Ctrl+M`. **All** follows the active space's machine, or this computer if no space is active.
 - **Open space indicator.** A pill on the row names the space that works in the repository, in the color of that space. A spinner shows that an agent works there; a red dot shows that an agent needs you.
 - **Reuse open space.** A switch in the header (`Ctrl+E`). When it is on and the repository has an open space, the choice opens there: in a **new tab**, in a **split to the right**, or the launcher **goes to the space** (a terminal choice only; an agent gets a new tab). When it is off, or the repository has no open space, the choice opens in a new space.
-- **No repository.** The **No repository** section at the top of the list has **Terminal** and **New space**, like Herdr's own New menu. `Ctrl+Enter` opens a shell at once: **Terminal** adds a tab to the shown space, **New space** makes a new space. `Enter` shows the choices (a terminal or an agent) with the **Space** row, so you can pick an other open space. The search finds these rows too (`term`, `space`).
+- **No repository.** The **No repository** section at the top of the list has **Terminal**, **New space** and **Home**. `Ctrl+Enter` opens a shell at once: **Terminal** adds a tab to the shown space, **New space** makes a new space. `Enter` shows the choices (a terminal or an agent) with the **Space** row, so you can pick an other open space. The search finds these rows too (`term`, `space`).
 - **Pick the space.** The **Space** row of the choices shows **New space** and every open space of the repository's machine (the spaces that work in the repository come first). Click one, or press `Tab` (`Shift+Tab` goes back), to open the choice there. The default is the space that **Reuse open space** picks. **Go to space** works only in a space of the repository; in an other space, the choice opens in a new tab.
 - **Accounts.** The launcher finds `~/.claude`, `~/.claude-*`, `~/.codex` and `~/.codex-*` and shows the e-mail of each account. You can add other account folders in the settings.
 - **Agent arguments.** Extra arguments per agent, for example `--dangerously-skip-permissions` for Claude Code or `--yolo` for Codex.
 - **Cached list.** The launcher reads the root folders only when you add or remove one, or click Refresh (`Ctrl+R`). It never reads the disk when the popup opens.
+- **Pinned folders.** Pin folders without a `.git` entry (such as a bare-repository dotfiles home `~`) with a custom name in Settings; they support search, favorites, recent history and space reuse just like Git repositories.
 - **Cached agents.** The launcher keeps the list of installed agents in shared state, so the popup opens without starting a shell. After you install or remove an agent, click **Refresh agents** in the settings.
 - **Shortcut.** Change it in the settings: click **Change** and press the new keys. The launcher writes it to `keys.json`.
 - **Other machines.** Add a folder of a machine of `hc machine ls` in the settings: pick the machine and type the path (`~/code` or `C:\Projects`). Its repositories show in an **On <machine>** section, and a repository opens in a space on that machine, with the agents installed there. The machine can run Windows, macOS or Linux.
@@ -88,6 +91,7 @@ It needs the `repo-launcher` mod (it uses its icon and opens it).
 | List | `Enter` | Show the choices for the repository |
 | List | `Ctrl+Enter` | Open a terminal in the repository at once (on a **No repository** row: in the shown space or in a new space) |
 | List | `Ctrl+S` | Add or remove the favorite |
+| List, choices | `Ctrl+G` | Open the repository in the Git mod (when it is installed and on) |
 | List | `Ctrl+E` | Turn "Reuse open space" on or off |
 | List | `Ctrl+R` | Read the root folders again |
 | List | `Ctrl+M` | Cycle through machines for repositories and new spaces |
@@ -102,6 +106,7 @@ It needs the `repo-launcher` mod (it uses its icon and opens it).
 - **Files that it reads.** The list of your home folder (to find the account folders), `.claude.json` of each Claude Code account and `auth.json` of each Codex account (only to show the e-mail). It reads no token for any other use.
 - **Status bar item.** `repo-launcher-status` only reads `keys()` and runs `mod.open`.
 - **GitHub button.** The launcher checks if `mods/github-clone/mod.json` exists, and the button runs `mod.open` for that mod.
+- **Git option.** The launcher checks if `mods/git-client/mod.json` exists, and the option opens that mod in a dialog with the folder and the machine of the repository.
 - **Files that it writes.** Its settings and the repository cache go in the shared state of the app (`shared.json`, keys `repo-launcher.settings` and `repo-launcher.cache`). **Change** in the shortcut settings rewrites the `global` section of `keys.json`.
 - **A second account.** Herdr has no field for environment variables when it starts a program. For an account that is not the default one, the launcher starts the agent through a wrapper: `env CLAUDE_CONFIG_DIR=<folder> claude …` on macOS and Linux, and `pwsh -NoProfile -Command "$env:CLAUDE_CONFIG_DIR='<folder>'; & 'claude' …"` on Windows. Codex uses `CODEX_HOME`. A shell function or an alias with the agent name does not run in this wrapper; the agent program does.
 - **Search depth.** 3 folder levels under each root folder. The search does not go into a repository that it found, or into `node_modules`, `bin`, `obj`, `dist`, `build`, `target`, `vendor` and similar folders. At most 2000 repositories per root folder.

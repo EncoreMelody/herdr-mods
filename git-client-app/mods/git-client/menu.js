@@ -4,7 +4,8 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, notify, theme, run, shared } from "herdr";
 import { menuFor } from "./git.js";
-import { perform, openDialog, showTab, showFile, showSubmodule, openWorktree, showCompare, showBranchFilter } from "./act.js";
+import { perform, openDialog, showTab, showFile, showSubmodule, openWorktree, showWorktree, openMergeTool, applyStashFiles, showStashFiles, showCompare, showBranchFilter } from "./act.js";
+import { openPrPageOverlay } from "./prs.js";
 
 // A glyph of this mod, or another mod's icon by its path.
 export const icon = (name) => (name.includes("/") ? name : `mods/git-client/icons/${name}.svg`);
@@ -40,6 +41,20 @@ export class Menu {
     } else if (a.type === "openWorktree") {
       closeOverlay(overlay);
       openWorktree(a.path, ctx.on);
+    } else if (a.type === "stashChooseFiles") {
+      closeOverlay(overlay);
+      showStashFiles(a.hash, ctx.root, ctx.on);
+    } else if (a.type === "stashApplyFiles") {
+      // Runs here, then closes: a closed popup's tasks would be cancelled.
+      this.busy = i;
+      cx.spawn(async (cx) => { await applyStashFiles(a.stash, a.paths, ctx); closeOverlay(overlay); cx.notify(); });
+    } else if (a.type === "mergeTool") {
+      // Runs here, then closes: a closed popup's tasks would be cancelled.
+      this.busy = i;
+      cx.spawn(async (cx) => { await openMergeTool(a.paths, ctx); closeOverlay(overlay); cx.notify(); });
+    } else if (a.type === "showWorktree") {
+      closeOverlay(overlay);
+      showWorktree(a.path, ctx.root, ctx.on);
     } else if (a.type === "openSubmodule") {
       closeOverlay(overlay);
       showSubmodule(ctx.root, a.path, ctx.on);
@@ -55,6 +70,13 @@ export class Menu {
     } else if (a.type === "filterBranch") {
       closeOverlay(overlay);
       showBranchFilter(a.name, ctx?.root ?? null, ctx?.on ?? null);
+    } else if (a.type === "openPrDialog") {
+      closeOverlay(overlay);
+      openPrPageOverlay(a.pr, a.allPrs, a.target, a.login, ctx);
+    } else if (a.type === "filterPrBranch") {
+      closeOverlay(overlay);
+      const ref = ctx?.branches?.includes(a.branch) ? a.branch : (a.remote ? `${a.remote}/${a.branch}` : a.branch);
+      showBranchFilter(ref, ctx?.root ?? null, ctx?.on ?? null);
     } else if (a.type === "visualReview") {
       closeOverlay(overlay);
       run("tab.new", { name: "Visual Review", mod: "visual-review", props: { cwd: ctx.root, on: ctx.on ?? null, selection: a.selection } });
@@ -95,7 +117,7 @@ export class Menu {
         cx.notify();
       })
       .children(this.items.map((it, i) => {
-        const danger = /^(delete|discard|remove|stashDrop|forcePush)/.test(it.action?.type ?? "");
+        const danger = /^(delete|discard|remove|stashDrop|forcePush|prClose)/.test(it.action?.type ?? "");
         return it.separator
           ? div().mx(7).my(4).h(1).flex_none().bg(t.border)
           : h_flex().id(`gm-${i}`).h(30).flex_none().px(8).gap(9).rounded(7).items_center().cursor_pointer()

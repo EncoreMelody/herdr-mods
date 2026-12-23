@@ -27,6 +27,8 @@ const MOD = "tokenhound";
 const KEY_LANG = "herdr-mods.lang"; // the language of the whole kit, set in the mods-hub; absent: props.lang
 const KEY_HIDDEN = "tokenhound.hidden"; // provider ids to leave out, comma separated
 const KEY_METRIC = "tokenhound.statusMetric"; // "session" (default) or "both" (session · week) in the status bar
+const KEY_SHOW_STATUS = "tokenhound.showStatus"; // false: hide the status bar item (the bars hide its block too)
+const statusHidden = () => shared(KEY_SHOW_STATUS) === false;
 const KEY_MINIMIZED = "tokenhound.sectionMinimized"; // true: the sidebar section shows only its head and one strip
 const KEY_SIZE = "tokenhound.sectionSize"; // the height (px) of the section block before it was minimized
 // The height of a minimized section: the head and one strip. The block's "min" (60 in the
@@ -81,24 +83,32 @@ export default class TokenHound extends View {
     this.reload(cx);
     cx.timer.every(REFRESH_MS, (cx) => {
       if (kitOff()) return;
+      if (this.part === "status" && statusHidden()) { this.resumeDue = true; return; }
       if (window()?.visible === false) { this.resumeDue = true; return; }
       this.reload(cx);
     });
     // "tokenhound.open" (a key in keys.json, or herdr-app do) opens the panel as a dialog.
-    // Only the status bar copy listens: a command reaches every shown copy, so more listeners
-    // would open more dialogs.
+    // Only the status bar copy listens when shown: a command reaches every shown copy, so more
+    // listeners would open more dialogs.
     if (this.part === "status") {
       cx.spawn(async () => {
         for (;;) {
-          if ((await nextCommand()) === "open") this.openDialog();
+          if ((await nextCommand()) === "open" && !kitOff() && !statusHidden()) this.openDialog();
         }
       });
     }
     // "tokenhound.minimize" minimizes or expands the sidebar section. Only the section copy listens.
+    // When the status bar item is absent, hidden, or disabled, the section also handles "open".
     if (this.part === "section") {
       cx.spawn(async () => {
         for (;;) {
-          if ((await nextCommand()) === "minimize") setShared(KEY_MINIMIZED, !this.minimized());
+          const cmd = await nextCommand();
+          if (kitOff()) continue;
+          if (cmd === "minimize") setShared(KEY_MINIMIZED, !this.minimized());
+          else if (cmd === "open") {
+            const st = statusNode(layout());
+            if (!st || st.hidden || statusHidden()) this.openDialog();
+          }
         }
       });
     }
@@ -256,6 +266,7 @@ export default class TokenHound extends View {
 
   render(cx) {
     if (kitOff()) return offView();
+    if (this.part === "status" && statusHidden()) return div();
     if (this.resumeDue && window()?.visible !== false) { this.resumeDue = false; this.reload(cx); }
     const t = theme();
     const m = this.model();

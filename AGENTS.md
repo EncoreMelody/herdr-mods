@@ -175,6 +175,8 @@ Rules:
 - Do not run a bare `find` with `exec`: on Windows it is `find.exe`, which waits for input and hangs. In `herdr-app check`, `window()` does not say `windows`, so a Unix-only branch runs there too. Use `sh -c 'find "$1" …' name dir`.
 - `fs.readdir` reads only inside the home folder. `readTextFile` reads any path. Search other drives with `exec`.
 - `herdr-app check` does not draw deferred rows or later async states. Test in the app and look with `herdr-app shot`.
+- `writeTextFile` writes through an NTFS junction and in the main app folder from the companion window of PowerDock. `fs.mkdir`, `fs.writeFile` and `fs.unlink` do not ("outside every granted write root").
+- `run("space.select")` and `run("pane.focus")` with an id that the window does not have yet show an error toast. Check `spaces()` and `panes()` first: the spaces of another machine load late.
 - `localStorage` is one store for each copy of a mod (side panel, dialog, each layout). For a value that every copy must show, use `shared()` and `setShared()`: Herdr keeps the value and re-renders every copy.
 - Do not make a column as wide as the longest line with one shared sideways scroll: with long lines the other column goes off screen. Measure the width with `on_size_change` (divide it by `settings().zoom`) and wrap the lines. Test with long lines, not only short ones.
 - A mod pane opened with `herdr-app do pane.split --mod <mod>` has no id in `herdr-app ls` (it lists only terminals), so the shell cannot close it. To test a sidebar mod, prefer its `demo` command in a block, or tell the person to close the pane with the X of its header.

@@ -2,11 +2,20 @@
 // hunks, and the commit box (amend, commit all, push after, AI message).
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, h_resizable, resizable_panel } from "gpui-base";
-import { exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
+import { mkdir, readdir } from "fs/promises";
+import { draftsDir, formatRecoveryBanner } from "./panel-bridge.js";
+import { draftKey, invalidateQuotaCache, readDraft } from "./draft-store.js";
+import { createDraftWriter } from "./draft-writer.js";
+import { recordDiagnostic } from "./diagnostics.js";
+import { appHome, shared, writeTextFile, exec, readTextFile, theme, notify, openOverlay, setShared } from "herdr";
 import { READ, PATCH, parsePatch, hunkPatch, patchRows, newFileRows, menuFor, menuHeight, opPathArgs, opOf, OP_FILES, gitError, isImagePath, isSvgPath, parseUnmerged } from "./git.js";
-import { perform, openDialog, openErrorDialog, atEvent } from "./act.js";
+import { perform, openDialog, openErrorDialog, atEvent, openMergeTool } from "./act.js";
 import { describeError } from "./errors.js";
 import { icon } from "./menu.js";
+import { dialogSize } from "./ui.js";
+import { fileToolbar, fileEntries, statusIcon, TreeState } from "./filelist.js";
+import { FileFilter } from "./filefilter.js";
+import { sectionTitle, segment } from "./ui.js";
 import { DiffView, VIEW_KEY, WS_KEY, currentView, ignoreWhitespace } from "./diffview.js";
 import { ImageDiffView, sweepStagedImages } from "./imageview.js";
 import { generateMessage } from "./ai.js";
@@ -29,6 +38,35 @@ function parseNumstat(text) {
   return out;
 }
 
+function commitDraftSession({ storeIo, dir, onStatus }) {
+  let schedule;
+  const writer = createDraftWriter({ storeIo, dir, onStatus, scheduleFn: (ms, fn) => schedule?.(ms, fn) });
+  const recordFor = (worktree, machine = null) => ({ panelId: "changes", worktree, machine, targetRel: "commit-message" });
+  const keyFor = (worktree, machine) => draftKey(recordFor(worktree, machine));
+  return {
+    capture(snapshot, scheduleFn) {
+      schedule = scheduleFn;
+      const { worktree, machine, head, text, amend, all } = snapshot;
+      try { writer.schedule({ ...recordFor(worktree, machine), head, payload: { text, amend, all } }); }
+      finally { schedule = null; }
+    },
+    async lookup(worktree, machine) {
+      const key = keyFor(worktree, machine);
+      const result = await writer.flushNow(key);
+      return result.ok ? readDraft(storeIo, dir, key) : result;
+    },
+    async flush(worktree, handoff = false, machine = null) {
+      if (handoff) invalidateQuotaCache(dir);
+      if (worktree) return writer.flushNow(keyFor(worktree, machine));
+      const results = Object.values(await writer.flushNow());
+      return results.find(r => !r.ok) || { ok: true, revision: Math.max(0, ...results.map(r => r.revision || 0)) };
+    },
+    latestRevision: (worktree, machine) => writer.latestRevision(keyFor(worktree, machine)),
+    clearMatching: (worktree, revision, machine) => writer.clearMatching(keyFor(worktree, machine), revision),
+    dispose: writer.dispose,
+  };
+}
+
 export class Changes {
   constructor(host) { this.host = host; }
 
@@ -40,15 +78,29 @@ export class Changes {
     this.diff = new DiffView(`gc-diff-${Math.random().toString(36).slice(2)}`);
     this.image = new ImageDiffView(`gc-img-${Math.random().toString(36).slice(2)}`);
     this.listScroll = ScrollHandle.new();
+    this.fileFilter = new FileFilter("gc-ff");
+    // A file that the filter hides is not selected any more: the buttons act on what shows.
+    this.fileFilter.init(() => { this.picked = pruneSelection(this.picked, this.listsBySide()); });
     this.imageAsText = false;
     cx.spawn(async () => { await sweepStagedImages(); });
     this.amend = false; this.all = false; this.push = false; this.hover = null;
     this.message = "";
+    this.editSeq = 0;
+    this.dismissedRecovery = new Set();
+    this.draftDir = draftsDir(appHome(), shared);
+    this.drafts = commitDraftSession({ dir: this.draftDir, storeIo: { readTextFile, writeTextFile, mkdir, readdir },
+      onStatus: status => {
+        if (status.key === this.currentDraftKey) this.draftStatus = status;
+        if (!status.ok) this.logDraft("draft-write", status);
+      } });
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
     this.input.set_auto_grow(2, 8);
     this.input.on("change", (_e, cx) => {
+      if (this.suppressDraftCapture || this.input.value() === this.message || this.host.locked()) return;
+      this.autoFilled = false;
       const had = Boolean(this.message.trim());
       this.message = this.input.value();
+      this.captureDraft(cx);
       if (had !== Boolean(this.message.trim())) cx.notify();
     });
     // Ctrl+Enter (Cmd+Enter) commits; a plain Enter is a new line of the message.
@@ -61,16 +113,137 @@ export class Changes {
   conflicts() { return this.files().filter((f) => f.conflict); }
   stagedFiles() { return this.files().filter((f) => f.staged); }
   unstagedFiles() { return this.files().filter((f) => f.unstaged); }
-  listsBySide() { return { conflict: this.conflicts(), staged: this.stagedFiles(), unstaged: this.unstagedFiles() }; }
-
-  // A new folder: nothing of the old one stays.
-  resetFolder() {
-    this.staged = new Map(); this.unstaged = new Map(); this.op = null; this.opSides = null; this.sel = null; this.picked = emptySelection(); this.closed = false;
-    this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null; this.amend = false; this.all = false;
-    this.message = ""; this.input.set_value("");
+  // The lists as they show, with the filter applied. The commit and the banner use the full ones above.
+  listsBySide() {
+    const files = this.fileFilter.apply(this.files());
+    return { conflict: files.filter((f) => f.conflict), staged: files.filter((f) => f.staged), unstaged: files.filter((f) => f.unstaged) };
   }
 
-  dispose() { return this.image?.dispose?.(); }
+  // A new folder: nothing of the old one stays.
+  resetFolder(cx) {
+    const outgoing = this.draftWorktree, machine = this.draftMachine;
+    if (outgoing && this.dirtyDraft) cx.spawn(async () => { await this.drafts.flush(outgoing, false, machine); });
+    this.editSeq++;
+    this.draftWorktree = this.draftMachine = this.draftHead = this.currentDraftKey = null;
+    this.restoredRevision = this.draftStatus = this.recovery = null;
+    this.headChanged = this.draftPending = this.autoFilled = false;
+    this.staged = new Map(); this.unstaged = new Map(); this.op = null; this.opSides = null; this.sel = null; this.picked = emptySelection(); this.closed = false;
+    this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null; this.amend = false; this.all = false;
+    this.fileFilter.reset();
+    this.setMessage("");
+  }
+
+  logDraft(step, status) {
+    const filePath = this.draftDir.slice(0, -6) + "diagnostics.git-client.json";
+    const rawEvent = { step, role: this.host.companion ? "companion" : "primary", panel: "changes",
+      outcome: status.outcome || (status.ok ? "ok" : "error"), code: status.code, draftRevision: status.revision };
+    void recordDiagnostic({ source: "git-client", rawEvent, filePath,
+      io: { readTextFile, writeTextFile: async (file, text) => writeTextFile(file, text, await readTextFile(file)) } });
+  }
+
+  setMessage(value) {
+    this.suppressDraftCapture = true;
+    try { this.message = value; this.input.set_value(value); }
+    finally { this.suppressDraftCapture = false; }
+  }
+
+  captureDraft(cx) {
+    if (!this.draftWorktree || this.recovery || this.autoFilled || this.draftPending) return;
+    this.editSeq++;
+    this.draftStatus = null;
+    this.dirtyDraft = true;
+    this.drafts.capture({ worktree: this.draftWorktree, machine: this.draftMachine, head: this.draftHead, text: this.message,
+      amend: this.amend, all: this.all }, cx && ((ms, fn) => cx.timer.after(ms, tick => {
+        fn();
+        tick.timer.after(100, later => later.notify());
+      })));
+  }
+
+  flushDraft(handoff = false) {
+    return this.drafts.flush(null, handoff);
+  }
+
+  suspend(cx) {
+    this.seq = (this.seq || 0) + 1;
+    this.context = null;
+    if (this.dirtyDraft) cx.spawn(async () => { await this.flushDraft(); });
+  }
+
+  async dispose() {
+    if (this.dirtyDraft) await this.flushDraft();
+    this.drafts.dispose();
+    await this.image?.dispose?.();
+  }
+
+  lookupDraft(cx, worktree) {
+    const context = this.context;
+    this.draftPending = true;
+    cx.spawn(async cx => {
+      const res = await this.drafts.lookup(worktree, this.draftMachine);
+      if (this.context !== context || worktree !== this.draftWorktree) return;
+      this.draftPending = false;
+      if (res.ok && res.record.status === "active") {
+        this.recovery = res.record;
+        this.kept = this.dismissedRecovery.has(res.record.key);
+        this.headChanged = !!res.record.payload.amend && res.record.head !== this.draftHead;
+        if (this.host.isWide()) this.host.openInspector("changes", cx, { notify: false });
+      } else if (!res.ok && res.code !== "NOT_FOUND") {
+        this.draftStatus = res;
+        this.logDraft("draft-read", res);
+      }
+      cx.notify();
+    });
+  }
+
+  recoveryKey(e, cx) {
+    if (!this.recovery || this.kept || !["r", "k", "d"].includes(e.key) ||
+        e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return false;
+    this.recover(e.key, cx);
+    return true;
+  }
+
+  recover(action, cx) {
+    const record = this.recovery;
+    if (!record || this.host.locked()) return;
+    if (action === "k") {
+      this.kept = true;
+      this.dismissedRecovery.add(record.key);
+      this.logDraft("recover", { code: "USER_DECLINED", outcome: "declined", revision: record.revision });
+    } else if (action === "d") {
+      cx.spawn(async cx => {
+        const result = await this.drafts.clearMatching(record.worktree, record.revision, record.machine);
+        if (this.recovery === record && result.cleared) this.recovery = null;
+        if (this.recovery === record && !result.cleared) this.lookupDraft(cx, record.worktree);
+        this.logDraft("draft-clear", result);
+        cx.notify();
+      });
+    } else {
+      this.recovery = null;
+      this.dismissedRecovery.delete(record.key);
+      this.setMessage(record.payload.text);
+      this.amend = !!record.payload.amend;
+      this.all = !!record.payload.all;
+      this.restoredRevision = record.revision;
+      this.logDraft("recover", { ok: true, revision: record.revision });
+      cx.timer.after(40, () => this.input.focus());
+    }
+    cx.notify();
+  }
+
+  recoveryBox(t) {
+    const box = v_flex().p(8).gap(6).text_size(12).text_color(t.foreground);
+    const button = (label, action) => div().id("recover-" + action).rounded(5).px(8).py(4).bg(t.raised)
+      .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_, cx) => {
+        if (action === "show") { this.kept = false; this.host.handle.focus(); cx.notify(); }
+        else this.recover(action, cx);
+      }).child(label);
+    if (this.kept) return box.child(button("Review saved commit message", "show"));
+    return box.child(formatRecoveryBanner({ ...this.recovery, baseHead: this.recovery.head }))
+      .when(this.headChanged, el => el.child("HEAD changed. Review the message before amending."))
+      .child(h_flex().gap(4).flex_wrap().child(button("Restore (R)", "r"))
+        .child(button("Keep for later (K)", "k")).child(button("Discard (D)", "d")));
+  }
+
 
   showingImage() {
     return Boolean(this.sel && isImagePath(this.sel.path) && !(isSvgPath(this.sel.path) && this.imageAsText));
@@ -79,10 +252,20 @@ export class Changes {
   // After every read of the repository: the counts, the operation in progress and the shown diff.
   reload(cx) {
     const h = this.host.history, root = h.root, on = h.on, context = h.context;
-    if (context !== this.context) { this.context = context; this.resetFolder(); }
+    if (context !== this.context) { this.resetFolder(cx); this.context = context; }
+    if (root && !this.draftWorktree) {
+      this.draftWorktree = root;
+      this.draftMachine = on ?? null;
+      this.draftHead = h.head;
+      this.currentDraftKey = draftKey({ worktree: root, machine: on, panelId: "changes", targetRel: "commit-message" });
+      this.lookupDraft(cx, root);
+    } else if (this.draftWorktree && h.head !== this.draftHead) {
+      if (this.amend) this.headChanged = true;
+      else this.draftHead = h.head;
+    }
     // No cx.notify() here: reload can run inside a render (a new folder), and a render follows anyway.
     if (!root) return;
-    const seq = this.seq = (this.seq ?? 0) + 1, stale = () => this.seq !== seq || this.host.history.context !== context;
+    const seq = this.seq = (this.seq ?? 0) + 1, stale = () => this.host.isSuspended() || this.seq !== seq || this.host.history.context !== context;
     const git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
     const repoKey = `${on ?? ""}\0${root}`;
     const hasStaged = this.stagedFiles().length > 0;
@@ -243,7 +426,18 @@ export class Changes {
     this.patch = patch; this.diff.setRows(rows); this.diffNote = note;
   }
 
+  // The vertical inspector: a plain click on a file opens its diff in a window (popupDiff).
+  vertical() { return Boolean(this.host.isWide?.() && this.host.inspectorRight?.()); }
+
   pick(f, side, e, cx) {
+    const m = e?.modifiers, plain = !(m?.control || m?.platform || m?.shift);
+    if (this.vertical() && plain && this.sel?.path === f.path && this.sel?.side === side) {
+      this.picked = emptySelection();
+      this.popupDiff();
+      cx.notify();
+      return;
+    }
+    const popup = this.vertical() && plain;
     const next = clickRow(this.picked, {
       path: f.path,
       side,
@@ -257,9 +451,25 @@ export class Changes {
     if (changed) {
       this.sel = next.open;
       this.patch = null; this.diff.setRows([]); this.image.clear(); this.imageAsText = false; this.diffNote = null;
-      if (this.sel) { const seq = this.seq; cx.spawn(async (cx) => { await this.loadDiff(cx, seq); cx.notify(); }); }
-    }
+      if (this.sel) {
+        const seq = this.seq, want = popup ? this.sel : null;
+        cx.spawn(async (cx) => { await this.loadDiff(cx, seq); if (want && this.sel === want) this.popupDiff(); cx.notify(); });
+      }
+    } else if (popup && this.sel) this.popupDiff();
     cx.notify();
+  }
+
+  // The diff of the selected file in a window. A file with hunks gets them live there: stage or
+  // unstage a hunk and the window reads the file again (props.live).
+  popupDiff() {
+    const sel = this.sel, h = this.host.history;
+    if (!sel || !h.root) return;
+    const file = this.files().find((f) => f.path === sel.path);
+    if (this.showingImage()) { this.expand(); return; }
+    const live = sel.side !== "conflict" && !(sel.side === "unstaged" && file?.untracked) && !ignoreWhitespace() && Boolean(this.ctx());
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
+      props: { role: "diff", title: sel.path, side: sel.side, rows: this.diff.rows, sides: this.diffSides(),
+        live: live ? { ctx: this.ctx(), side: sel.side, path: sel.path, patch: this.patch } : null } });
   }
 
   toggleCheck(f, side, e, cx) {
@@ -274,8 +484,9 @@ export class Changes {
   }
 
   selectAllCurrent(cx) {
-    const side = this.picked.side ?? this.sel?.side
-      ?? (this.unstagedFiles().length ? "unstaged" : this.stagedFiles().length ? "staged" : this.conflicts().length ? "conflict" : null);
+    const lists = this.listsBySide();
+    const side = this.picked.side ?? (lists[this.sel?.side]?.length ? this.sel.side : null)
+      ?? (lists.unstaged.length ? "unstaged" : lists.staged.length ? "staged" : lists.conflict.length ? "conflict" : null);
     this.selectAllIn(side, cx);
   }
 
@@ -289,11 +500,11 @@ export class Changes {
   escape(cx) { return this.clearSelection(cx); }
 
   sectionSpecs() {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles();
+    const { conflict, staged, unstaged } = this.listsBySide(), conflicts = this.conflicts().length;
     const list = [];
-    if (conflicts.length > 0) list.push({ id: "conflicts", title: "Conflicts", files: conflicts, side: "conflict" });
-    list.push({ id: "staged", title: "Staged", files: staged, side: "staged" });
-    list.push({ id: "unstaged", title: "Changes", files: unstaged, side: "unstaged" });
+    if (conflicts > 0) list.push({ id: "conflicts", title: "Conflicts", files: conflict, total: conflicts, side: "conflict" });
+    list.push({ id: "staged", title: "Staged", files: staged, total: this.stagedFiles().length, side: "staged" });
+    list.push({ id: "unstaged", title: "Changes", files: unstaged, total: this.unstagedFiles().length, side: "unstaged" });
     return list;
   }
 
@@ -359,6 +570,7 @@ export class Changes {
   ctx() { return this.host.ctx(); }
 
   run(action, cx, opts = { quiet: true }) {
+    if (this.host.locked()) return;
     const ctx = this.ctx();
     if (!ctx) return;
     if (openDialog(action, ctx)) return;
@@ -417,6 +629,13 @@ export class Changes {
   }
 
   // The agent dialog, with the other side of the operation by name when git knows it.
+  // Every file in conflict, one after the other, in the merge tool of the person's git config.
+  resolveInMergeTool(cx) {
+    const ctx = this.ctx(), paths = this.conflicts().map((f) => f.path);
+    if (!ctx || ctx.on || !paths.length) return;
+    cx.spawn(async () => { await openMergeTool(paths, ctx); });
+  }
+
   resolveWithAgent(cx) {
     const ctx = this.ctx(), op = this.op;
     if (!ctx || !op) return;
@@ -434,23 +653,31 @@ export class Changes {
     if (this.showingImage()) {
       const h = this.host.history, file = this.files().find((f) => f.path === this.sel.path);
       if (!h.root || !file) return;
-      openOverlay({ mod: "git-client", kind: "dialog", width: 1100, height: 720,
+      openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
         props: { role: "diff", title: this.sel.path, side: this.sel.side, image: { root: h.root, on: h.on, file, side: this.sel.side } } });
       return;
     }
     if (!this.diff.rows.length) return;
-    openOverlay({ mod: "git-client", kind: "dialog", width: 1100, height: 720,
+    openOverlay({ mod: "git-client", kind: "dialog", ...dialogSize(),
       props: { role: "diff", title: this.sel.path, side: this.sel.side, rows: this.diff.rows, sides: this.diffSides() } });
   }
 
   toggleAmend(cx) {
+    if (this.host.locked()) return;
+    const rev = this.host.projectRev, context = this.context, head = this.draftHead;
     this.amend = !this.amend;
+    if (!this.amend) this.headChanged = false;
+    if (this.message && !this.autoFilled) this.captureDraft(cx);
     const h = this.host.history;
     // An empty field gets the message of the last commit, to change it.
     if (this.amend && !this.message.trim() && h.root && h.head) {
       cx.spawn(async (cx) => {
         const r = await exec("git", [...READ, "log", "-1", "--format=%B"], { cwd: h.root, on: h.on });
-        if (r.code === 0 && this.amend && !this.message.trim()) { this.message = r.stdout.trim(); this.input.set_value(this.message); }
+        if (this.host.locked() || context !== this.context || rev !== this.host.projectRev || head !== h.head) return;
+        if (r.code === 0 && this.amend && !this.message.trim()) {
+          this.autoFilled = true;
+          this.setMessage(r.stdout.trim());
+        }
         cx.notify();
       });
     }
@@ -459,7 +686,7 @@ export class Changes {
 
   canCommit() {
     const h = this.host.history;
-    if (!this.message.trim() || !h.root || this.busy || this.committing || !this.ctx()) return false;
+    if (this.host.locked() || this.recovery || this.draftPending || !this.message.trim() || !h.root || this.busy || this.committing || !this.ctx()) return false;
     if (this.amend) return Boolean(h.head);
     if (this.all) return this.files().length > 0 && !this.conflicts().length;
     return this.stagedFiles().length > 0;
@@ -475,26 +702,52 @@ export class Changes {
   commit(cx) {
     if (!this.canCommit()) return;
     const ctx = this.ctx(), values = { message: this.message.trim(), amend: this.amend, all: this.all }, push = this.push;
+    const context = this.context, worktree = this.draftWorktree, machine = this.draftMachine, seq = this.editSeq;
+    const current = () => context === this.context && context === this.host.history.context &&
+      this.host.history.key() === context && !this.host.locked();
     this.committing = true;
     cx.spawn(async (cx) => {
-      const done = await perform({ type: "commit" }, values, ctx, { toast: true });
-      if (done.ok) {
-        this.message = ""; this.input.set_value(""); this.amend = false; this.all = false;
-        if (push) await this.host.pushNow(cx);
+      try {
+        const flushed = worktree ? await this.drafts.flush(worktree, false, machine) : { ok: true };
+        if (!current() || seq !== this.editSeq) return;
+        let committedRevision = flushed.revision || this.restoredRevision || 0;
+        if (!flushed.ok) {
+          committedRevision = null;
+          notify({ title: "Draft not protected", body: "Commit will continue. The previous draft will be kept.", level: "warning" });
+        }
+        const done = await perform({ type: "commit" }, values, ctx, { toast: true });
+        if (!done.ok || !current()) return;
+        const latestRevision = this.drafts.latestRevision(worktree, machine) || this.restoredRevision || 0;
+        if (committedRevision !== null && latestRevision === committedRevision && seq === this.editSeq) {
+          const cleared = committedRevision ? await this.drafts.clearMatching(worktree, committedRevision, machine) : { cleared: true };
+          if (cleared.cleared && current() && seq === this.editSeq) {
+            this.setMessage("");
+            this.restoredRevision = null;
+            this.amend = this.all = this.autoFilled = this.headChanged = false;
+          }
+        }
+        if (push && current()) await this.host.pushNow(cx);
+      } finally {
+        this.committing = false;
+        cx.notify();
       }
-      this.committing = false; cx.notify();
     });
     cx.notify();
   }
 
   generate(cx) {
     const h = this.host.history;
-    if (!h.root || this.generating) return;
+    if (this.host.locked() || !h.root || this.generating) return;
+    const context = this.context, seq = this.editSeq;
     this.generating = true;
     cx.spawn(async (cx) => {
       try {
         const message = await generateMessage({ root: h.root, on: h.on, all: this.all });
-        this.message = message; this.input.set_value(message);
+        if (context === this.context && seq === this.editSeq && !this.host.locked()) {
+          this.autoFilled = false;
+          this.setMessage(message);
+          this.captureDraft(cx);
+        }
       } catch (e) {
         openErrorDialog(describeError({ type: "aiMessage" }, String(e?.message ?? e)), this.ctx());
       }
@@ -520,14 +773,14 @@ export class Changes {
       .child(svg(icon(glyph)).size(13));
   }
 
-  fileRow(f, side, t) {
+  fileRow(f, side, t, { tree = false, depth = 0, vertical = false } = {}) {
     const parts = f.path.split("/"), name = parts.pop(), key = `${side}:${f.path}`, open = this.sel?.path === f.path && this.sel?.side === side;
     const checked = isPicked(this.picked, side, f.path);
     const stat = side === "staged" ? this.staged.get(f.path) : side === "unstaged" ? this.unstaged.get(f.path) : null;
     const letter = side === "conflict" ? "U" : f.untracked ? "U" : side === "staged" ? f.x : f.y;
-    const color = side === "conflict" ? t.ansi1 : f.untracked || letter === "A" ? t.ansi2 : letter === "D" ? t.ansi1 : t.blocked;
+    const color = side === "conflict" ? t.ansi1 : f.untracked || letter === "A" ? t.ansi2 : letter === "D" ? t.ansi1 : t.ansi3;
     const hovered = this.hover === key;
-    return h_flex().id(`gc-f-${key}`).h(ROW).flex_none().pl(8).pr(6).gap(6).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`gc-f-${key}`).h(ROW).flex_none().pl(8 + (tree ? depth * 14 + 19 : 0)).pr(6).gap(6).items_center().rounded(6).cursor_pointer()
       .when(checked, (e) => e.bg(t.accent + "22"))
       .when(!checked && open, (e) => e.bg(t.selected))
       .hover((s) => s.bg(t.hover))
@@ -540,9 +793,14 @@ export class Changes {
           .when(checked, (e) => e.bg(t.accent))
           .flex().items_center().justify_center()
           .when(checked, (e) => e.child(svg(icon("check")).size(9).text_color(t.accent_foreground)))))
-      .child(div().w(12).flex_none().text_size(11).text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
-      .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
-        .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join("/"))))
+      // Vertical: an icon (pencil, plus, minus) and the folder before the name, as in the commit's list.
+      .when(vertical, (e) => e.child(statusIcon(t, side === "conflict" ? "U" : f.untracked ? "A" : letter))
+        .child(h_flex().flex_1().min_w(0)
+          .when(!tree && parts.length > 0, (el) => el.child(div().flex_none().max_w_full().truncate().text_color(t.dim).child(parts.join("/") + "/")))
+          .child(div().min_w(0).truncate().child(name))))
+      .when(!vertical, (e) => e.child(div().w(16).flex_none().rounded(4).text_center().text_size(10.5).bg(color + "20").text_color(color).child(f.untracked && side !== "conflict" ? "?" : letter))
+        .child(h_flex().flex_1().min_w(0).child(div().min_w(0).flex_none().max_w(220).truncate().child(name))
+          .child(div().pl(6).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(parts.join("/")))))
       .when(!hovered && Boolean(stat), (e) => e
         .when(stat.add > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${stat.add}`)))
         .when(stat.del > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${stat.del}`))))
@@ -559,7 +817,7 @@ export class Changes {
     const sectionLabel = { unstaged: "changes", staged: "staged", conflict: "conflicts" }[side] ?? "";
     const allUntracked = side === "unstaged" && selected.every((f) => f.untracked);
     const chipBtn = (id, label, tone, onClick) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer()
-      .text_size(11).font_medium()
+      .text_size(11)
       .bg(tone === "primary" ? t.solid : t.raised)
       .border_1().border_color(tone === "primary" ? t.solid : tone === "danger" ? t.ansi1 + "55" : t.border)
       .text_color(tone === "primary" ? t.solid_foreground : tone === "danger" ? t.ansi1 : t.foreground)
@@ -572,7 +830,7 @@ export class Changes {
       .child(label);
     return h_flex().id("gc-sel-bar").h(32).flex_none().px(10).gap(6).items_center()
       .bg(t.accent + "14").border_b(1).border_color(t.border)
-      .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.foreground).child(`${n} selected`))
+      .child(div().flex_none().text_size(11.5).text_color(t.foreground).child(`${n} selected`))
       .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(sectionLabel))
       .when(n < total, (el) => el.child(linkBtn("gc-sel-all", "All", (cx) => this.selectAllIn(side, cx))))
       .child(linkBtn("gc-sel-clear", "Clear", (cx) => this.clearSelection(cx)))
@@ -590,17 +848,43 @@ export class Changes {
         .child(chipBtn("gc-sel-resolve", "Mark resolved", "primary", (cx) => this.stage(selected.map((f) => f.path), cx))));
   }
 
-  listEntries(t, actionsBySide) {
-    const out = [];
-    for (const { title, files, side } of this.sectionSpecs()) {
-      out.push(h_flex().h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
-        .child(div().font_semibold().child(title.toUpperCase())).child(div().child(String(files.length))).child(div().flex_1())
+  filterBar(t) {
+    const files = this.files();
+    return this.fileFilter.bar(t, this.fileFilter.apply(files).length, files.length);
+  }
+
+  // The buttons of the section titles. With a filter on they act only on the files that show.
+  sectionActions(t, { staged, unstaged }) {
+    const which = this.fileFilter.active ? "matching files" : "all";
+    return {
+      conflict: [],
+      staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", `Unstage ${which}`, (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
+      unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", `Discard ${which}`, (cx) => this.discard(unstaged, cx), t, true),
+        this.smallButton("gc-stage-all", "plus", `Stage ${which}`, (cx) => this.stage(unstaged.map((f) => f.path), cx), t)] : [],
+    };
+  }
+
+  listEntries(t, actionsBySide, vertical = false) {
+    const filtered = this.fileFilter.active, specs = this.sectionSpecs();
+    const out = [], tree = filtered ? this.fileFilter.tree : this.fileTree ??= new TreeState();
+    for (const { title, files, total, side } of specs) {
+      const color = side === "conflict" ? t.ansi1 : side === "staged" ? t.ansi2 : t.accent;
+      out.push(h_flex().bg(t.chrome).rounded(5).h(TITLE).flex_none().pl(10).pr(6).gap(6).items_center().text_size(11).text_color(t.dim)
+        .children(sectionTitle(t, title, filtered && total ? `${files.length}/${total}` : files.length, color)).child(div().flex_1())
         .children(actionsBySide[side] ?? []));
+      if (vertical) {
+        out.push(...fileEntries(files, { t, id: `gc-t-${side}`, limit: SHOWN, row: (f, o) => this.fileRow(f, side, t, { ...o, vertical: true }),
+          isOpen: (dir) => tree.isOpen(`${side}:${dir}`, 1), toggle: (dir, open, cx) => { tree.toggle(`${side}:${dir}`, open); cx.notify(); } }));
+        continue;
+      }
       for (const f of files.slice(0, SHOWN)) out.push(this.fileRow(f, side, t));
       if (files.length > SHOWN) {
         out.push(div().h(ROW).flex_none().px(10).flex().items_center().text_size(11).text_color(t.dim)
-          .child(`and ${files.length - SHOWN} more (the "all" buttons act on every file)`));
+          .child(`and ${files.length - SHOWN} more (the ${filtered ? "title buttons act on every matching file" : '"all" buttons act on every file'})`));
       }
+    }
+    if (filtered && specs.every((s) => !s.files.length)) {
+      out.push(div().h(ROW).flex_none().px(10).flex().items_center().text_size(11.5).text_color(t.dim).child("No files match the filter"));
     }
     return out;
   }
@@ -614,8 +898,10 @@ export class Changes {
     return h_flex().flex_none().mx(8).mt(8).px(10).py(8).gap(8).items_center().rounded(8).border_1().border_color(conflicts ? t.ansi1 : t.blocked).bg((conflicts ? t.ansi1 : t.blocked) + "14")
       .child(svg(icon("alert")).size(14).flex_none().text_color(conflicts ? t.ansi1 : t.blocked))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(12).font_semibold().truncate().child(`${name} in progress`))
+        .child(div().text_size(12).font_bold().truncate().child(`${name} in progress`))
         .child(div().text_size(11).text_color(t.muted).truncate().child(conflicts ? `${plural(conflicts, "file")} in conflict. Fix them, then stage them.` : "No conflicts left. Continue to finish it.")))
+      .when(conflicts > 0 && !this.ctx()?.on, (e) => e.child(button("gc-op-mergetool", "Merge tool", false, true, (cx) => this.resolveInMergeTool(cx))
+        .tooltip("Resolve the files in conflict in the merge tool of your git config (git mergetool)")))
       .when(conflicts > 0, (e) => e.child(button("gc-op-agent", "Resolve with agent", false, true, (cx) => this.resolveWithAgent(cx))))
       .child(button("gc-op-abort", "Abort", false, true, (cx) => this.run({ type: "abortOp", op: this.op }, cx, { quiet: false })))
       .when(this.op !== "merge", (e) => e.child(button("gc-op-skip", "Skip", false, true, (cx) => this.run({ type: "skipOp", op: this.op }, cx, { quiet: false }))))
@@ -631,14 +917,21 @@ export class Changes {
   }
 
   commitBox(t) {
+    if (this.host.locked()) return div().p(8).child(this.message);
+    if (this.draftPending) return div().p(8).child("Checking for saved drafts…");
+    if (this.recovery) return this.recoveryBox(t);
+    const status = this.draftStatus;
     const enabled = this.canCommit(), typing = this.host.typing;
-    return v_flex().flex_none().p(8).gap(6).border_t(1).border_color(t.border)
+    return v_flex().flex_none().bg(t.chrome).p(8).gap(6).border_t(1).border_color(t.border)
+      .when(!!this.headChanged, el => el.child("HEAD changed. Review the message before amending."))
+      .when(!!status?.revision || status?.ok === false, el => el.child(div().text_size(11).text_color(t.muted)
+        .child(status?.ok ? "Saved draft rev " + status.revision : "Draft not protected · " + status?.code)))
       .child(div().id("gc-message").w_full().px(8).py(6).rounded(8).border_1().border_color(typing ? t.accent : t.border).bg(t.background).cursor_text()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
       .child(h_flex().gap(4).items_center().flex_wrap()
         .child(this.toggle("gc-amend", "Amend", this.amend, (cx) => this.toggleAmend(cx), t))
-        .child(this.toggle("gc-all", "Commit all", this.all, (cx) => { this.all = !this.all; cx.notify(); }, t))
+        .child(this.toggle("gc-all", "Commit all", this.all, (cx) => { this.all = !this.all; this.captureDraft(cx); cx.notify(); }, t))
         .child(this.toggle("gc-push", "Push", this.push, (cx) => { this.push = !this.push; cx.notify(); }, t))
         .child(div().flex_1())
         .child(h_flex().id("gc-generate").h(28).px(8).gap(5).flex_none().items_center().rounded(7).border_1().border_color(t.border).text_size(11.5)
@@ -647,7 +940,7 @@ export class Changes {
           .on_click((_e, cx) => this.generate(cx))
           .child(svg(icon("sparkles")).size(13).text_color(t.accent)).child(this.generating ? "Writing…" : "AI"))
         .child(h_flex().id("gc-commit").h(28).px(12).flex_none().items_center().rounded(7).text_size(12)
-          .bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim)
+          .bg(enabled ? t.accent : t.raised).text_color(enabled ? t.accent_foreground : t.muted)
           .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88))).on_click((_e, cx) => this.commit(cx))
           .child(this.commitLabel())));
   }
@@ -704,7 +997,7 @@ export class Changes {
     const theirsLabel = theirs?.ref ? `Accept theirs (${theirs.ref})` : "Accept theirs";
     const btn = (id, label, color, tip, action) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5)
       .border_1().border_color(color ? color + "55" : t.border).bg(color ? color + "16" : t.raised)
-      .text_size(11).font_medium().text_color(color ?? t.foreground).cursor_pointer().tooltip(tip)
+      .text_size(11).text_color(color ?? t.foreground).cursor_pointer().tooltip(tip)
       .hover((s) => s.bg(color ? color + "28" : t.hover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => action(cx))
@@ -723,14 +1016,10 @@ export class Changes {
 
   diffBar(t) {
     const sel = this.sel, view = currentView(), showImg = this.showingImage(), isSvg = Boolean(sel && isSvgPath(sel.path));
-    const seg = (v, label) => div().id(`gc-view-${v}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(view === v ? t.foreground : t.muted).when(view === v, (e) => e.bg(t.selected))
-      .when(view !== v, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click(() => setShared(VIEW_KEY, v)).child(label);
-    const modeSeg = (asText, label) => div().id(`gc-svg-${asText ? "diff" : "img"}`).h_full().px(7).flex().items_center().rounded(4).text_size(11)
-      .text_color(this.imageAsText === asText ? t.foreground : t.muted).when(this.imageAsText === asText, (e) => e.bg(t.selected))
-      .when(this.imageAsText !== asText, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click((_e, cx) => this.setImageAsText(asText, cx)).child(label);
+    const seg = (v, label) => segment(t, `gc-view-${v}`, view === v).on_click(() => setShared(VIEW_KEY, v)).child(label);
+    const modeSeg = (asText, label) => segment(t, `gc-svg-${asText ? "diff" : "img"}`, this.imageAsText === asText).on_click((_e, cx) => this.setImageAsText(asText, cx)).child(label);
     const parts = sel ? sel.path.split("/") : [], name = parts.pop();
-    return h_flex().h(32).flex_none().px(10).gap(8).items_center().border_t(1).border_b(1).border_color(t.border)
+    return h_flex().bg(t.chrome).h(32).flex_none().px(10).gap(8).items_center().border_t(1).border_b(1).border_color(t.border)
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(sel ? t.foreground : t.dim).child(sel ? name : "No file"))
       .when(Boolean(sel), (e) => e.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted)
         .child(sel.side === "staged" ? "staged" : sel.side === "conflict" ? "conflict" : "unstaged")))
@@ -754,16 +1043,15 @@ export class Changes {
   }
 
   render(t) {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles(), h = this.host.history;
-    const lists = { conflict: conflicts, staged, unstaged };
+    const lists = this.listsBySide(), { staged, unstaged } = lists, h = this.host.history;
     const selected = selectedFiles(this.picked, lists);
     const selSide = selected.length ? this.picked.side : null;
     const totalInSide = selSide ? (lists[selSide]?.length ?? 0) : 0;
     const ready = Boolean(h.root);
     const shown = (n) => Math.min(n, SHOWN + 1);
-    const lines = (conflicts.length ? shown(conflicts.length) + 1 : 0) + shown(staged.length) + shown(unstaged.length) + 2;
+    const lines = (this.conflicts().length ? shown(lists.conflict.length) + 1 : 0) + shown(staged.length) + shown(unstaged.length) + 2
+      + (this.fileFilter.active && !this.fileFilter.apply(this.files()).length ? 1 : 0);
     const listHeight = Math.min(lines * ROW + 8, Math.max(TITLE * 2 + ROW * 2, (this.host.height ?? 600) * 0.38));
-    const stageable = unstaged.map((f) => f.path);
     const sideLabel = this.sel?.side === "staged" ? "Unstage hunk" : "Stage hunk";
     const actionable = Boolean(this.patch) && this.sel?.side !== "conflict";
     return v_flex().id("gc-changes").flex_1().min_h(0).w_full()
@@ -772,13 +1060,9 @@ export class Changes {
       .when(ready && !this.files().length, (e) => e.child(div().p(12).text_color(t.dim).child("No uncommitted changes")))
       .when(ready && this.files().length > 0 && selected.length > 0, (e) => e.child(this.selectionBar(t, selected, selSide, totalInSide)))
       .when(ready && this.files().length > 0, (e) => e
+        .child(div().flex_none().px(8).border_b(1).border_color(t.border).child(this.filterBar(t)))
         .child(v_flex().id("gc-lists").flex_none().h(listHeight).overflow_y_scrollbar().track_scroll(this.listScroll).px(4).py(4)
-          .children(this.listEntries(t, {
-            conflict: [],
-            staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", "Unstage all", (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
-            unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", "Discard all", (cx) => this.discard(unstaged, cx), t, true),
-              this.smallButton("gc-stage-all", "plus", "Stage all", (cx) => this.stage(stageable, cx), t)] : [],
-          }))))
+          .children(this.listEntries(t, this.sectionActions(t, lists)))))
       .when(ready && this.files().length > 0, (e) => e.child(this.diffBar(t))
         .when(this.sel?.side === "conflict", (el) => el.child(this.conflictActionBar(t)))
         .child(this.showingImage() ? this.image.render() : this.diff.render({
@@ -794,13 +1078,11 @@ export class Changes {
 
   // Two-column layout for the wide Bottom Inspector: file lists + commit box on left, diff on right.
   renderWide(t) {
-    const conflicts = this.conflicts(), staged = this.stagedFiles(), unstaged = this.unstagedFiles(), h = this.host.history;
-    const lists = { conflict: conflicts, staged, unstaged };
+    const lists = this.listsBySide(), { staged, unstaged } = lists, h = this.host.history;
     const selected = selectedFiles(this.picked, lists);
     const selSide = selected.length ? this.picked.side : null;
     const totalInSide = selSide ? (lists[selSide]?.length ?? 0) : 0;
     const ready = Boolean(h.root);
-    const stageable = unstaged.map((f) => f.path);
     const sideLabel = this.sel?.side === "staged" ? "Unstage hunk" : "Stage hunk";
     const actionable = Boolean(this.patch) && this.sel?.side !== "conflict";
 
@@ -809,18 +1091,19 @@ export class Changes {
         .child(div().p(12).text_color(t.dim).child(h.state === "norepo" ? "Not a git repository" : h.state === "nofolder" ? "No folder" : h.state === "error" ? h.error : "Loading changes…"));
     }
 
+    // Right column (vertical): Path / Tree, the lists, the commit box at the bottom; a click on a file
+    // opens its diff in a window (popupDiff).
+    const vertical = this.host.inspectorRight();
     const left = v_flex().id("gc-changes-left").size_full().min_h(0).border_r(1).border_color(t.border)
       .when(this.files().length > 0 && selected.length > 0, (e) => e.child(this.selectionBar(t, selected, selSide, totalInSide)))
       .when(!this.files().length, (e) => e.child(v_flex().flex_1().min_h(0).items_center().justify_center().p(12)
         .child(div().text_color(t.dim).child("No uncommitted changes"))))
+      .when(this.files().length > 0, (e) => e.child(v_flex().flex_none().px(vertical ? 4 : 8).border_b(1).border_color(t.border)
+        .when(vertical, (b) => b.child(fileToolbar(t, "gcw-bar")))
+        .child(div().px(vertical ? 6 : 0).child(this.filterBar(t)))))
       .when(this.files().length > 0, (e) => e.child(v_flex().id("gcw-lists").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll).px(4).py(4)
-        .children(this.listEntries(t, {
-          conflict: [],
-          staged: staged.length ? [this.smallButton("gc-unstage-all", "minus", "Unstage all", (cx) => this.unstage(staged.map((f) => f.path), cx), t)] : [],
-          unstaged: unstaged.length ? [this.smallButton("gc-discard-all", "trash", "Discard all", (cx) => this.discard(unstaged, cx), t, true),
-            this.smallButton("gc-stage-all", "plus", "Stage all", (cx) => this.stage(stageable, cx), t)] : [],
-        }))))
-      .child(this.commitBox(t));
+        .children(this.listEntries(t, this.sectionActions(t, lists), vertical))))
+      .when(!vertical, (e) => e.child(this.commitBox(t)));
 
     const right = v_flex().id("gc-changes-right").size_full().min_h(0)
       .child(this.diffBar(t))
@@ -836,10 +1119,8 @@ export class Changes {
 
     return v_flex().id("gc-changes-wide").flex_1().min_h(0).w_full()
       .when(Boolean(this.op), (e) => e.child(this.opBanner(t)))
-      .child(div().flex_1().min_h(0).w_full().child(
-        h_resizable(this.host.changesSplitId).size_full()
-          .on_resize((sizes) => this.host.saveInspectorLeftWidth(sizes?.[0]))
-          .child(resizable_panel().size(this.host.inspectorLeftWidth()).size_range(240, 580).child(left))
-          .child(resizable_panel().size_range(280).child(right))));
+      .child(div().flex_1().min_h(0).w_full().child(vertical ? left.border_r(0)
+        : this.host.inspectorSplit(this.host.changesSplitId, left, right, t, { secondMin: 280 })))
+      .when(vertical, (e) => e.child(v_flex().flex_none().border_t(1).border_color(t.border).child(this.commitBox(t))));
   }
 }

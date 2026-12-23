@@ -20,11 +20,11 @@
 
 import { View, div } from "gpui-kit";
 import { InputState } from "gpui-base";
-import { theme, props, shared, setShared, focused, spaces, panes, readTextFile, notify, run, openOverlay, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
+import { theme, props, shared, setShared, focused, spaces, panes, notify, run,openOverlay, nextCommand, settings, closeOverlay, knownAgents, window } from "herdr";
 import * as C from "./catalog.js";
 import { writeFileOn } from "./remote.js";
 import { formatManifest, sameRepo, withSource, withSkills, withoutSource, orderBundles } from "./manifest.js";
-import { groupRows, countRows, pending, toLink, toRemove } from "./status.js";
+import { groupRows, countRows, pending, toLink, toRemove, projectBudget, filterProjectRows, filterCatalogItems } from "./status.js";
 import { STR, fill } from "./text.js";
 import { panelView, statusView } from "./view.js";
 import { agentStart } from "./core.js";
@@ -32,6 +32,7 @@ import { agentStart } from "./core.js";
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
 const kitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("skill-bundles"); };
+const gitClientOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("git-client"); };
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
 
 const MOD = "skill-bundles";
@@ -42,6 +43,7 @@ const KEY = {
   clones: "skill-bundles.clones", // [{ name: "owner/name", folder }]: the person's own clones, by Catalog
   // { "<machine>|<root>": "owner/name" }: the Catalog chosen for a project that has no skills.yaml yet
   choice: "skill-bundles.choice",
+  channels: "skill-bundles.channels", // { "<owner/name in lower case>": "<branch>" }: chosen release channel branch per Catalog
   gitUrl: "skill-bundles.gitUrl", // optional: the URL for `git clone` (default: GitHub SSH)
   minutes: "skill-bundles.fetchMinutes", // minutes between 2 fetches of the Catalog
   fetched: "skill-bundles.fetchedAt", // { "<clone dir>" | "<machine>|<clone dir>": time of the last fetch }
@@ -52,6 +54,7 @@ const KEY = {
   offerNow: "skill-bundles.offerNow", // the last offer: { root, machine, name, link, remove, at }
   // The clones of the repositories that are not the Catalog: { "<machine>|<repo in lower case>": { at, dir, behind, error } }
   sources: "skill-bundles.sources",
+  listWidth: "skill-bundles.listWidth",
 };
 const DEFAULT_MINUTES = 15;
 const CHECK_MS = 60 * 1000; // the timer: read the project again, and fetch when due
@@ -78,6 +81,7 @@ function location() {
 
 /** True when 2 Catalog names ("owner/name") are the same. Null and "" are the same: no Catalog. */
 const sameSlug = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+const samePath = (a, b) => String(a ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === String(b ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const projectKey = (machine, root) => `${machine ?? ""}|${root}`;
 
 const baseName = (p) => String(p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
@@ -108,30 +112,65 @@ export default class SkillBundles extends View {
     this.defaultSlug = null; // the default Catalog of the machine this.on (the setting)
     this.place = null; // the folders of the mod on that machine (C.place)
     this.proj = { state: "loading" }; // see loadProject
-    this.mode = "list"; // "list" | "bundles" | "add" | "repo" | "catalog"
-    // The "catalog" mode (the curation of the Clone): its skills with their Bundles, the skill
-    // whose Bundles are edited, and the Bundles chosen for it.
-    this.cur = { details: null, skill: null, pick: new Set(), orphans: false };
+
+    // Navigation & responsive master-detail layout
+    this.panelW = 1160;
+    this.splitId = `sb-split-${Math.random().toString(36).slice(2)}`;
+    this.tab = "project"; // "project" | "catalog"
+    this.userChoseTab = false;
+    this.subMode = null; // null | "bundles" | "manageBundles"
+    this.channelOpen = false;
+    this.bundleFilterOpen = null; // null | "project" | "catalog"
+    this.showOtherBranches = false;
+    this.fetchingChannels = false;
+
+    // Filters & sorting
+    this.pf = { state: "all", bundle: "all", attrs: new Set(), sort: "grouped" };
+    this.cf = { source: "all", proj: "all", bundle: "all", attrs: new Set(), sort: "name" };
+
+    // Catalog index (Catalog clone + all cached Source clones)
+    this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null };
+    this.addingRepo = false;
+    this.repoBusy = false;
+    this.repoError = null;
+
+    // Selection & Inspector
+    this.selected = null; // { key, name, dir, repo, sourceKind }
+    this.detailOpen = false; // used on narrow width (< 760px)
+    this.detailTab = "overview"; // "overview" | "skillmd" | "files"
+    this.mdSource = false;
+    this.inspectCache = new Map(); // "<on>|<dir>" -> { state: "loading" | "ready" | "error", data, error }
+    this.filePreview = null; // { dir, rel, state: "loading" | "ready" | "error", text, binary, truncated, bytes, ext, error }
+
+    // Inline curation for the selected Catalog skill
+    this.curatingSkill = null;
+    this.curPick = new Set();
+
     this.srcErrors = {}; // { "<repo>": text }: a repository that could not be cloned
     this.pick = new Set(); // the Bundles chosen in the "bundles" mode
-    this.persist = false; // "Keep in skills.yaml" of the "add" mode
+    this.persist = false; // "Keep in skills.yaml"
     this.error = null; // { text } of the last failed action of this copy
     this.locKey = null;
     this.settingsKey = null;
     this.changedAt = shared(KEY.changed)?.at ?? 0;
+    this.gitChangedAt = shared("git-client.changed")?.at ?? 0;
     this.keys = cx.focus_handle();
     this.confirm = null; // { fix, until }: a dangerous action waits for a second click (see armed)
     this.collapsed = new Set(); // the keys of the folded groups of the list (UI state of this copy)
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem("collapsed") ?? "[]")); } catch {}
     this.agents = []; // the installed agents, most picked first, for "Commit and push with an agent"
     if (this.part !== "status") {
-      this.query = InputState.new({ placeholder: this.str.search });
-      this.query.on("change", (_e, cx) => cx.notify());
-      // The "repo" mode: a repository to link a skill from, and the skills that it has.
+      this.projQuery = InputState.new({ placeholder: this.str.search });
+      this.projQuery.on("change", (_e, cx) => cx.notify());
+      this.catQuery = InputState.new({ placeholder: this.str.search });
+      this.catQuery.on("change", (_e, cx) => cx.notify());
       this.repoInput = InputState.new({ placeholder: this.str.repoPlaceholder });
       this.bundleName = InputState.new({ placeholder: this.str.newBundleName });
       this.bundleDesc = InputState.new({ placeholder: this.str.newBundleDesc });
-      this.repoList = null; // { repo, state: "loading" | "ready" | "error", skills: [{ name, desc }], error }
+      this.branchQuery = InputState.new({ placeholder: this.str.searchBranches });
+      this.branchQuery.on("change", (_e, cx) => cx.notify());
+      this.bundleQuery = InputState.new({ placeholder: this.str.searchBundles });
+      this.bundleQuery.on("change", (_e, cx) => cx.notify());
       cx.spawn(async (cx) => {
         try { this.agents = (await knownAgents()).filter((a) => a.installed && a.run?.length); } catch {}
         cx.notify();
@@ -158,9 +197,9 @@ export default class SkillBundles extends View {
         if (c === "update-offered") { this.applyOffered(cx); continue; }
         if (this.part === "status") { if (c === "open") this.openDialog(); continue; }
         if (c === "fetch") this.reload(cx, true);
-        if (c === "add" && this.linkable()) this.setMode(this.cat.state === "ready" ? "add" : "repo", cx);
+        if (c === "add") { this.subMode = null; this.setTab("catalog", cx); }
         if (c === "sync" && this.linkable()) this.syncAll(cx);
-        if (c === "catalog" && this.cat.state === "ready") this.setMode("catalog", cx);
+        if (c === "catalog") { this.subMode = null; this.setTab("catalog", cx); }
       }
     });
   }
@@ -172,6 +211,18 @@ export default class SkillBundles extends View {
 
   get str() {
     return STR[this.lang];
+  }
+
+  listWidth() {
+    const w = Number(shared(KEY.listWidth));
+    if (Number.isFinite(w) && w >= 340) return Math.min(720, Math.round(w));
+    return Math.round(Math.max(380, Math.min(540, this.panelW * 0.44)));
+  }
+
+  saveListWidth(px) {
+    if (!Number.isFinite(px) || px < 340) return;
+    const next = Math.min(720, Math.round(px));
+    if (next !== shared(KEY.listWidth)) setShared(KEY.listWidth, next);
   }
 
   /** True when the mod can make links: a project on this computer. Bundles also need the Catalog. */
@@ -191,10 +242,14 @@ export default class SkillBundles extends View {
   reload(cx, force) {
     if (this.reading) { this.again = { force: force || this.again?.force }; return; }
     this.reading = true;
+    if (force) this.inspectCache.clear();
     cx.spawn(async (cx) => {
       try {
         await this.loadCatalog(cx, force);
         await this.loadProject(cx);
+        if (this.part !== "status" && (this.tab === "catalog" || this.catalogIndex.state === "ready")) {
+          await this.loadCatalogIndex(cx, true);
+        }
       } catch (e) {
         if (this.cat.state === "ready" || this.cat.state === "unset") this.proj = { state: "error", error: errorText(e) };
         else this.cat = { state: "error", slug: this.cat.slug, error: errorText(e) };
@@ -264,9 +319,11 @@ export default class SkillBundles extends View {
       try { failed = await C.updateOwnClone(dir, on); } catch (e) { failed = errorText(e); }
       this.running = false;
       setShared(KEY.job, null);
+      this.inspectCache.clear();
       if (failed) this.error = { text: failed };
       else setShared(KEY.sources, { ...(shared(KEY.sources) ?? {}), [id]: { at: Date.now(), dir, behind: 0, error: null } });
       setShared(KEY.changed, { project: this.proj.root ?? null, at: Date.now() });
+      if (this.tab === "catalog" || this.catalogIndex.state === "ready") await this.loadCatalogIndex(cx, true);
       cx.notify();
     });
   }
@@ -277,7 +334,13 @@ export default class SkillBundles extends View {
     this.reading = true;
     cx.spawn(async (cx) => {
       // The focus moved to a space of another machine: the Catalog is the one of that machine.
-      try { if ((location().machine ?? null) !== this.on) await this.loadCatalog(cx, false); await this.loadProject(cx); } catch (e) { this.proj = { state: "error", error: errorText(e) }; }
+      try {
+        if ((location().machine ?? null) !== this.on) await this.loadCatalog(cx, false);
+        await this.loadProject(cx);
+        if (this.part !== "status" && (this.tab === "catalog" || this.catalogIndex.state === "ready")) {
+          await this.loadCatalogIndex(cx, false);
+        }
+      } catch (e) { this.proj = { state: "error", error: errorText(e) }; }
       finally { this.reading = false; }
       cx.notify();
       this.syncSources(cx, false);
@@ -285,17 +348,69 @@ export default class SkillBundles extends View {
     });
   }
 
+  /** The user's chosen branch for `slug`, from the remote machine's shared.json with fallback to this computer. */
+  chosenBranchFor(slug, there = {}) {
+    if (!slug) return null;
+    const key = slug.toLowerCase();
+    const mapThere = there?.[KEY.channels];
+    const fromThere = mapThere && typeof mapThere === "object" ? String(mapThere[key] ?? "").trim() : "";
+    if (fromThere) return fromThere;
+    const mapHere = shared(KEY.channels);
+    const fromHere = mapHere && typeof mapHere === "object" ? String(mapHere[key] ?? "").trim() : "";
+    return fromHere || null;
+  }
+
+  /** Normalized channel metadata for the UI and status indicator. */
+  buildChannelState(meta, chosen, missingBranch = null, own = false) {
+    const channels = Array.isArray(meta?.channels) ? meta.channels : [];
+    const defaultBranch = meta?.defaultBranch ?? meta?.defaultRemoteBranch ?? null;
+    const defaultChannel = channels.find((c) => c.isDefault)
+      ?? (defaultBranch ? channels.find((c) => c.branch === defaultBranch) : null)
+      ?? null;
+    const activeBranch = meta?.currentBranch || chosen || defaultBranch || null;
+    const activeChannel = activeBranch ? channels.find((c) => c.branch === activeBranch) ?? null : null;
+    const isDefault = !defaultBranch || activeBranch === defaultBranch;
+    const shortLabel = activeChannel ? activeChannel.name : (activeBranch || "");
+    const label = activeChannel && activeChannel.name !== activeChannel.branch
+      ? `${activeChannel.name} (${activeChannel.branch})`
+      : shortLabel;
+    const defaultLabel = defaultChannel ? defaultChannel.name : (defaultBranch || "");
+    const remoteBranches = Array.isArray(meta?.remoteBranches) ? meta.remoteBranches : [];
+    const localBranches = Array.isArray(meta?.localBranches) ? meta.localBranches : [];
+    const allBranches = own ? [...new Set([...localBranches, ...remoteBranches])].sort((a, b) => a.localeCompare(b)) : remoteBranches;
+    const channelBranchSet = new Set(channels.map((c) => c.branch));
+    const otherBranches = allBranches.filter((b) => !channelBranchSet.has(b));
+    return {
+      channels,
+      defaultBranch,
+      defaultChannel,
+      defaultLabel,
+      defaultRemoteBranch: meta?.defaultRemoteBranch ?? null,
+      activeBranch,
+      activeChannel,
+      isDefault,
+      shortLabel,
+      label,
+      remoteBranches,
+      localBranches,
+      allBranches,
+      otherBranches,
+      chosen,
+      missingBranch,
+    };
+  }
+
   /**
    * this.cat: { state: "unset" } | { state: "cloning", slug } | { state: "error", slug, error } |
-   * { state: "ready", slug, dir, own, catalog, commit, ref, fetchError }
+   * { state: "ready", slug, dir, own, catalog, commit, ref, channel, fetchError }
    * It is the Catalog of the machine of the focused space (this.on). There, a setting comes from
    * the shared.json of that machine, else from this computer; "Your own clone" only from there.
-   * catalog: { repo, bundles: Map<name, skills>, descriptions: Map<name, text>, skills: [every skill of the Clone] }
+   * catalog: { repo, bundles: Map<name, skills>, descriptions: Map<name, text>, channels: [...], skills: [every skill of the Clone] }
    */
   async loadCatalog(cx, force) {
     const on = location().machine ?? null;
     // Another machine: the Catalog that a project of the old machine named does not apply there.
-    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; }
+    if (on !== this.on) { this.cat = { state: "loading" }; this.want = null; this.channelOpen = false; this.bundleFilterOpen = null; this.showOtherBranches = false; this.catalogIndex = { state: "idle", items: [], sources: [], orphans: [], error: null }; }
     this.on = on;
     this.place = null;
     // The refresh button reads the settings of the other machine again.
@@ -307,8 +422,8 @@ export default class SkillBundles extends View {
     const def = C.repoSlug(setting(KEY.catalog));
     this.defaultSlug = def;
     const slug = this.want ?? def;
-    if (!slug) { this.cat = { state: "unset" }; return; }
-    if (!sameSlug(this.cat.slug, slug)) this.cat = { state: "loading" };
+    if (!slug) { this.cat = { state: "unset" }; this.channelOpen = false; this.bundleFilterOpen = null; return; }
+    if (!sameSlug(this.cat.slug, slug)) { this.cat = { state: "loading" }; this.channelOpen = false; this.bundleFilterOpen = null; this.showOtherBranches = false; }
     // The person's own clone: the row of the table for this Catalog, else the old setting (the default Catalog only).
     const isDefault = sameSlug(slug, def);
     const table = on ? there[KEY.clones] : shared(KEY.clones);
@@ -317,9 +432,11 @@ export default class SkillBundles extends View {
     const own = String(row?.folder ?? old ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
     const dir = own || `${this.place.cache}/${slug}`;
     const previous = this.cat.dir === dir ? this.cat : null;
+    let freshlyCloned = false;
     if (!own) {
-      const here = (await (on ? readTextFile(`${dir}/bundles.yaml`, { on }) : readTextFile(`${dir}/bundles.yaml`)).catch(() => null)) !== null;
-      if (!here) { this.cat = { state: "cloning", slug }; cx.notify(); }
+      // A failed read is not "no file": it goes to the catch of the caller, which shows it.
+      const here = (await C.readOn(`${dir}/bundles.yaml`, on)) !== null;
+      if (!here) { this.cat = { state: "cloning", slug }; cx.notify(); freshlyCloned = true; }
       // "Clone URL" is the URL of the default Catalog.
       const error = await cloneOnce(slug, dir, isDefault ? setting(KEY.gitUrl) : "", on);
       if (error) { this.cat = { state: "error", slug, error }; return; }
@@ -328,10 +445,37 @@ export default class SkillBundles extends View {
     const minutes = Number(shared(KEY.minutes)) > 0 ? Number(shared(KEY.minutes)) : DEFAULT_MINUTES;
     const times = shared(KEY.fetched) ?? {};
     const fetchKey = on ? `${on}|${dir}` : dir;
-    if (force || Date.now() - (times[fetchKey] ?? 0) > minutes * 60 * 1000) {
-      setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
-      if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
-      fetchError = own ? await C.pullOwnClone(dir, on) : await C.updateOwnClone(dir, on);
+    const due = force || freshlyCloned || Date.now() - (times[fetchKey] ?? 0) > minutes * 60 * 1000;
+    const chosen = this.chosenBranchFor(slug, there);
+    let missingBranch = null;
+    let channelMeta = null;
+    if (!own) {
+      if (due) {
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+        if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
+        fetchError = await C.fetchOrigin(dir, on);
+      }
+      channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+      const targetBranch = chosen || channelMeta?.defaultBranch || channelMeta?.defaultRemoteBranch || null;
+      const needsCheckout = due || (targetBranch && channelMeta?.currentBranch !== targetBranch);
+      if (needsCheckout) {
+        if (!due && targetBranch && !(channelMeta?.remoteBranches ?? []).includes(targetBranch)) {
+          const ferr = await C.fetchOrigin(dir, on);
+          if (ferr) fetchError = fetchError || ferr;
+          channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+        }
+        const co = await C.checkoutCacheBranch(dir, targetBranch, on);
+        if (co.missingBranch) missingBranch = co.missingBranch;
+        else if (co.error) fetchError = fetchError || co.error;
+        else channelMeta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+      }
+    } else {
+      if (due) {
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+        if (force) { this.cat = { ...(previous ?? { state: "loading" }), fetching: true }; cx.notify(); }
+        fetchError = await C.pullOwnClone(dir, on);
+      }
+      channelMeta = await C.linkScript({ op: "channels", clone: dir, own: true }, on);
     }
     const read = await C.linkScript({ op: "catalog", clone: dir }, on);
     // `missing`: the person's own clone has no bundles.yaml yet (it is not a Catalog yet).
@@ -340,36 +484,40 @@ export default class SkillBundles extends View {
       repo: read.catalog.repo || slug,
       bundles: new Map(read.catalog.bundles),
       descriptions: new Map(Object.entries(read.catalog.descriptions ?? {})),
+      channels: read.catalog.channels ?? [],
       skills: read.skills ?? [],
     };
+    const channel = this.buildChannelState(channelMeta, chosen, missingBranch, Boolean(own));
     this.cat = {
       state: "ready", slug, dir, own: Boolean(own), catalog, fetchError,
-      commit: await C.headCommit(dir, on),
-      ref: own ? await C.ownCloneRef(dir, on) : { branch: null },
+      commit: channelMeta?.commit || await C.headCommit(dir, on),
+      ref: own ? await C.ownCloneRef(dir, on, channel.channels.map((c) => c.branch)) : { branch: null },
+      channel,
     };
   }
 
   /**
    * this.proj: { state: "none" } | { state: "remote", name } | { state: "error", error } |
    * { state: "ready", root, name, manifestText, manifest, rows, groups, counts, unknown, info }
-   * `info` is what link-skills.mjs read: { git, lockError, lockOther, oldGitignore, catalogError }.
-   * A project on another machine is not supported yet (phase 3 of docs/adr/0002): a link must
-   * point to a folder of the same computer.
    */
   async loadProject(cx) {
     const loc = location();
     const root = await C.gitRoot(loc.cwd, loc.machine);
-    if (!root) { this.proj = { state: "none" }; return; }
+    if (!root) {
+      this.proj = { state: "none" };
+      if (this.part !== "status" && !this.userChoseTab) {
+        this.tab = "catalog";
+        if (this.catalogIndex.state === "idle") await this.loadCatalogIndex(cx, false);
+      }
+      return;
+    }
     const on = loc.machine ?? null;
     // The Catalog of another machine is in this.cat: the next read brings the one of this project.
     if (on !== this.on) { this.proj = { state: "loading" }; return; }
-    const manifestText = await (on ? readTextFile(`${root}/skills.yaml`, { on }) : readTextFile(`${root}/skills.yaml`)).catch(() => null);
+    const manifestText = await C.readOn(`${root}/skills.yaml`, on);
     let clones = this.cloneInput();
     let info = await C.linkScript({ op: "read", project: root, ...clones }, on);
     if (info.error) { this.proj = { state: "error", error: info.error }; return; }
-    // The Catalog of the project: `catalog:` of its skills.yaml, else the one chosen for it in the
-    // Bundle picker (no skills.yaml yet), else the default one. this.cat is of another Catalog:
-    // nothing of this read is shown or offered. The Catalog of the project loads, and the read runs again.
     const invalid = info.catalogProblem?.code === "catalog_invalid";
     const named = !invalid && info.manifest?.catalog ? C.repoSlug(info.manifest.catalog) : null;
     const chosen = info.manifest ? null : C.repoSlug((shared(KEY.choice) ?? {})[projectKey(on, root)]);
@@ -382,43 +530,78 @@ export default class SkillBundles extends View {
       info = await C.linkScript({ op: "read", project: root, ...clones }, on);
       if (info.error) { this.proj = { state: "error", error: info.error }; return; }
     }
-    // The Catalog of that read (another read can change this.cat while this one waits).
     const catalogRepo = clones.catalogRepo ?? "";
     if (info.catalogProblem) {
       this.proj = { state: "error", error: fill(this.str[invalid ? "catalogInvalid" : "catalogOther"], { catalog: info.catalogProblem.wanted }) };
       return;
     }
-    // Another project: the Bundle choice and the mode of the old one do not apply.
-    if (this.proj.root !== root || this.proj.machine !== on) { this.pick = new Set(); this.mode = "list"; this.error = null; }
+    const projectChanged = this.proj.root !== root || this.proj.machine !== on;
+    if (projectChanged) {
+      this.pick = new Set();
+      this.subMode = null;
+      this.error = null;
+      this.curatingSkill = null;
+      this.filePreview = null;
+      if (!this.userChoseTab) this.tab = "project";
+      if (this.tab === "project") { this.selected = null; this.detailOpen = false; }
+    }
     const rows = info.rows ?? [];
     this.proj = {
       state: "ready", root, machine: on, name: on ? `${baseName(root)} · ${on}` : baseName(root), manifestText, manifest: info.manifest ?? null,
       rows, groups: groupRows(rows, info.manifest, catalogRepo), counts: countRows(rows), unknown: info.unknown ?? [], info,
-      // The clones that this project was read with. A change uses them, not the ones of a later focus.
       clones, catalogRepo, catalogSlug: clones.catalogAs ?? null,
     };
     this.offerLinks();
   }
 
+  /** Loads all skills of the Catalog (with Bundles) plus all Source clones in cache. */
+  async loadCatalogIndex(cx, force = false) {
+    if (this.part === "status") return;
+    if (!force && this.catalogIndex.state === "loading") return;
+    const on = this.on;
+    const clone = this.cat.state === "ready" ? this.cat.dir : null;
+    const catRepo = this.cat.state === "ready" ? (this.cat.catalog.repo || this.cat.slug) : "";
+    const sourcesRoot = this.place?.sourcesRoot ?? null;
+    if (!this.catalogIndex.items.length) {
+      this.catalogIndex = { ...this.catalogIndex, state: "loading" };
+      cx.notify();
+    }
+    const [d, s] = await Promise.all([
+      clone ? C.linkScript({ op: "details", clone }, on) : Promise.resolve(null),
+      sourcesRoot ? C.linkScript({ op: "sources", sourcesRoot }, on) : Promise.resolve({ sources: [] }),
+    ]);
+    if (on !== this.on) return;
+    const items = [];
+    for (const sk of d?.skills ?? []) {
+      items.push({ ...sk, key: `catalog:${sk.name}`, sourceKind: "catalog", repo: catRepo, bundles: sk.bundles ?? [] });
+    }
+    const sources = s?.sources ?? [];
+    for (const src of sources) {
+      for (const sk of src.skills ?? []) {
+        items.push({ ...sk, key: `source:${String(src.repo).toLowerCase()}:${sk.name}`, sourceKind: "source", repo: src.repo, bundles: [] });
+      }
+    }
+    this.catalogIndex = {
+      state: "ready",
+      items,
+      sources,
+      orphans: d?.orphans ?? [],
+      error: d?.error ?? s?.error ?? null,
+    };
+  }
+
   // ---- the offer --------------------------------------------------------------------------
 
-  /**
-   * When the project has links to make (Missing skills, Copies) or to remove (Stale links),
-   * posts a toast once that offers to do it. A click on the toast runs
-   * "skill-bundles.update-offered". The shared key KEY.offered keeps the signature of each
-   * offer, so 2 copies and later reads do not show the same offer again.
-   */
   offerLinks() {
     const p = this.proj;
     if (shared(KEY.offerUpdate) === false || !this.linkable() || this.job()) return;
     const link = toLink(p.rows).sort();
     const remove = toRemove(p.rows).sort();
-    const retired = p.info?.retired ?? 0; // links in a folder that the mod no longer uses (.codex/skills)
-    const indexStale = p.info?.skillsIndexStale ? 1 : 0; // .agents/skills.json needs creating or updating
+    const retired = p.info?.retired ?? 0;
+    const indexStale = p.info?.skillsIndexStale ? 1 : 0;
     const offered = shared(KEY.offered) ?? {};
     const where = `${p.machine ?? ""}|${p.root}`;
     if (!link.length && !remove.length && !retired && !indexStale) {
-      // Nothing to do: forget the old offer, so the same skills give a new offer later.
       if (offered[where]) { const { [where]: _gone, ...rest } = offered; setShared(KEY.offered, rest); }
       return;
     }
@@ -429,7 +612,6 @@ export default class SkillBundles extends View {
     const names = [...link, ...remove, ...(retired ? [".codex/skills"] : []), ...(indexStale ? [".agents/skills.json"] : [])];
     const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
     notify({
-      // `catalog:` is text that another person can write: the toast names a Catalog that is not the default one.
       title: fill(this.str.offerTitle, { project: p.catalogSlug && !sameSlug(p.catalogSlug, this.defaultSlug) ? `${p.name} · ${p.catalogSlug}` : p.name }),
       body: fill(this.str.offerBody, { create: link.length + indexStale, remove: remove.length + retired, list }),
       level: "warning",
@@ -438,26 +620,30 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** A click on the toast of offerLinks(): makes and removes the links of that offer. */
   applyOffered(cx) {
     const o = shared(KEY.offerNow);
-    // The clones of this copy are the ones of this.on: an offer of another machine waits for a copy that shows it.
     if (!o?.root || (o.machine ?? null) !== this.on || !((o.link?.length ?? 0) + (o.remove?.length ?? 0) + (o.retired ?? 0) + (o.indexStale ?? 0))) return;
-    // The offer was read with the clones of its project: the focus can be on a project of another Catalog now.
     if (!o.clones?.clone && !o.clones?.sourcesRoot) return;
     const project = { state: "ready", root: o.root, machine: o.machine ?? null, name: o.name, clones: o.clones };
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { link: o.link, remove: o.remove }), project);
   }
 
-  /**
-   * Reads again when the focus moves to another folder, a setting changes or an action ends.
-   * It runs in render, where cx.notify() is not allowed: the read starts on a timer.
-   */
+  currentSettingsKey() {
+    return [shared(KEY.catalog), shared(KEY.clone), shared(KEY.gitUrl), JSON.stringify(shared(KEY.clones) ?? null), JSON.stringify(shared(KEY.choice) ?? null), JSON.stringify(shared(KEY.channels) ?? null)].map((v) => String(v ?? "")).join("|");
+  }
+
   watchChanges(cx) {
     const loc = location();
     const locKey = `${loc.machine ?? ""}|${loc.cwd ?? ""}`;
-    const settingsKey = [shared(KEY.catalog), shared(KEY.clone), shared(KEY.gitUrl), JSON.stringify(shared(KEY.clones) ?? null), JSON.stringify(shared(KEY.choice) ?? null)].map((v) => String(v ?? "")).join("|");
+    const settingsKey = this.currentSettingsKey();
     const changed = shared(KEY.changed)?.at ?? 0;
+    const gitEv = shared("git-client.changed");
+    if (gitEv?.at && gitEv.at !== this.gitChangedAt) {
+      this.gitChangedAt = gitEv.at;
+      if (this.cat.state === "ready" && (gitEv.on ?? null) === this.on && samePath(gitEv.root, this.cat.dir)) {
+        cx.timer.after(1, (cx) => this.syncFromGitClient(cx));
+      }
+    }
     if (settingsKey !== this.settingsKey) {
       this.settingsKey = settingsKey;
       this.locKey = locKey;
@@ -471,20 +657,17 @@ export default class SkillBundles extends View {
 
   // ---- the person's own clone -------------------------------------------------------------
 
-  /** The running action, if it is not stale. */
   job() {
     const j = shared(KEY.job);
     return j && Date.now() - (j.at ?? 0) < JOB_STALE_MS ? j : null;
   }
 
-  /** What the person must know about their own clone (it does not stop the links), or null. */
   cloneNote() {
     const ref = this.cat.ref;
     if (!ref?.problem) return null;
     return fill(this.str[`problem_${ref.problem}`], { branch: ref.current ?? "" });
   }
 
-  /** The fixes for a problem of the person's own clone (ownCloneRef): [{ id, label, tip, kind, run }]. */
   cloneFixes() {
     const ref = this.cat.ref;
     if (!this.cat.own || !ref?.problem) return [];
@@ -513,24 +696,18 @@ export default class SkillBundles extends View {
     return list;
   }
 
-  /** The key of the action that waits for a second click, or null. */
   waiting() {
     return this.confirm && this.confirm.until > Date.now() ? this.confirm.fix : null;
   }
 
-  /**
-   * A dangerous action asks for a second click within 5 s. Returns true on the second click;
-   * on the first one, the button shows "Click again to confirm".
-   */
   armed(cx, key) {
     if (this.waiting() === key) { this.confirm = null; return true; }
     this.confirm = { fix: key, until: Date.now() + 5000 };
     cx.notify();
-    cx.timer.after(5100, (cx) => cx.notify()); // the button shows its own label again
+    cx.timer.after(5100, (cx) => cx.notify());
     return false;
   }
 
-  /** Runs a git fix in the person's own clone, then fetches and reads again. */
   fixClone(cx, fix, danger) {
     if (this.job() || this.cat.state !== "ready") return;
     if (danger && !this.armed(cx, fix)) return;
@@ -551,7 +728,6 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** Opens a new space in the clone with an agent that commits and pushes (or a plain terminal). */
   agentFix(agent) {
     const folder = this.on ? this.cat.dir : C.native(this.cat.dir);
     const task = "This folder is a Git clone of a skill Catalog. Commit the changes that are not committed, with a clear message. Then bring in the new commits of the remote with git pull --rebase, and push. Ask me before you discard a change.";
@@ -560,10 +736,6 @@ export default class SkillBundles extends View {
 
   // ---- actions ----------------------------------------------------------------------------
 
-  /**
-   * Runs one action for the project, then reads again and posts a toast with what changed.
-   * `work(project)` calls this.apply() (once or more); the toast shows the sum of its results.
-   */
   act(cx, label, work, project = this.proj) {
     if (this.job() || project.state !== "ready") return;
     setShared(KEY.job, { project: project.root, label, at: Date.now() });
@@ -596,16 +768,12 @@ export default class SkillBundles extends View {
           [done.deleted.length, s.doneDeleted], [done.backedUp.length, s.doneBackedUp],
         ].filter(([n]) => n > 0).map(([n, text]) => fill(text, { n }));
         notify({ title, body: parts.join(" ") || s.doneSaved, timeout: done.backedUp.length ? 9000 : 5000 });
-        this.mode = "list";
+        if (this.subMode === "bundles") this.subMode = null;
       }
       cx.notify();
     });
   }
 
-  /**
-   * Runs link-skills.mjs "apply" in the project `p` (see the top of that file for `input`).
-   * It also changes every Copy of the project to a link. Adds the result to the toast of act().
-   */
   async apply(p, input = {}) {
     if ((p.machine ?? null) !== this.on) throw new Error(this.str.otherMachine);
     const r = await C.linkScript({ op: "apply", project: p.root, ...(p.clones ?? this.cloneInput()), ...input }, this.on);
@@ -614,7 +782,6 @@ export default class SkillBundles extends View {
     return r;
   }
 
-  /** The state of the project `p` now (after a write of the Manifest): the rows of link-skills.mjs. */
   async rowsNow(p) {
     const info = await C.linkScript({ op: "read", project: p.root, ...(p.clones ?? this.cloneInput()) }, this.on);
     if (info.error) throw new Error(info.error);
@@ -625,12 +792,10 @@ export default class SkillBundles extends View {
     await writeFileOn(project.machine ?? null, `${project.root}/skills.yaml`, formatManifest(manifest), project.manifestText);
   }
 
-  /** Link all: makes the Missing links, changes the Copies to links and removes the Stale links. */
   syncAll(cx) {
     const rows = this.proj.rows ?? [];
     const link = toLink(rows);
     const remove = toRemove(rows);
-    // Every apply also removes retired links and updates .agents/skills.json.
     if (!link.length && !remove.length && !this.proj.info?.retired && !this.proj.info?.skillsIndexStale) return;
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { link, remove }));
   }
@@ -639,46 +804,36 @@ export default class SkillBundles extends View {
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { link: [row.name] }));
   }
 
-  /** Removes the links of an Extra or a Stale skill. */
   removeLinks(cx, row) {
     this.act(cx, fill(this.str.busyRemove, { list: row.name }), (p) => this.apply(p, { remove: [row.name] }));
   }
 
-  /** Replace by link: moves the real folder of a Conflict to the Backup and links the skill. Asks for a second click. */
   replace(cx, row) {
     if (row.state !== "conflict" || this.job() || !this.armed(cx, `replace:${row.name}`)) return;
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { replace: [row.name] }));
   }
 
-  /**
-   * Deletes a Local skill: its real folders, or its links (never what a link points to).
-   * It asks for a second click: a folder does not go to the trash.
-   */
   removeLocal(cx, row) {
     if (row.state !== "local" || this.job() || !this.armed(cx, `local:${row.name}`)) return;
     this.act(cx, fill(this.str.busyRemove, { list: row.name }), (p) => this.apply(p, { deleteLocal: [row.name] }));
   }
 
-  /** Removes the old block of `npx skills` from the committed .gitignore. */
   dropGitignore(cx) {
     this.act(cx, this.str.busyGitignore, (p) => this.apply(p, { dropGitignore: true }));
   }
 
   // ---- batch actions on a group of the list --------------------------------------------------
 
-  /** The rows of a group (by its key "<kind>:<key>") in the current project. */
   groupRowsOf(key) {
     return this.proj.groups?.find((g) => `${g.kind}:${g.key}` === key)?.rows ?? [];
   }
 
-  /** Makes the Missing links (and changes the Copies) of a group. */
   linkGroup(cx, key) {
     const link = toLink(this.groupRowsOf(key));
     if (!link.length) return;
     this.act(cx, this.str.busyLink, (p) => this.apply(p, { link }));
   }
 
-  /** Keep all: adds every Extra skill to sources: in skills.yaml, in one write. */
   keepAllExtra(cx) {
     const rows = this.groupRowsOf("extra:extra").filter((r) => r.repo);
     if (!rows.length || !this.proj.manifest) return;
@@ -690,21 +845,18 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** Remove all: removes the links of every skill of the Extra or the Stale group. Extra asks for a second click. */
   removeAllLinks(cx, kind) {
     const names = this.groupRowsOf(`${kind}:${kind}`).filter((r) => r.state === "extra" || r.state === "stale").map((r) => r.name);
     if (!names.length || this.job() || (kind === "extra" && !this.armed(cx, "all:extra"))) return;
     this.act(cx, fill(this.str.busyRemove, { list: names.join(", ") }), (p) => this.apply(p, { remove: names }));
   }
 
-  /** Remove all: deletes every Local skill. Asks for a second click. */
   removeAllLocal(cx) {
     const names = this.groupRowsOf("local:local").map((r) => r.name);
     if (!names.length || this.job() || !this.armed(cx, "all:local")) return;
     this.act(cx, fill(this.str.busyRemove, { list: names.join(", ") }), (p) => this.apply(p, { deleteLocal: names }));
   }
 
-  /** Folds or unfolds a group of the list. The choice stays in this copy (localStorage). */
   toggleGroup(key, cx) {
     if (this.collapsed.has(key)) this.collapsed.delete(key);
     else this.collapsed.add(key);
@@ -712,13 +864,11 @@ export default class SkillBundles extends View {
     cx.notify();
   }
 
-  /** The Manifest with a skill kept: in `skills:` for the Catalog, in `sources:` for another repository. */
   kept(manifest, row, p = this.proj) {
     const catalog = p.catalogRepo;
     return catalog && sameRepo(row.repo, catalog) ? withSkills(manifest, [row.name]) : withSource(manifest, row.repo, [row.name]);
   }
 
-  /** Keep: adds an Extra skill to skills.yaml. */
   keepExtra(cx, row) {
     if (!this.proj.manifest || !row.repo) return;
     this.act(cx, this.str.busyWrite, async (p) => {
@@ -727,26 +877,18 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** Remove on a Source: takes the skill out of sources:, and removes its links when no Bundle asks for it. */
   dropSource(cx, row) {
     this.act(cx, fill(this.str.busyRemove, { list: row.name }), async (p) => {
       await this.writeManifest(p, withoutSource(p.manifest, row.name));
-      // Without the Source, the skill is Stale (or Extra, when it was added as one before).
       const now = (await this.rowsNow(p)).find((r) => r.name === row.name);
       if (now && (now.state === "stale" || now.state === "extra")) await this.apply(p, { remove: [row.name] });
     });
   }
 
-  /**
-   * Bundles: writes skills.yaml with the chosen Bundles (a new one when the project has none),
-   * then makes the links of the new skills and removes the links of the skills that left.
-   */
   applyBundles(cx) {
     const bundles = orderBundles([...this.pick]);
     this.act(cx, this.str.busyWrite, async (p) => {
-      // A project without a Manifest keeps its links: they are Extra skills on purpose.
       const extra = p.manifest ? [] : (p.rows ?? []).filter((r) => r.state === "extra").map((r) => r.name);
-      // `catalog:` stays when the file has it. A new file gets it when the Catalog is not the default one of the machine.
       const catalog = p.manifest?.catalog ?? (p.catalogSlug && !sameSlug(p.catalogSlug, this.defaultSlug) ? p.catalogSlug : null);
       await this.writeManifest(p, { catalog, bundles, skills: p.manifest?.skills ?? [], sources: p.manifest?.sources ?? [] });
       this.forgetChoice(p);
@@ -755,14 +897,12 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** The Catalogs that this machine knows: the default one and the ones of the table of own clones. */
   knownCatalogs() {
     const table = this.on ? this.place?.shared?.[KEY.clones] : shared(KEY.clones);
     const names = [this.defaultSlug, ...(Array.isArray(table) ? table : []).map((r) => C.repoSlug(r?.name))].filter(Boolean);
     return names.filter((n, i) => names.findIndex((x) => sameSlug(x, n)) === i);
   }
 
-  /** The Bundle picker of a project without skills.yaml: the Catalog that its Bundles come from. Every copy reads the project again. */
   chooseCatalog(slug, cx) {
     const p = this.proj;
     if (p.state !== "ready" || p.manifest || this.job() || !slug || sameSlug(slug, this.cat.slug)) return;
@@ -774,7 +914,6 @@ export default class SkillBundles extends View {
     cx.notify();
   }
 
-  /** The choice of chooseCatalog() is not needed anymore: skills.yaml names the Catalog now. */
   forgetChoice(p) {
     const all = shared(KEY.choice) ?? {};
     const key = projectKey(p.machine, p.root);
@@ -783,7 +922,6 @@ export default class SkillBundles extends View {
     setShared(KEY.choice, rest);
   }
 
-  /** Add skill: links one skill of the Clone. It goes to sources: when asked, else it is an Extra skill. */
   addSkill(cx, name) {
     const persist = this.persist && Boolean(this.proj.manifest);
     this.act(cx, this.str.busyLink, async (p) => {
@@ -792,28 +930,7 @@ export default class SkillBundles extends View {
     });
   }
 
-  /** The "repo" mode: clones the repository of the field (when it is not in the sources cache) and reads its skills. */
-  listRepo(cx) {
-    const repo = String(this.repoInput?.value?.() ?? "").trim();
-    if (!repo || this.proj.state !== "ready" || this.repoList?.state === "loading") return;
-    if (!C.validRepo(repo)) { this.repoList = { repo, state: "error", skills: [], error: this.str.repoInvalid }; cx.notify(); return; }
-    this.repoList = { repo, state: "loading", skills: [] };
-    this.query?.set_value?.("");
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const on = this.on;
-      const s = await C.ensureSource(repo, on);
-      const r = s.error ? { error: s.error } : await C.linkScript({ op: "list", dir: s.dir }, on);
-      // Another repository was asked in the meantime: this answer is old.
-      if (this.repoList?.repo !== repo) return;
-      this.repoList = r.error ? { repo, state: "error", skills: [], error: r.error } : { repo, state: "ready", skills: r.skills ?? [] };
-      cx.notify();
-    });
-  }
-
-  /** The "repo" mode: links one skill of the listed repository. It goes to sources: when asked, else it is an Extra skill. */
-  addFromRepo(cx, name) {
-    const repo = this.repoList?.repo;
+  addFromRepo(cx, name, repo) {
     if (!repo) return;
     const persist = this.persist && Boolean(this.proj.manifest);
     this.act(cx, this.str.busyLink, async (p) => {
@@ -822,26 +939,104 @@ export default class SkillBundles extends View {
     });
   }
 
-  // ---- the curation of the Catalog ---------------------------------------------------------
+  linkFromCatalog(cx, item) {
+    if (!item || !this.linkable()) return;
+    if (item.sourceKind === "source") this.addFromRepo(cx, item.name, item.repo);
+    else this.addSkill(cx, item.name);
+  }
 
-  /** Reads the skills of the Clone with their Bundles, for the "catalog" mode. */
-  loadDetails(cx) {
-    if (this.cat.state !== "ready") return;
-    const { dir } = this.cat;
+  /** Clones a Source repository entered in the Catalog bar and selects it as the active source filter. */
+  cloneAndSelectRepo(cx) {
+    const repo = String(this.repoInput?.value?.() ?? "").trim();
+    if (!repo || this.repoBusy) return;
+    if (!C.validRepo(repo)) { this.repoError = this.str.repoInvalid; cx.notify(); return; }
+    this.repoBusy = true;
+    this.repoError = null;
+    cx.notify();
     const on = this.on;
     cx.spawn(async (cx) => {
-      const d = await C.linkScript({ op: "details", clone: dir }, on);
-      if (this.cat.dir !== dir) return;
-      this.cur.details = d.error ? { skills: [], orphans: [], error: d.error } : d;
+      const s = await C.ensureSource(repo, on);
+      this.repoBusy = false;
+      if (s.error) {
+        this.repoError = s.error;
+      } else {
+        this.repoInput.set_value("");
+        this.addingRepo = false;
+        this.cf.source = repoId(repo);
+        this.cf.bundle = "all";
+        this.setTab("catalog", cx);
+        await this.loadCatalogIndex(cx, true);
+      }
       cx.notify();
     });
   }
 
-  /**
-   * Changes bundles.yaml (or deletes a skill folder) in the person's own clone. The mod commits
-   * nothing: the line under the header then says that the clone has changes, with its buttons.
-   * A clone of the mod's cache is not changed: the next fetch would discard the change.
-   */
+  // ---- inspector & folder opening ---------------------------------------------------------
+
+  selectSkill(item, cx, openNarrow = true) {
+    if (!item) { this.selected = null; this.detailOpen = false; cx.notify(); return; }
+    this.selected = {
+      key: item.key ?? `proj:${item.name}`,
+      name: item.name,
+      dir: item.dir ?? item.meta?.dir ?? null,
+      repo: item.repo ?? "",
+      sourceKind: item.sourceKind ?? "catalog",
+    };
+    this.filePreview = null;
+    this.curatingSkill = null;
+    this.detailOpen = openNarrow;
+    if (this.selected.dir) this.loadInspect(cx, this.selected.dir);
+    cx.notify();
+  }
+
+  loadInspect(cx, dir) {
+    if (!dir) return;
+    const key = `${this.on ?? ""}|${dir}`;
+    const existing = this.inspectCache.get(key);
+    if (existing && (existing.state === "loading" || existing.state === "ready")) return;
+    this.inspectCache.set(key, { state: "loading" });
+    const on = this.on;
+    cx.spawn(async (cx) => {
+      const r = await C.linkScript({ op: "inspect", dir }, on);
+      this.inspectCache.set(key, r.error ? { state: "error", error: r.error } : { state: "ready", data: r });
+      cx.notify();
+    });
+  }
+
+  previewFile(cx, dir, rel) {
+    if (!dir || !rel) return;
+    this.filePreview = { dir, rel, state: "loading" };
+    cx.notify();
+    const on = this.on;
+    cx.spawn(async (cx) => {
+      const r = await C.linkScript({ op: "inspect", dir, file: rel }, on);
+      if (this.filePreview?.dir !== dir || this.filePreview?.rel !== rel) return;
+      this.filePreview = r.error
+        ? { dir, rel, state: "error", error: r.error }
+        : { dir, rel, state: "ready", ...r };
+      cx.notify();
+    });
+  }
+
+  openFolder(cx, dir) {
+    if (!dir) return;
+    if (this.on) {
+      run("space.new", { name: baseName(dir), folder: dir, machine: this.on });
+      return;
+    }
+    cx.spawn(async () => {
+      const plat = window()?.platform;
+      const nativeDir = C.native(dir);
+      const [cmd, args] = plat === "windows" ? ["explorer.exe", [nativeDir]] : plat === "darwin" ? ["open", [dir]] : ["xdg-open", [dir]];
+      const r = await C.sh(cmd, args);
+      if (r.code !== 0 && cmd !== "explorer.exe") {
+        notify({ title: this.str.openFolder, body: r.err || r.out || "Failed", level: "error" });
+      }
+    });
+  }
+
+  // ---- the curation of the Catalog ---------------------------------------------------------
+
   curate(cx, input, after = null) {
     if (this.job() || this.cat.state !== "ready") return;
     if (!this.cat.own) { this.error = { text: this.str.curateOwnOnly }; cx.notify(); return; }
@@ -859,20 +1054,16 @@ export default class SkillBundles extends View {
       } catch (e) { failed = errorText(e); }
       this.running = false;
       setShared(KEY.job, null);
+      this.inspectCache.clear();
       if (failed) this.error = { text: failed };
       else after?.();
-      // Every copy reads the Catalog again: a Bundle has other skills now.
       setShared(KEY.changed, { project: this.proj.root ?? null, at: Date.now() });
+      await this.loadCatalog(cx, false);
+      await this.loadCatalogIndex(cx, true);
       cx.notify();
-      this.loadDetails(cx);
-      this.reload(cx, false);
     });
   }
 
-  /**
-   * Create bundles.yaml: makes the person's own clone a Catalog (an empty `core` Bundle), then
-   * opens the curation on the skills without a Bundle. The mod commits nothing.
-   */
   createCatalogFile(cx) {
     const c = this.cat;
     if (this.job() || c.state !== "error" || !c.missing || !c.own) return;
@@ -892,67 +1083,241 @@ export default class SkillBundles extends View {
       setShared(KEY.job, null);
       if (failed) this.error = { text: failed };
       setShared(KEY.changed, { project: this.proj.root ?? null, at: Date.now() });
-      if (!failed && this.cat.state === "ready") { this.cur.orphans = true; this.setMode("catalog", cx); }
+      if (!failed && this.cat.state === "ready") {
+        this.cf.bundle = "orphans";
+        this.setTab("catalog", cx);
+        await this.loadCatalogIndex(cx, true);
+      }
       cx.notify();
     });
   }
 
-  /** Opens (or closes, with null) the Bundles of one skill of the Clone. */
-  curateSkill(name, cx) {
-    const skill = this.cur.details?.skills.find((s) => s.name === name) ?? null;
-    this.cur.skill = skill?.name ?? null;
-    this.cur.pick = new Set(skill?.bundles ?? []);
+  startEditSkillBundles(skill, cx) {
+    if (!skill) { this.curatingSkill = null; cx.notify(); return; }
+    this.curatingSkill = skill.name;
+    this.curPick = new Set(skill.bundles ?? []);
     this.error = null;
     cx.notify();
   }
 
-  /** Saves the Bundles chosen for the skill of the "catalog" mode. */
   saveSkillBundles(cx) {
-    const skill = this.cur.details?.skills.find((s) => s.name === this.cur.skill);
-    if (!skill) return;
-    const assign = [...this.cur.pick].filter((b) => !skill.bundles.includes(b)).map((bundle) => ({ skill: skill.name, bundle }));
-    const unassign = skill.bundles.filter((b) => !this.cur.pick.has(b)).map((bundle) => ({ skill: skill.name, bundle }));
-    if (!assign.length && !unassign.length) { this.cur.skill = null; cx.notify(); return; }
-    this.curate(cx, { assign, unassign }, () => { this.cur.skill = null; });
+    const item = this.catalogIndex.items.find((s) => s.sourceKind === "catalog" && s.name === this.curatingSkill);
+    if (!item) return;
+    const assign = [...this.curPick].filter((b) => !item.bundles.includes(b)).map((bundle) => ({ skill: item.name, bundle }));
+    const unassign = item.bundles.filter((b) => !this.curPick.has(b)).map((bundle) => ({ skill: item.name, bundle }));
+    if (!assign.length && !unassign.length) { this.curatingSkill = null; cx.notify(); return; }
+    this.curate(cx, { assign, unassign }, () => { this.curatingSkill = null; });
   }
 
-  /** Creates the Bundle of the 2 fields, and chooses it for the skill that is open. */
   createBundle(cx) {
     const name = String(this.bundleName?.value?.() ?? "").trim();
     const description = String(this.bundleDesc?.value?.() ?? "").trim();
     if (!name) return;
     this.curate(cx, { createBundle: [{ name, description }] }, () => {
-      if (this.cur.skill) this.cur.pick.add(name);
+      if (this.curatingSkill) this.curPick.add(name);
       this.bundleName.set_value("");
       this.bundleDesc.set_value("");
     });
   }
 
-  /** Deletes a Bundle (not its skills) or a skill folder of the Clone. Asks for a second click. */
   curateDelete(cx, kind, name) {
     if (this.job() || !this.armed(cx, `${kind}:${name}`)) return;
-    this.curate(cx, kind === "bundle" ? { deleteBundle: [name] } : { deleteSkill: [name] });
+    this.curate(cx, kind === "bundle" ? { deleteBundle: [name] } : { deleteSkill: [name] }, () => {
+      if (kind === "skill" && this.selected?.name === name) {
+        this.selected = null;
+        this.detailOpen = false;
+      }
+    });
   }
 
-  // ---- views ------------------------------------------------------------------------------
+  /** Opens the active Catalog clone in the git-client mod in dialog mode (on the Branches tab). */
+  openInGit() {
+    if (this.cat.state !== "ready" || !this.cat.dir || gitClientOff()) return;
+    this.channelOpen = false;
+    this.branchQuery?.set_value?.("");
+    openOverlay({
+      mod: "git-client",
+      kind: "dialog",
+      width: 0.82,
+      height: 0.85,
+      props: { folder: this.cat.dir, on: this.on, tab: "branches", modal: true },
+    });
+  }
+
+  /** Fetches origin in the background when the channel picker opens so remote branches are up to date. */
+  refreshChannels(cx) {
+    if (this.cat.state !== "ready" || !this.cat.dir || this.fetchingChannels || this.job()) return;
+    const { slug, dir, own } = this.cat;
+    const on = this.on;
+    this.fetchingChannels = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        await C.fetchOrigin(dir, on);
+        const meta = await C.linkScript({ op: "channels", clone: dir, own }, on);
+        if (this.cat.state === "ready" && this.cat.dir === dir && this.on === on && !meta?.error) {
+          const chosen = this.chosenBranchFor(slug, this.place?.shared ?? {});
+          const channel = this.buildChannelState(meta, chosen, this.cat.channel?.missingBranch ?? null, own);
+          const ref = own ? await C.ownCloneRef(dir, on, channel.channels.map((c) => c.branch)) : this.cat.ref;
+          this.cat = { ...this.cat, commit: meta.commit || this.cat.commit, ref, channel };
+        }
+      } catch {}
+      this.fetchingChannels = false;
+      cx.notify();
+    });
+  }
+
+  /** Syncs skill-bundles after git-client modifies or switches branches in the active Catalog clone. */
+  syncFromGitClient(cx) {
+    if (this.reading || this.job() || this.cat.state !== "ready") return;
+    const { slug, dir, own, channel } = this.cat;
+    const on = this.on;
+    this.inspectCache.clear();
+    cx.spawn(async (cx) => {
+      try {
+        if (!own) {
+          const meta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+          if (meta?.currentBranch && meta.currentBranch !== channel?.activeBranch) {
+            const def = meta.defaultBranch ?? meta.defaultRemoteBranch ?? channel?.defaultBranch ?? null;
+            const all = { ...(shared(KEY.channels) ?? {}) };
+            const slugKey = slug.toLowerCase();
+            if (def && meta.currentBranch === def) delete all[slugKey];
+            else all[slugKey] = meta.currentBranch;
+            setShared(KEY.channels, Object.keys(all).length ? all : null);
+            this.settingsKey = this.currentSettingsKey();
+          }
+        }
+      } catch {}
+      this.reload(cx, false);
+    });
+  }
+
+  /** Switches the active Catalog clone (cache or clean own clone) to another release channel or branch. */
+  switchChannel(cx, branchOrNull) {
+    if (this.job() || this.cat.state !== "ready") return;
+    const { slug, dir, own, channel, ref } = this.cat;
+    const on = this.on;
+    const defaultBranch = channel?.defaultBranch ?? channel?.defaultRemoteBranch ?? null;
+    if (own) {
+      if (ref?.problem === "dirty") { this.error = { text: this.str.channelOwnDirty }; cx.notify(); return; }
+      const target = branchOrNull || defaultBranch;
+      if (!target) return;
+      this.channelOpen = false;
+      this.branchQuery?.set_value?.("");
+      setShared(KEY.job, { project: null, label: fill(this.str.busyChannel, { channel: target }), at: Date.now() });
+      this.running = true;
+      this.error = null;
+      cx.notify();
+      cx.spawn(async (cx) => {
+        let failed = null;
+        try {
+          failed = await C.checkoutOwnBranch(dir, target, on);
+        } catch (e) {
+          failed = errorText(e);
+        }
+        this.inspectCache.clear();
+        this.running = false;
+        setShared(KEY.job, null);
+        if (failed) this.error = { text: failed };
+        this.changedAt = Date.now();
+        setShared(KEY.changed, { project: this.proj.root ?? null, at: this.changedAt });
+        try {
+          await this.loadCatalog(cx, false);
+          await this.loadProject(cx);
+          if (this.tab === "catalog" || this.catalogIndex.state === "ready") await this.loadCatalogIndex(cx, true);
+        } catch (e) {
+          this.error ??= { text: errorText(e) };
+        }
+        cx.notify();
+      });
+      return;
+    }
+    const slugKey = slug.toLowerCase();
+    this.channelOpen = false;
+    this.branchQuery?.set_value?.("");
+    const label = branchOrNull || channel?.defaultLabel || defaultBranch || "default";
+    setShared(KEY.job, { project: null, label: fill(this.str.busyChannel, { channel: label }), at: Date.now() });
+    this.running = true;
+    this.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let failed = null;
+      try {
+        const ferr = await C.fetchOrigin(dir, on);
+        const meta = await C.linkScript({ op: "channels", clone: dir, own: false }, on);
+        const def = meta?.defaultBranch ?? meta?.defaultRemoteBranch ?? defaultBranch ?? null;
+        const target = branchOrNull || def || null;
+        const co = await C.checkoutCacheBranch(dir, target, on);
+        if (co.missingBranch) {
+          failed = fill(this.str.channelMissing, { branch: co.missingBranch });
+        } else if (co.error) {
+          failed = co.error;
+        } else {
+          if (ferr) failed = ferr;
+          const all = { ...(shared(KEY.channels) ?? {}) };
+          if (!branchOrNull || branchOrNull === def) delete all[slugKey];
+          else all[slugKey] = branchOrNull;
+          setShared(KEY.channels, Object.keys(all).length ? all : null);
+          this.settingsKey = this.currentSettingsKey();
+        }
+        const times = shared(KEY.fetched) ?? {};
+        const fetchKey = on ? `${on}|${dir}` : dir;
+        setShared(KEY.fetched, { ...times, [fetchKey]: Date.now() });
+      } catch (e) {
+        failed = errorText(e);
+      }
+      this.inspectCache.clear();
+      this.running = false;
+      setShared(KEY.job, null);
+      if (failed) this.error = { text: failed };
+      this.changedAt = Date.now();
+      setShared(KEY.changed, { project: this.proj.root ?? null, at: this.changedAt });
+      try {
+        await this.loadCatalog(cx, false);
+        await this.loadProject(cx);
+        if (this.tab === "catalog" || this.catalogIndex.state === "ready") await this.loadCatalogIndex(cx, true);
+      } catch (e) {
+        this.error ??= { text: errorText(e) };
+      }
+      cx.notify();
+    });
+  }
+
+  // ---- views & navigation -----------------------------------------------------------------
 
   openDialog() {
-    openOverlay({ mod: MOD, kind: "dialog", width: 620, height: 680, props: { part: "dialog", lang: this.lang } });
+    openOverlay({ mod: MOD, kind: "dialog", width: 0.82, height: 0.85, props: { part: "dialog", lang: this.lang } });
   }
 
-  /** Opens the Settings tab of the mods-hub dialog on the section of this mod (both are kept in its shared state). */
   openSettings() {
     setShared("mods-hub", { ...(shared("mods-hub") ?? {}), tab: "settings", section: MOD });
     run("mod.open", { name: "mods-hub" });
   }
 
-  setMode(mode, cx) {
-    this.mode = mode;
+  setTab(tab, cx) {
+    this.tab = tab;
+    this.userChoseTab = true;
+    this.subMode = null;
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
     this.error = null;
-    // Only the Bundles of the Catalog are kept; an unknown one drops on save.
-    if (mode === "bundles") this.pick = new Set((this.proj.manifest?.bundles ?? ["core"]).filter((b) => b === "core" || this.cat.catalog?.bundles.has(b)));
-    if (mode === "add" || mode === "repo" || mode === "catalog") { this.persist = false; this.query?.set_value?.(""); }
-    if (mode === "catalog") { this.cur.skill = null; this.loadDetails(cx); }
+    if (tab === "catalog") {
+      cx.spawn(async (cx) => { await this.loadCatalogIndex(cx, false); cx.notify(); });
+    }
+    cx.notify();
+  }
+
+  setSubMode(sub, cx) {
+    this.subMode = sub;
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
+    this.error = null;
+    if (sub === "bundles") {
+      this.pick = new Set((this.proj.manifest?.bundles ?? ["core"]).filter((b) => b === "core" || this.cat.catalog?.bundles.has(b)));
+    }
+    if (sub === "manageBundles") {
+      cx.spawn(async (cx) => { await this.loadCatalogIndex(cx, false); cx.notify(); });
+    }
     cx.notify();
   }
 
@@ -963,33 +1328,113 @@ export default class SkillBundles extends View {
     cx.notify();
   }
 
+  toggleAttr(target, attr, cx) {
+    if (target.attrs.has(attr)) target.attrs.delete(attr);
+    else target.attrs.add(attr);
+    cx.notify();
+  }
+
+  clearFilters(which, cx) {
+    this.bundleFilterOpen = null;
+    this.bundleQuery?.set_value?.("");
+    if (which === "project") {
+      this.projQuery?.set_value?.("");
+      this.pf = { state: "all", bundle: "all", attrs: new Set(), sort: "grouped" };
+    } else {
+      this.catQuery?.set_value?.("");
+      this.cf = { source: "all", proj: "all", bundle: "all", attrs: new Set(), sort: "name" };
+    }
+    cx.notify();
+  }
+
   model() {
     const p = this.proj;
     const ready = p.state === "ready";
+    const projQueryText = String(this.projQuery?.value?.() ?? "").trim();
+    const catQueryText = String(this.catQuery?.value?.() ?? "").trim();
+
+    const filteredProjRows = ready ? filterProjectRows(p.rows, {
+      query: projQueryText,
+      stateFilter: this.pf.state,
+      bundleFilter: this.pf.bundle,
+      attrs: this.pf.attrs,
+      sort: this.pf.sort,
+    }, p.catalogRepo) : [];
+    const filteredGroups = ready && this.pf.sort === "grouped"
+      ? groupRows(filteredProjRows, p.manifest, p.catalogRepo)
+      : [];
+
+    const inProjectMap = new Map(ready ? p.rows.map((r) => [r.name, r]) : []);
+    const filteredCatalog = filterCatalogItems(this.catalogIndex.items, {
+      query: catQueryText,
+      sourceFilter: this.cf.source,
+      projFilter: this.cf.proj,
+      bundleFilter: this.cf.bundle,
+      attrs: this.cf.attrs,
+      sort: this.cf.sort,
+    }, new Set(inProjectMap.keys()));
+
+    // Resolve live selected item + inspect state
+    let sel = null;
+    if (this.selected) {
+      const row = inProjectMap.get(this.selected.name) ?? null;
+      const catItem = this.catalogIndex.items.find((it) => it.key === this.selected.key)
+        ?? this.catalogIndex.items.find((it) => it.name === this.selected.name && (!this.selected.repo || sameRepo(it.repo, this.selected.repo)))
+        ?? null;
+      const dir = row?.meta?.dir ?? catItem?.dir ?? this.selected.dir ?? null;
+      const inspectKey = dir ? `${this.on ?? ""}|${dir}` : null;
+      const inspect = inspectKey ? (this.inspectCache.get(inspectKey) ?? null) : null;
+      sel = {
+        ...this.selected,
+        dir,
+        row,
+        catItem,
+        meta: row?.meta ?? catItem ?? null,
+        bundles: catItem?.bundles ?? (row?.from ?? []).filter((f) => f !== "sources"),
+        inspect,
+      };
+    }
+
     return {
       str: this.str,
       lang: this.lang,
       part: this.part,
+      wide: this.panelW >= 760,
+      panelW: this.panelW,
+      splitId: this.splitId,
+      listWidth: this.listWidth(),
       cat: this.cat,
       proj: p,
       job: this.job(),
       error: this.error,
-      mode: this.mode,
+      tab: this.tab,
+      subMode: this.subMode,
       pick: this.pick,
       persist: this.persist,
-      query: this.query,
+      projQuery: this.projQuery,
+      catQuery: this.catQuery,
+      projQueryText,
+      catQueryText,
+      pf: this.pf,
+      cf: this.cf,
+      filteredProjRows,
+      filteredGroups,
+      budget: ready ? projectBudget(p.rows) : null,
+      inProjectMap,
+      catalogIndex: this.catalogIndex,
+      filteredCatalog,
+      addingRepo: this.addingRepo,
+      repoBusy: this.repoBusy,
+      repoError: this.repoError,
       repoInput: this.repoInput,
-      cur: this.cur,
       bundleName: this.bundleName,
       bundleDesc: this.bundleDesc,
-      repoList: this.repoList,
       hasCatalog: this.cat.state === "ready",
       sources: shared(KEY.sources) ?? {},
       sourcing: new Set(sourcing.keys()),
       srcErrors: this.srcErrors,
       srcId: (repo) => sourceId(this.on, repo),
-      filter: String(this.query?.value?.() ?? "").trim().toLowerCase(),
-      plain: ready && !p.manifest, // no Manifest: the links of the project are Extra skills
+      plain: ready && !p.manifest,
       linkable: this.linkable(),
       work: ready ? toLink(p.rows).length + toRemove(p.rows).length + (p.info?.retired ?? 0) + (p.info?.skillsIndexStale ? 1 : 0) : 0,
       pending: ready ? pending(p.counts) : 0,
@@ -997,14 +1442,32 @@ export default class SkillBundles extends View {
       fixes: this.cloneFixes(),
       waiting: this.waiting(),
       collapsed: this.collapsed,
-      settingSlug: this.cat.slug ?? null, // the name by which the mod found the Catalog (the setting, or catalog: of skills.yaml)
-      // The Bundle picker of a project without skills.yaml offers these Catalogs, when there is more than one.
+      settingSlug: this.cat.slug ?? null,
       catalogs: ready && !p.manifest ? this.knownCatalogs() : [],
       defaultSlug: this.defaultSlug,
+      sel,
+      detailOpen: this.detailOpen,
+      detailTab: this.detailTab,
+      mdSource: this.mdSource,
+      filePreview: this.filePreview,
+      curatingSkill: this.curatingSkill,
+      curPick: this.curPick,
+      channelOpen: this.channelOpen,
+      bundleFilterOpen: this.bundleFilterOpen,
+      bundleQuery: this.bundleQuery,
+      bundleQueryText: String(this.bundleQuery?.value?.() ?? "").trim(),
+      showOtherBranches: this.showOtherBranches,
+      fetchingChannels: this.fetchingChannels,
+      canOpenGit: !gitClientOff(),
+      branchQuery: this.branchQuery,
+      branchQueryText: String(this.branchQuery?.value?.() ?? "").trim(),
       a: {
+        resize: (w, cx) => { if (Math.abs(this.panelW - w) > 4) { this.panelW = w; cx.notify(); } },
+        saveListWidth: (px) => this.saveListWidth(px),
         reload: (cx) => this.reload(cx, true),
         settings: () => this.openSettings(),
-        mode: (m, cx) => this.setMode(m, cx),
+        tab: (t, cx) => this.setTab(t, cx),
+        subMode: (s, cx) => this.setSubMode(s, cx),
         toggle: (name, cx) => this.togglePick(name, cx),
         chooseCatalog: (slug, cx) => this.chooseCatalog(slug, cx),
         persist: (cx) => { this.persist = !this.persist; cx.notify(); },
@@ -1022,18 +1485,54 @@ export default class SkillBundles extends View {
         removeAllLocal: (cx) => this.removeAllLocal(cx),
         dropSource: (row, cx) => this.dropSource(cx, row),
         applyBundles: (cx) => this.applyBundles(cx),
-        addSkill: (name, cx) => this.addSkill(cx, name),
-        listRepo: (cx) => this.listRepo(cx),
-        addFromRepo: (name, cx) => this.addFromRepo(cx, name),
+        linkFromCatalog: (item, cx) => this.linkFromCatalog(cx, item),
+        toggleAddRepo: (cx) => { this.addingRepo = !this.addingRepo; this.repoError = null; cx.notify(); },
+        cloneRepo: (cx) => this.cloneAndSelectRepo(cx),
         updateSource: (repo, cx) => this.updateSource(cx, repo),
-        curateSkill: (name, cx) => this.curateSkill(name, cx),
-        curatePick: (bundle, cx) => { if (this.cur.pick.has(bundle)) this.cur.pick.delete(bundle); else this.cur.pick.add(bundle); cx.notify(); },
-        curateSave: (cx) => this.saveSkillBundles(cx),
-        curateOrphans: (cx) => { this.cur.orphans = !this.cur.orphans; cx.notify(); },
+        pfState: (v, cx) => { this.pf.state = v; cx.notify(); },
+        pfBundle: (v, cx) => { this.pf.bundle = v; this.bundleFilterOpen = null; this.bundleQuery?.set_value?.(""); cx.notify(); },
+        pfAttr: (v, cx) => this.toggleAttr(this.pf, v, cx),
+        pfSort: (v, cx) => { this.pf.sort = v; cx.notify(); },
+        cfSource: (v, cx) => { this.cf.source = v; cx.notify(); },
+        cfProj: (v, cx) => { this.cf.proj = v; cx.notify(); },
+        cfBundle: (v, cx) => { this.cf.bundle = v; this.bundleFilterOpen = null; this.bundleQuery?.set_value?.(""); cx.notify(); },
+        toggleBundleFilter: (which, cx) => {
+          this.bundleFilterOpen = this.bundleFilterOpen === which ? null : which;
+          this.bundleQuery?.set_value?.("");
+          cx.notify();
+        },
+        closeBundleFilter: (cx) => {
+          if (!this.bundleFilterOpen) return;
+          this.bundleFilterOpen = null;
+          this.bundleQuery?.set_value?.("");
+          cx.notify();
+        },
+        cfAttr: (v, cx) => this.toggleAttr(this.cf, v, cx),
+        cfSort: (v, cx) => { this.cf.sort = v; cx.notify(); },
+        clearFilters: (w, cx) => this.clearFilters(w, cx),
+        select: (item, cx) => this.selectSkill(item, cx, true),
+        closeDetail: (cx) => { this.detailOpen = false; cx.notify(); },
+        detailTab: (t, cx) => { this.detailTab = t; cx.notify(); },
+        toggleMdSource: (cx) => { this.mdSource = !this.mdSource; cx.notify(); },
+        previewFile: (dir, rel, cx) => this.previewFile(cx, dir, rel),
+        closePreview: (cx) => { this.filePreview = null; cx.notify(); },
+        openFolder: (dir, cx) => this.openFolder(cx, dir),
+        editSkillBundles: (skill, cx) => this.startEditSkillBundles(skill, cx),
+        curPick: (b, cx) => { if (this.curPick.has(b)) this.curPick.delete(b); else this.curPick.add(b); cx.notify(); },
+        saveSkillBundles: (cx) => this.saveSkillBundles(cx),
         createBundle: (cx) => this.createBundle(cx),
         createCatalogFile: (cx) => this.createCatalogFile(cx),
         curateDelete: (kind, name, cx) => this.curateDelete(cx, kind, name),
         dropGitignore: (cx) => this.dropGitignore(cx),
+        toggleChannel: (cx) => {
+          this.channelOpen = !this.channelOpen;
+          if (this.channelOpen) this.refreshChannels(cx);
+          else this.branchQuery?.set_value?.("");
+          cx.notify();
+        },
+        toggleOtherBranches: (cx) => { this.showOtherBranches = !this.showOtherBranches; cx.notify(); },
+        switchChannel: (branch, cx) => this.switchChannel(cx, branch),
+        openInGit: (cx) => { this.openInGit(); cx.notify(); },
         open: () => this.openDialog(),
       },
     };

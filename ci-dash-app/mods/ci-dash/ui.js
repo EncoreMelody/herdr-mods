@@ -64,7 +64,7 @@ export function pill(t, { label, color, glyph, symbol, spin = false, code = fals
 /** A prominent tinted label for a workflow name on the first line of a run. */
 export function workflowBadge(t, label) {
   return h_flex().h(22).px(8).flex_none().max_w(200).items_center().rounded(6)
-    .text_size(12).font_semibold()
+    .text_size(12).font_medium()
     .bg(tint(t.accent, "26")).border_1().border_color(tint(t.accent, "55")).text_color(t.accent)
     .child(div().truncate().child(label));
 }
@@ -72,7 +72,7 @@ export function workflowBadge(t, label) {
 /** `NEEDS ATTENTION  2  ─────────`. `meta` is a dim note that shrinks first. */
 export function section(t, label, count, color, meta = "") {
   return h_flex().flex_none().w_full().px(14).pt(14).pb(4).gap(8).items_center()
-    .child(div().flex_none().text_size(11).font_semibold().text_color(color || t.muted).child(label))
+    .child(div().flex_none().text_size(11).font_medium().text_color(color || t.muted).child(label))
     .child(div().flex_none().text_size(11).text_color(t.dim).child(String(count)))
     .when(Boolean(meta), (e) => e.child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(meta)))
     .child(div().flex_1().min_w(8).h(1).bg(t.border));
@@ -114,7 +114,7 @@ export function segmented(t, id, options, value, onPick) {
       const on = option === value;
       return div().id(`${id}-${option}`).h_full().px(16).flex().items_center().text_size(12).cursor_pointer()
         .when(i > 0, (e) => e.border_l(1).border_color(t.border))
-        .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_semibold())
+        .bg(on ? tint(t.accent, "33") : t.background).text_color(on ? t.accent : t.muted).when(on, (e) => e.font_medium())
         .hover((s) => s.bg(on ? tint(t.accent, "33") : t.hover))
         .on_click((_e, cx) => onPick(option, cx)).child(option);
     }));
@@ -130,12 +130,12 @@ export function stepper(t, id, steps, current, wide, onGo) {
     const n = i + 1, done = n < current, active = n === current;
     if (i > 0) items.push(div().flex_1().min_w(6).h(1).bg(n <= current ? tint(t.ansi2, "88") : t.border));
     items.push(h_flex().id(`${id}-${n}`).flex_none().gap(6).items_center().when(done, (e) => e.cursor_pointer().on_click((_e, cx) => onGo(n, cx)))
-      .child(div().size(20).rounded(10).flex_none().flex().items_center().justify_center().text_size(11).font_semibold()
+      .child(div().size(20).rounded(10).flex_none().flex().items_center().justify_center().text_size(11).font_medium()
         .bg(active ? t.accent : done ? tint(t.ansi2, "33") : t.raised)
         .text_color(active ? t.accent_foreground : done ? t.ansi2 : t.dim)
         .child(done ? "✓" : String(n)))
       .when(wide || active, (e) => e.child(div().text_size(12).text_color(active ? t.foreground : done ? t.muted : t.dim)
-        .when(active, (x) => x.font_semibold()).child(label))));
+        .when(active, (x) => x.font_medium()).child(label))));
   });
   return h_flex().id(id).flex_none().w_full().px(14).py(10).gap(8).items_center().children(items);
 }

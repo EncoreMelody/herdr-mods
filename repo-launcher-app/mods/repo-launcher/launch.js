@@ -2,7 +2,7 @@
 // space, or in a new space.
 
 import { spaces, panes, run } from "herdr";
-import { ACCOUNT_AGENTS, isInside, isWindows, powershell } from "./scan.js";
+import { ACCOUNT_AGENTS, isInside, isWindows, pathKey, powershell } from "./scan.js";
 
 /**
  * Splits a text of arguments like a shell: spaces separate the arguments,
@@ -60,19 +60,23 @@ export async function agentArgv(agent, extraArgs, account) {
 /**
  * The open spaces of `machine` (null: this computer) that work in `repo`: a
  * space with a terminal whose live folder is in the repository.
+ * When `exact` is true (e.g. a pinned home folder `~`), match the folder itself
+ * instead of descendants so subfolders do not falsely match.
  *
  * The space of the repository comes first: its name is the repository's
  * (Herdr names a space after the repository of its first terminal), then
  * its start folder is in the repository, then the shown space; then the
  * space with the most terminals there.
  */
-export function spacesFor(repoPath, machine = null, allSpaces = spaces(), allPanes = panes()) {
-  const repoName = repoPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop().toLowerCase();
+export function spacesFor(repoPath, machine = null, allSpaces = spaces(), allPanes = panes(), opts = {}) {
+  const { exact = false, name = null } = opts;
+  const matchDir = (cwd, dir) => (exact ? Boolean(cwd && dir && pathKey(cwd) === pathKey(dir)) : isInside(cwd, dir));
+  const repoName = (name ?? repoPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop()).toLowerCase();
   const inRepo = new Map(); // tab id -> [panes in the repository, all panes]
   for (const p of allPanes) {
     if (!p.terminal) continue;
     const [hit, all] = inRepo.get(p.tab) ?? [0, 0];
-    inRepo.set(p.tab, [hit + (isInside(p.cwd, repoPath) ? 1 : 0), all + 1]);
+    inRepo.set(p.tab, [hit + (matchDir(p.cwd, repoPath) ? 1 : 0), all + 1]);
   }
   const share = (s) => {
     let hit = 0;
@@ -86,7 +90,7 @@ export function spacesFor(repoPath, machine = null, allSpaces = spaces(), allPan
   };
   // `folder` is where a space was made, not where it works now, so it only
   // breaks ties.
-  const rank = (s) => (s.name.toLowerCase() === repoName ? 4 : 0) + (isInside(s.folder, repoPath) ? 2 : 0) + (s.active ? 1 : 0);
+  const rank = (s) => (s.name.toLowerCase() === repoName ? 4 : 0) + (matchDir(s.folder, repoPath) ? 2 : 0) + (s.active ? 1 : 0);
   return allSpaces
     .filter((s) => (s.machine ?? null) === (machine ?? null))
     .map((s) => ({ s, rank: rank(s), share: share(s) }))
@@ -105,9 +109,9 @@ export function spacesFor(repoPath, machine = null, allSpaces = spaces(), allPan
  * `target`: "new" (a new space) or the id of an open space of that machine.
  * Without it, `reuse` picks the space.
  */
-export function open(repoPath, { argv = null, name = undefined, reuse = true, mode = "tab", machine = null, windows = isWindows(), target = null } = {}) {
+export function open(repoPath, { argv = null, name = undefined, reuse = true, mode = "tab", machine = null, windows = isWindows(), target = null, exact = false } = {}) {
   const folder = windows ? repoPath.replace(/\//g, "\\") : repoPath;
-  const own = spacesFor(repoPath, machine);
+  const own = spacesFor(repoPath, machine, undefined, undefined, { exact });
   const space = target === "new" ? null
     : target ? spaces().find((s) => s.id === target) ?? null
     : reuse ? own[0] : null;
@@ -119,7 +123,7 @@ export function open(repoPath, { argv = null, name = undefined, reuse = true, mo
   }
   // Some layouts (a board of agents, say) show the focused pane, not the
   // selected space, so the space is shown by focusing one of its panes.
-  const pane = paneOf(space, repoPath);
+  const pane = paneOf(space, repoPath, undefined, exact);
   // "Go to space" needs a terminal that works in the repository already.
   if (mode === "go" && !argv && own.some((s) => s.id === space.id)) {
     run("space.select", { id: space.id });
@@ -166,11 +170,11 @@ export function openFree({ argv = null, name = undefined, target = "new", mode =
  * shown tab when it works in the repository, else one that works there,
  * else any terminal pane of the space.
  */
-export function paneOf(space, repoPath, allPanes = panes()) {
+export function paneOf(space, repoPath, allPanes = panes(), exact = false) {
   const tabIds = new Set(space.tabs.map((t) => t.id));
   const activeTab = space.tabs.find((t) => t.active)?.id;
   const mine = allPanes.filter((p) => p.terminal && tabIds.has(p.tab));
-  const inRepo = repoPath ? mine.filter((p) => isInside(p.cwd, repoPath)) : [];
+  const inRepo = repoPath ? mine.filter((p) => (exact ? Boolean(p.cwd && pathKey(p.cwd) === pathKey(repoPath)) : isInside(p.cwd, repoPath))) : [];
   return inRepo.find((p) => p.tab === activeTab && p.focused)
     ?? inRepo.find((p) => p.tab === activeTab)
     ?? inRepo[0]

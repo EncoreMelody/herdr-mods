@@ -1,6 +1,6 @@
 {
   "app": "git-dash-app",
-  "description": "The pending work of every Git repository under your base folders, with safe fixes, and a Worktrees tab that lists every open worktree of your repositories to merge, open a PR or remove it.",
+  "description": "The pending work of every Git repository under your base folders, with a pointer-only filter and one-click submodule pointer resets, and a Worktrees tab that lists every open worktree of your repositories to merge, open a PR or remove it.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-dash-app",
   "settings": [
     {
@@ -8,7 +8,7 @@
       "type": "folder-list",
       "key": "git-dash.roots",
       "label": "Repository folders",
-      "hint": "Git Dash looks for Git repositories in each folder. Every Git Dash panel uses this list."
+      "hint": "Cleanup Dash looks for Git repositories in each folder. Every Cleanup Dash panel uses this list."
     },
     {
       "id": "autoRefresh",
@@ -17,6 +17,25 @@
       "default": false,
       "label": "Automatic refresh",
       "hint": "Load the visible tab automatically and refresh it when its data is 5 minutes old. When off, use the Refresh button."
+    },
+    {
+      "id": "hidePointers",
+      "type": "bool",
+      "key": "git-dash.hidePointers",
+      "default": false,
+      "label": "Hide pointer-only repos",
+      "hint": "Hide repositories whose only pending changes are submodule pointers."
+    },
+    {
+      "id": "workers",
+      "type": "number",
+      "key": "git-dash.workers",
+      "default": 12,
+      "min": 1,
+      "max": 12,
+      "step": 1,
+      "label": "Parallel repository checks",
+      "hint": "Lower this limit to reduce CPU and disk activity during the next scan."
     },
     {
       "id": "fetch",

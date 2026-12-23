@@ -23,6 +23,7 @@ export class Panel {
     this.infos = {}; // address -> full terminal record
     this.busy = {}; // address -> true while a button runs
     this.message = null;
+    this.settingsOpen = true;
     cx.timer.every(REFRESH_MS, (cx) => {
       if (window()?.visible === false) { this.resumeDue = true; return; }
       this.refresh(cx);
@@ -67,52 +68,67 @@ export class Panel {
     return v_flex()
       .id("agent-resume-panel")
       .size_full()
+      .min_h(0)
       .bg(t.popover)
       .text_size(12.5)
       .text_color(t.foreground)
       .child(this.header(t))
-      .child(this.section(t, "Settings"))
-      .child(this.settingRow(t, "Auto resume", "Type the resume command in each new shell after a reboot.",
-        this.toggle(t, "set-enabled", c.enabled, () => setConfig({ enabled: !c.enabled }))))
-      .child(this.settingRow(t, "Shell wait", "Time a new shell gets before the mod types in it.",
-        this.stepper(t, c.settleMs)))
-      .child(this.settingRow(t, "Toast", "Show a notification after a resume.",
-        this.toggle(t, "set-toast", c.toast, () => setConfig({ toast: !c.toast }))))
-      .child(this.settingRow(t, "Agents without a hook", "Record them too. With no known session, they wait here for Resume.",
-        this.toggle(t, "set-nohook", c.noHook, () => setConfig({ noHook: !c.noHook }))))
-      .child(this.settingRow(t, "Auto resume the last session", "With no known session: the last one of the folder, if it has one such agent.",
-        this.toggle(t, "set-autolast", c.autoLast, () => setConfig({ autoLast: !c.autoLast }))))
-      .child(this.settingRow(t, "Keep permission flags", "Resume with --dangerously-skip-permissions and other flags that give permissions.",
-        this.toggle(t, "set-permissions", c.keepPermissions, () => setConfig({ keepPermissions: !c.keepPermissions }))))
-      .child(this.section(t, `Monitored sessions (${rows.length})`))
       .child(
         v_flex()
-          .id("agent-resume-list")
+          .id("agent-resume-body")
           .flex_1()
+          .min_h(0)
           .overflow_y_scrollbar()
-          .px(14)
-          .pb(8)
-          .gap(6)
-          .when(rows.length === 0, (el) => el.child(
-            div().py(10).text_color(t.muted)
-              .child("No agent session is recorded. Start an agent in a terminal of Herdr."),
-          ))
-          .children(rows.map((info) => this.sessionRow(t, info))),
+          .child(
+            v_flex()
+              .w_full()
+              .flex_none()
+              .child(this.settingsSection(t))
+              .when(this.settingsOpen, (el) => el
+                .child(this.settingRow(t, "Auto resume", "Type the resume command in each new shell after a reboot.",
+                  this.toggle(t, "set-enabled", c.enabled, () => setConfig({ enabled: !c.enabled }))))
+                .child(this.settingRow(t, "Shell wait", "Time a new shell gets before the mod types in it.",
+                  this.stepper(t, c.settleMs)))
+                .child(this.settingRow(t, "Toast", "Show a notification after a resume.",
+                  this.toggle(t, "set-toast", c.toast, () => setConfig({ toast: !c.toast }))))
+                .child(this.settingRow(t, "Agents without a hook", "Record them too. With no known session, they wait here for Resume.",
+                  this.toggle(t, "set-nohook", c.noHook, () => setConfig({ noHook: !c.noHook }))))
+                .child(this.settingRow(t, "Auto resume the last session", "With no known session: the last one of the folder, if it has one such agent.",
+                  this.toggle(t, "set-autolast", c.autoLast, () => setConfig({ autoLast: !c.autoLast }))))
+                .child(this.settingRow(t, "Keep permission flags", "Resume with --dangerously-skip-permissions and other flags that give permissions.",
+                  this.toggle(t, "set-permissions", c.keepPermissions, () => setConfig({ keepPermissions: !c.keepPermissions })))))
+              .child(this.section(t, `Monitored sessions (${rows.length})`))
+              .child(
+                v_flex()
+                  .id("agent-resume-list")
+                  .w_full()
+                  .flex_none()
+                  .px(14)
+                  .pb(10)
+                  .gap(6)
+                  .when(rows.length === 0, (el) => el.child(
+                    div().py(10).text_color(t.muted)
+                      .child("No agent session is recorded. Start an agent in a terminal of Herdr."),
+                  ))
+                  .children(rows.map((info) => this.sessionRow(t, info))),
+              ),
+          ),
       )
       .child(
-        div().px(14).py(8).border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
+        div().flex_none().px(14).py(8).border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim).whitespace_normal()
           .child(this.message ?? "With no known session, Resume opens the last session of the folder."),
       );
   }
 
   header(t) {
     return h_flex()
+      .flex_none()
       .px(14).py(10).items_center().justify_between()
       .border_b(1).border_color(t.border)
       .child(
         h_flex().gap(8).items_center()
           .child(div().size(8).rounded(4).bg(config().enabled ? t.ansi2 : t.dim))
-          .child(div().font_semibold().text_size(13.5).child("Agent Resume")),
+          .child(div().font_medium().text_size(13.5).child("Agent Resume")),
       )
       // The × only in a popup or a dialog: a side panel has nothing to close.
       .when(Boolean(props()?.overlay), (e) => e.child(
@@ -124,12 +140,29 @@ export class Panel {
       ));
   }
 
+  settingsSection(t) {
+    return h_flex()
+      .id("toggle-settings")
+      .w_full()
+      .flex_none()
+      .px(14).pt(12).pb(6)
+      .items_center()
+      .justify_between()
+      .cursor_pointer()
+      .text_size(11).font_medium().text_color(t.muted)
+      .hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => { this.settingsOpen = !this.settingsOpen; cx.notify(); })
+      .child("SETTINGS")
+      .child(div().text_size(11).text_color(t.dim).child(this.settingsOpen ? "▾" : "▸"));
+  }
+
   section(t, title) {
-    return div().px(14).pt(12).pb(6).text_size(11).font_semibold().text_color(t.muted).child(title.toUpperCase());
+    return div().w_full().flex_none().px(14).pt(12).pb(6).text_size(11).font_medium().text_color(t.muted).child(title.toUpperCase());
   }
 
   settingRow(t, title, hint, control) {
     return h_flex()
+      .w_full().flex_none()
       .px(14).py(5).gap(12).items_center().justify_between()
       .child(
         // min_w_0: without it the text keeps its full width and pushes the control out of a narrow panel.
@@ -177,13 +210,14 @@ export class Panel {
 
     return h_flex()
       .id(`row-${address}`)
+      .w_full().flex_none()
       .px(10).py(7).gap(10).items_center()
       .rounded(6).bg(t.surface).border(1).border_color(t.border)
       .child(
-        v_flex().flex_1().gap(2).overflow_hidden()
+        v_flex().flex_1().min_w_0().gap(2).overflow_hidden()
           .child(h_flex().gap(6).items_center()
             .child(div().flex_none().size(7).rounded(4).bg(color))
-            .child(div().truncate().font_semibold().child(l.where ?? address)))
+            .child(div().truncate().font_medium().child(l.where ?? address)))
           .child(div().truncate().text_size(11.5).text_color(t.muted).child(`${agent} · ${address}`))
           .child(div().truncate().text_size(11.5).text_color(t.dim).child(`${sid}${flags}`))
           .child(div().text_size(11.5).text_color(color).child(STATE_TEXT[state]))

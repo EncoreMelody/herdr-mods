@@ -2,5 +2,6 @@
   "name": "Repo Launcher",
   "tagline": "Open repos with an agent",
   "kind": "mod",
+  "variant": "strip",
   "source": "preview-src.png"
 }

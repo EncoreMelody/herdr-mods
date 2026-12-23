@@ -683,7 +683,7 @@ export default class Keybinds extends View {
       .child(div().size(30).flex_none().rounded(8).flex().items_center().justify_center().bg(U.tint(t.accent, "20"))
         .child(svg(U.icon("keyboard")).size(16).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Keybinds"))
+        .child(div().text_size(15).font_medium().text_color(t.foreground).child("Keybinds"))
         .child(div().text_size(11).text_color(t.dim).child("Click any keycap to rebind · Esc cancels recording or closes")))
       .when(macHiddenAvailable || showMac, (el) => el.child(
         U.button(t, "kb-mac-toggle",
@@ -728,7 +728,7 @@ export default class Keybinds extends View {
       .child(this.recordingFilter
         ? h_flex().h(32).px(10).gap(6).flex_none().items_center().rounded(8).bg(U.tint(t.accent, "20")).border_1().border_color(t.accent)
           .child(svg(U.icon("record")).size(12).text_color(t.accent))
-          .child(div().text_size(11.5).font_semibold().text_color(t.accent).child("Press key to filter…"))
+          .child(div().text_size(11.5).font_medium().text_color(t.accent).child("Press key to filter…"))
           .child(div().id("kb-rec-filter-cancel").px(5).py(2).rounded(4).cursor_pointer().text_size(10.5).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { this.recordingFilter = false; cx.notify(); })
@@ -747,7 +747,7 @@ export default class Keybinds extends View {
     const sidebar = v_flex().id("kb-sidebar").w(188).flex_none().h_full().p(10).gap(10).border_r(1).border_color(t.border)
       .bg(t.chrome).overflow_y_scrollbar()
       .child(v_flex().gap(2)
-        .child(div().px(8).pb(3).text_size(10.5).font_semibold().text_color(t.dim).child("CATEGORIES"))
+        .child(div().px(8).pb(3).text_size(10.5).font_medium().text_color(t.dim).child("CATEGORIES"))
         .children(CATEGORIES.filter((c) => {
           if (c.id === "quick-actions") return counts["quick-actions"] > 0 || this.quickActions.length > 0;
           if (c.id === "warnings") return counts.warnings > 0 || this.category === "warnings";
@@ -757,7 +757,7 @@ export default class Keybinds extends View {
           const cnt = counts[c.id] ?? 0;
           return h_flex().id(`kb-cat-${c.id}`).w_full().h(27).px(8).gap(6).items_center().rounded(6).cursor_pointer()
             .bg(on ? t.selected : "#00000000").text_color(on ? t.foreground : t.muted)
-            .when(on, (el) => el.font_semibold())
+            .when(on, (el) => el.font_medium())
             .hover((s) => s.bg(on ? t.selected : t.hover))
             .on_click((_e, cx) => { this.category = c.id; this.capture = null; this.pending = null; cx.notify(); })
             .child(div().flex_1().min_w(0).truncate().text_size(12).child(c.label))
@@ -765,7 +765,7 @@ export default class Keybinds extends View {
             .child(div().flex_none().text_size(10.8).text_color(on ? t.accent : t.dim).child(String(cnt)));
         })))
       .child(v_flex().gap(2).pt(4).border_t(1).border_color(t.border)
-        .child(div().px(8).pb(3).text_size(10.5).font_semibold().text_color(t.dim).child("SECTIONS"))
+        .child(div().px(8).pb(3).text_size(10.5).font_medium().text_color(t.dim).child("SECTIONS"))
         .child(this.sectionNavItem(t, "all", "All sections"))
         .children(sections.map((s) => this.sectionNavItem(t, s, sectionLabel(s)))));
 
@@ -805,7 +805,7 @@ export default class Keybinds extends View {
     const on = this.sectionFilter === value;
     return h_flex().id(`kb-sec-${value}`).w_full().h(25).px(8).items_center().rounded(6).cursor_pointer()
       .bg(on ? t.selected : "#00000000").text_color(on ? t.foreground : t.muted)
-      .when(on, (el) => el.font_semibold())
+      .when(on, (el) => el.font_medium())
       .hover((s) => s.bg(on ? t.selected : t.hover))
       .on_click((_e, cx) => { this.sectionFilter = value; this.capture = null; this.pending = null; cx.notify(); })
       .child(div().truncate().text_size(11.8).child(label));
@@ -824,7 +824,7 @@ export default class Keybinds extends View {
         .bg(U.tint(row.orphaned ? t.blocked : t.accent, "1c")).child(qaIcon)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(6).items_center().flex_wrap()
-          .child(div().text_size(12.8).font_semibold().text_color(row.bound ? t.foreground : t.muted).child(row.label))
+          .child(div().text_size(12.8).font_medium().text_color(row.bound ? t.foreground : t.muted).child(row.label))
           .when(row.section !== "global", (el) => el.child(U.badge(t, sectionLabel(row.section), secColor)))
           .when(row.orphaned, (el) => el.child(U.badge(t, "orphaned", t.blocked, { tip: "This Quick Action was deleted" })))
           .when(row.shadows.some((s) => s.relation === "shadowed_by"), (el) => el.child(U.badge(t, "shadowed", t.ansi3, {
@@ -893,7 +893,7 @@ export default class Keybinds extends View {
       .child(h_flex().gap(8).items_center()
         .child(svg(U.icon(danger ? "alert" : "shield")).size(14).flex_none().text_color(color))
         .child(U.staticKeycaps(t, chord, this.platform))
-        .child(div().flex_1().min_w(0).text_size(12).font_semibold().text_color(t.foreground)
+        .child(div().flex_1().min_w(0).text_size(12).font_medium().text_color(t.foreground)
           .child(same ? `Already bound in ${sectionLabel(capture.section)}` : "Shortcut overlap / caution")))
       .when(Boolean(same), (el) => el.child(div().text_size(11.5).text_color(t.muted).whitespace_normal()
         .child(`${label} currently runs "${typeof same.otherAction === "string" ? same.otherAction : same.otherAction.command}" in ${sectionLabel(capture.section)}.`)))

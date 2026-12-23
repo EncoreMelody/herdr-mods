@@ -27,7 +27,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -84,7 +84,7 @@ export default class PullRequests extends View {
     this.uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     this.seenAction = shared(ROW_ACTION)?.at ?? 0;
     this.prs = []; this.login = null; this.error = null; this.loading = false;
-    this.query = ""; this.filter = "open"; this.mentions = null; this.mentionsVersion = 0; this.open = null; this.page = null; this.pageError = null; this.width = lastWidth(); this.version = 0;
+    this.query = ""; this.searching = false; this.filter = "open"; this.mentions = null; this.mentionsVersion = 0; this.open = null; this.page = null; this.pageError = null; this.width = lastWidth(); this.version = 0;
     this.gen = 0; this.data = new Map(); this.hay = new Map(); this.stacks = []; this.inStack = new Map(); this.collapsed = new Set(); this.saved = null; this.versions = 0; this.kept = new Map();
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -141,6 +141,8 @@ export default class PullRequests extends View {
     // while that space isn't shown; the side panel's list follows the shown space.
     this.home = props()?.space ?? null;
     this.search = InputState.new({ placeholder: "Search pull requests" });
+    this.search.on("focus", () => { this.searching = true; });
+    this.search.on("blur", () => { this.searching = false; });
     this.search.on("change", (_e, cx) => { this.query = this.search.value(); cx.notify(); });
     this.refresh(cx);
     cx.timer.every(60000, (cx) => {
@@ -591,7 +593,7 @@ export default class PullRequests extends View {
     const chevron = div().id(`${st.key}-toggle`).w(14).flex_none().cursor_pointer().text_color(t.dim).hover((x) => x.text_color(t.foreground))
       .on_click((_e, cx) => this.toggleStack(st, cx)).child(i.open ? "▾" : "▸");
     const pill = icon("stack", t.ansi4);
-    const name = div().flex_1().min_w(0).truncate().font_semibold().child(st.name);
+    const name = div().flex_1().min_w(0).truncate().font_medium().child(st.name);
     const base = (e) => e.id(i.key).flex_none().px(10).rounded(6).bg(t.surface);
     return base(h_flex()).h(fs.row).gap(8).items_center().child(chevron).child(pill).child(name).child(actions);
   }
@@ -656,7 +658,7 @@ export default class PullRequests extends View {
       if (this.filter === "mentioned" && !this.mentions && !this.mentionsLoading) this.loadMentions(cx);
     }, t);
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-      .child(div().font_semibold().child(g.label)).child(div().child(g.count));
+      .child(div().font_medium().child(g.label)).child(div().child(g.count));
     const s = { t, two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, agents: agentSpaces(this.where?.repo?.main).prs };
     // A plain list, built once per render. A virtual list calls its row builder for every
     // frame drawn (hovering included), which made hovering lag; this one runs no script
@@ -687,6 +689,7 @@ export default class PullRequests extends View {
         .when(this.unlinked, (e) => e.child(toggle("link-empty", "Link this space", false, () => openLinkDialog("prs"))))));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
     const search = div().min_w(0).px(8).py(3).rounded(6).border_1().border_color(t.input).text_size(fs.meta)
+      .on_mouse_down("left", (_e, cx) => { try { this.search.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (this.search.value()) { this.search.set_value(""); this.query = ""; cx.notify(); cx.stop_propagation(); }
@@ -700,6 +703,8 @@ export default class PullRequests extends View {
       .track_focus(this.handle)
       .on_mouse_down("left", () => { try { this.handle.focus(); } catch { /* best effort */ } })
       .on_key_down((e, cx) => {
+        // Leave editing and navigation keys to the search field while it has focus.
+        if (this.searching && e.key !== "escape") return;
         // In a split Up and Down step through the pull requests, the page following along.
         if (this.open != null && inSplit && (e.key === "down" || e.key === "up")) { this.move(e.key === "down" ? 1 : -1, cx); this.pick(this.cursor, cx); this.keys = true; }
         else if (this.open) { if (e.key === "escape") this.back(cx); else if (!this.pageKey(e, cx)) return; }
@@ -729,7 +734,7 @@ export default class PullRequests extends View {
         // (the search field stops its own press and keeps it).
         .on_mouse_down("left", (_e, cx) => { try { this.handle.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
         .child(h_flex().gap(8).items_center()
-          .when(!dock, (e) => e.child(div().flex_none().font_semibold().child("Pull requests")))
+          .when(!dock, (e) => e.child(div().flex_none().font_medium().child("Pull requests")))
           .when(Boolean(this.where?.on), (e) => e.child(machineChip(t, this.where.on)))
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.prs.length ? `${this.where?.github ?? ""} · Refreshing…` : this.where?.github ?? ""))
           .when(wide, (e) => e.child(search.w(220)))

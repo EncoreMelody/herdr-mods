@@ -3,7 +3,7 @@
 
 import { appHome, exec, hc, knownAgents, notify, panes, readTextFile, run, setShared, shared, spaces, window as appWindow, writeTextFile } from "herdr";
 import { adfToMarkdown } from "./adf.js";
-import { agentStart } from "./core.js";
+import { agentStart, globalAgentArgs, mergeAgentArgs } from "./core.js";
 import { editMeta, extraFields, issue as fetchJiraIssue, issueFields } from "./jira.js";
 import { extraFieldNames, fill, placeholderOf } from "./prompts.js";
 import { CHANGED } from "./transition.js";
@@ -75,6 +75,15 @@ export function buildActionPrompt(action, vars, mode, allowAutoApprove = false) 
   const expanded = fill(action.prompt, vars).trim();
   if (mode === "background") return `${expanded}\n${allowAutoApprove ? AUTO_APPROVE_CONTRACT : NEEDS_INPUT_CONTRACT}`;
   return expanded;
+}
+
+export function buildCombinedInteractivePrompt(steps, vars) {
+  const intro = [
+    `Complete the following ${steps.length} steps in order for ${vars.key}. Finish each step before starting the next.`,
+    "If a later step references issue fields updated by an earlier step, use the updated values from earlier steps (or re-read the issue).",
+  ].join("\n");
+  const sections = steps.map((s, idx) => `## Step ${idx + 1} of ${steps.length}: ${s.name}\n\n${buildActionPrompt(s, vars, "interactive")}`);
+  return `${intro}\n\n${sections.join("\n\n---\n\n")}`;
 }
 
 export function parseNeedsInput(output) {
@@ -152,6 +161,7 @@ const INTERACTIVE_OPTS = {
   claude: (m, e) => [...(m ? ["--model", m] : []), ...(e ? ["--effort", e] : [])],
   codex: (m, e) => [...(m ? ["-m", m] : []), ...(e ? ["-c", `model_reasoning_effort=${e}`] : [])],
   opencode: (m) => (m ? ["-m", m] : []),
+  gemini: (m) => (m ? ["-m", m] : []),
   agy: (m, e) => [...(m ? ["--model", m] : []), ...(e ? ["--effort", e] : [])],
 };
 
@@ -285,7 +295,8 @@ function launchInteractiveStep({ actionName, prompt, space, cwd, issueKey, agent
   const baseRun = agent?.run?.length ? agent.run : [progKey];
   const flags = INTERACTIVE_OPTS[progKey]?.(agentCfg.model, agentCfg.effort) ?? [];
   const extra = splitArgs(agentCfg.extraArgs);
-  const argv = [...baseRun, ...flags, ...extra];
+  const merged = mergeAgentArgs(globalAgentArgs(progKey), [...flags, ...extra]);
+  const argv = [...baseRun, ...merged];
   const tabName = `${issueKey} · ${actionName}`.slice(0, 60);
   run("tab.new", { space: space.id, folder: cwd ?? space.folder, name: tabName, ...agentStart(argv, prompt) });
 }
@@ -300,22 +311,23 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
     throw new Error(`${issue.key} already has an action running.`);
   }
 
-  const resolvedSteps = steps.map((s) => ({
-    actionId: s.id,
-    name: s.name,
-    mode: forceMode ?? s.mode ?? "background",
-    source: s._source ?? "personal",
-    prompt: s.prompt,
-    skill: s.skill ?? "",
-    targetFields: s.guards?.targetFields ?? [],
-    requireAllFields: Boolean(s.guards?.requireAllFields),
-    agent: s.agent ?? null,
-  }));
-
-  const hasBg = resolvedSteps.some((s) => s.mode === "background");
-  if (hasBg && space?.machine) {
-    throw new Error("Background Issue Actions run only for spaces on this computer. Switch this action to Interactive mode for remote spaces.");
-  }
+  const isRemote = Boolean(space?.machine);
+  const resolvedSteps = steps.map((s) => {
+    const requested = forceMode ?? s.mode ?? "background";
+    const mode = isRemote && requested === "background" ? "interactive" : requested;
+    return {
+      actionId: s.id,
+      name: s.name,
+      mode,
+      configuredMode: s.mode ?? "background",
+      source: s._source ?? "personal",
+      prompt: s.prompt,
+      skill: s.skill ?? "",
+      targetFields: s.guards?.targetFields ?? [],
+      requireAllFields: Boolean(s.guards?.requireAllFields),
+      agent: s.agent ?? null,
+    };
+  });
 
   const cwd = resolveCwd(space, repo);
   if (!cwd) throw new Error("No working folder found for this space.");
@@ -324,14 +336,29 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
   const first = resolvedSteps[0];
   const agentCfg = effectiveAgentConfig(first.agent, config?.defaults?.agent);
   const agent = pickAgent(agentsList, agentCfg.key);
-  if (!agent) throw new Error("No installed coding agent found.");
+  if (!agent) throw new Error(isRemote ? `No installed coding agent found on ${space.machine}.` : "No installed coding agent found.");
 
   const vars = buildIssueVars(issue, page, isGh, space?.branch ?? "");
-  const prompt = buildActionPrompt(first, vars, first.mode, Boolean(agentCfg.allowAutoApprove));
+  const allInteractive = resolvedSteps.every((s) => s.mode === "interactive");
+  const combined = allInteractive && resolvedSteps.length > 1;
+  const remoteFallback = isRemote && resolvedSteps.some((s) => s.configuredMode === "background");
+  const prompt = first.mode === "interactive"
+    ? (combined ? buildCombinedInteractivePrompt(resolvedSteps, vars) : buildActionPrompt(first, vars, "interactive"))
+    : buildActionPrompt(first, vars, first.mode, Boolean(agentCfg.allowAutoApprove));
   const runId = `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
   if (first.mode === "interactive") {
-    launchInteractiveStep({ actionName: first.name, prompt, space, cwd, issueKey: issue.key, agent, agentCfg });
+    const tabLabel = combined ? (label || resolvedSteps.map((s) => s.name).join(" → ")) : first.name;
+    launchInteractiveStep({ actionName: tabLabel, prompt, space, cwd, issueKey: issue.key, agent, agentCfg });
+    const reason = combined
+      ? (remoteFallback
+        ? `Opened interactive tab on ${space.machine} for ${resolvedSteps.length} steps (background actions run locally only).`
+        : `Opened interactive agent tab for ${resolvedSteps.length} steps.`)
+      : resolvedSteps.length > 1
+        ? `Opened interactive tab for "${first.name}". Run remaining steps from Actions after finishing.`
+        : remoteFallback
+          ? `Opened interactive tab on ${space.machine} (background actions run locally only).`
+          : "Opened interactive agent tab.";
     setRun(runKey, {
       runId,
       runKey,
@@ -344,19 +371,24 @@ export async function startActionRun({ issue, page, isGh, space, repo, config, s
       cwd,
       label: label || first.name,
       steps: resolvedSteps,
-      stepIndex: 0,
+      stepIndex: combined ? resolvedSteps.length - 1 : 0,
       mode: "interactive",
       address: null,
       outputPath: null,
       status: "ok",
-      reason: resolvedSteps.length > 1 ? `Opened interactive tab for "${first.name}". Run remaining steps from Actions after finishing.` : "Opened interactive agent tab.",
+      reason,
       missingFields: [],
       startedAt: Date.now(),
       stepStartedAt: Date.now(),
       endedAt: Date.now(),
       timeoutSec: agentCfg.timeoutSec,
     });
-    notify({ title: `${issue.key}: ${first.name}`, body: "Opened interactive agent tab.", level: "info", timeout: 3000 });
+    notify({
+      title: `${issue.key}: ${combined ? (label || first.name) : first.name}`,
+      body: reason,
+      level: "info",
+      timeout: resolvedSteps.length > 1 || remoteFallback ? 5000 : 3000,
+    });
     return;
   }
 

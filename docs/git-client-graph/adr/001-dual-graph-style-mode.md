@@ -1,0 +1,3 @@
+# Support both `full` and `compact` graph styles
+
+We keep `full` (34 px rows, author avatars, rounded-elbow rails, lane ribbons, and a dedicated left-hand Refs Column in wide view) as the default **Graph Style** while preserving `compact` (the original 24 px Bezier layout) behind `git-client.graphStyle`. Replacing the compact renderer outright is risky in narrow sidebars or for users who prefer high row density, whereas keeping a single shared data pipeline (`readFolder`, `layoutLanes`, `labelsOf`) with two small row-rendering branches keeps maintenance low and lets `v_virtual_list` switch row heights cleanly by keying the list ID on the active **Graph Style**.

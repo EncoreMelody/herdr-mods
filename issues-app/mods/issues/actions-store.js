@@ -274,15 +274,24 @@ export async function clearRepoOverride(id) {
 
 // ---- Local skill discovery ------------------------------------------------------------------------
 
-const skillCache = new Map(); // `${on}|${cwd}|${repoMain}` -> Set<string>
+const SKILL_CACHE_TTL_MS = 30_000;
+const SKILL_BUNDLES_CHANGED = "skill-bundles.changed";
+const skillCache = new Map(); // `${on}|${cwd}|${repoMain}` -> { skills: Set<string>, at: number, bundlesAt: number }
 const winCache = new Map();
 const homeCache = new Map();
 
+function normPath(p, win = false) {
+  const s = String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return win ? s.toLowerCase() : s;
+}
+
 export function clearSkillCache(repoMain = null) {
   if (repoMain === null) { skillCache.clear(); return; }
-  const needle = String(repoMain);
+  const nRaw = normPath(repoMain, false);
+  const nLow = normPath(repoMain, true);
   for (const k of [...skillCache.keys()]) {
-    if (k === needle || k.endsWith(`|${needle}`)) skillCache.delete(k);
+    const kl = k.toLowerCase();
+    if (k === nRaw || k.endsWith(`|${nRaw}`) || kl === nLow || kl.endsWith(`|${nLow}`)) skillCache.delete(k);
   }
 }
 
@@ -314,8 +323,17 @@ async function homeOf(on) {
   return null;
 }
 
-function skillRoots(homeDir, projectDirs) {
-  const dirs = [...new Set((projectDirs ?? []).map((d) => String(d ?? "").replace(/\\/g, "/").replace(/\/+$/, "")).filter(Boolean))];
+function skillRoots(homeDir, projectDirs, win = false) {
+  const dirs = [];
+  const seen = new Set();
+  for (const raw of projectDirs ?? []) {
+    const d = normPath(raw, false);
+    if (!d) continue;
+    const key = win ? d.toLowerCase() : d;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirs.push(d);
+  }
   const roots = [];
   for (const d of dirs) {
     roots.push(`${d}/.agents/skills`, `${d}/.claude/skills`, `${d}/.gemini/skills`, `${d}/.codex/skills`, `${d}/.windsurf/skills`);
@@ -344,17 +362,34 @@ export async function scanSkills(optsOrRepoMain = "", force = false) {
     ? optsOrRepoMain
     : { repoMain: optsOrRepoMain, force };
   const on = opts.on ?? null;
-  const repoMain = opts.repoMain ? String(opts.repoMain).replace(/\\/g, "/").replace(/\/+$/, "") : "";
-  const cwd = opts.cwd ? String(opts.cwd).replace(/\\/g, "/").replace(/\/+$/, "") : "";
+  const repoMain = normPath(opts.repoMain, false);
+  const cwd = normPath(opts.cwd, false);
   const shouldForce = Boolean(opts.force);
-  const cacheKey = `${on ?? "local"}|${cwd}|${repoMain}`;
-
-  if (!shouldForce && skillCache.has(cacheKey)) return skillCache.get(cacheKey);
+  const requiredSkills = Array.isArray(opts.requiredSkills)
+    ? opts.requiredSkills.map((s) => String(s ?? "").trim().toLowerCase()).filter(Boolean)
+    : [];
 
   const [win, homeDir] = await Promise.all([windowsOn(on), homeOf(on)]);
-  const { roots, pluginRoot, skillsJsonFiles } = skillRoots(homeDir, [cwd, repoMain]);
+  const cacheKey = `${on ?? "local"}|${normPath(cwd, win)}|${normPath(repoMain, win)}`;
+  const bundlesAt = Number(shared(SKILL_BUNDLES_CHANGED)?.at ?? 0) || 0;
+  const cached = skillCache.get(cacheKey);
+
+  if (
+    !shouldForce
+    && cached
+    && Date.now() - cached.at < SKILL_CACHE_TTL_MS
+    && cached.bundlesAt === bundlesAt
+    && requiredSkills.every((s) => cached.skills.has(s))
+  ) {
+    return cached.skills;
+  }
+
+  const { roots, pluginRoot, skillsJsonFiles } = skillRoots(homeDir, [cwd, repoMain], win);
   const found = new Set();
-  if (!roots.length && !pluginRoot) { skillCache.set(cacheKey, found); return found; }
+  if (!roots.length && !pluginRoot) {
+    skillCache.set(cacheKey, { skills: found, at: Date.now(), bundlesAt });
+    return found;
+  }
 
   const execOpts = on ? { on } : undefined;
   let stdout = "";
@@ -370,12 +405,12 @@ export async function scanSkills(optsOrRepoMain = "", force = false) {
           "  if (-not (Test-Path -LiteralPath $md)) { return }",
           "  $dirName = Split-Path -Leaf $dir",
           "  if ($dirName) { Write-Output $dirName }",
-          "  $lines = Get-Content -LiteralPath $md -TotalCount 25 -ErrorAction SilentlyContinue",
-          "  if ($lines -and $lines[0] -match '^---\\s*$') {",
+          "  $lines = @(Get-Content -LiteralPath $md -TotalCount 25 -ErrorAction SilentlyContinue)",
+          "  if ($lines.Count -gt 0 -and $lines[0] -match '^---\\s*$') {",
           "    for ($i = 1; $i -lt $lines.Count; $i++) {",
           "      if ($lines[$i] -match '^---\\s*$') { break }",
           "      if ($lines[$i] -match '^name:\\s*(.+?)\\s*$') {",
-          "        $n = $Matches[1].Trim('\"', \"'\")",
+          "        $n = $Matches[1].Trim([char]34, [char]39)",
           "        if ($n) { Write-Output $n }",
           "      }",
           "    }",
@@ -384,15 +419,15 @@ export async function scanSkills(optsOrRepoMain = "", force = false) {
           `$roots = @(${arr})`,
           "foreach ($r in $roots) {",
           "  if (-not (Test-Path -LiteralPath $r)) { continue }",
-          "  Get-ChildItem -LiteralPath $r -Directory -ErrorAction SilentlyContinue | ForEach-Object { Scan-SkillDir $_.FullName }",
+          "  Get-ChildItem -LiteralPath $r -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { Scan-SkillDir $_.FullName }",
           "}",
           `$plugins = ${psq(pluginRoot)}`,
           "if ($plugins -and (Test-Path -LiteralPath $plugins)) {",
-          "  Get-ChildItem -LiteralPath $plugins -Directory -ErrorAction SilentlyContinue | ForEach-Object {",
+          "  Get-ChildItem -LiteralPath $plugins -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {",
           "    foreach ($sub in @('skills', 'antigravity/skills')) {",
           "      $p = Join-Path $_.FullName $sub",
           "      if (Test-Path -LiteralPath $p) {",
-          "        Get-ChildItem -LiteralPath $p -Directory -ErrorAction SilentlyContinue | ForEach-Object { Scan-SkillDir $_.FullName }",
+          "        Get-ChildItem -LiteralPath $p -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { Scan-SkillDir $_.FullName }",
           "      }",
           "    }",
           "  }",
@@ -432,14 +467,22 @@ export async function scanSkills(optsOrRepoMain = "", force = false) {
     if (!raw) continue;
     try {
       const parsed = JSON.parse(raw);
-      for (const item of parsed?.include_only ?? []) {
-        const name = String(item ?? "").trim().toLowerCase();
-        if (name) found.add(name);
+      const lists = [
+        ...(Array.isArray(parsed?.include_only) ? [parsed.include_only] : []),
+        ...(Array.isArray(parsed?.entries) ? parsed.entries.map((e) => e?.include_only).filter(Array.isArray) : []),
+      ];
+      for (const list of lists) {
+        for (const item of list) {
+          const name = String(item ?? "").trim().toLowerCase();
+          if (name) found.add(name);
+        }
       }
     } catch { /* ignore malformed skills.json */ }
   }
 
-  skillCache.set(cacheKey, found);
+  if (execRes?.code === 0 || found.size > 0) {
+    skillCache.set(cacheKey, { skills: found, at: Date.now(), bundlesAt });
+  }
   return found;
 }
 

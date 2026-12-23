@@ -84,7 +84,7 @@ export function editView(v, t) {
       .child(div().size(34).flex_none().rounded(9).flex().items_center().justify_center().bg(U.tint(t.accent, "1f"))
         .child(svg(U.icon("zap")).size(17).text_color(t.accent)))
       .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().text_size(15).font_semibold().truncate().child(live.name || (v.isNew ? "New automation" : "(no name)")))
+        .child(div().text_size(15).font_medium().truncate().child(live.name || (v.isNew ? "New automation" : "(no name)")))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(summary || "Choose an agent and a folder.")))
       .child(U.toggle(t, "au-enabled", d.enabled ? "Enabled" : "Off", d.enabled, flip((x) => { x.enabled = !x.enabled; })))
       .when(Boolean(U.closeX(t)), (e) => e.child(U.closeX(t))))
@@ -237,7 +237,7 @@ function scripts(v, t, d, f, fld, esc, set) {
   const agentStep = h_flex().w_full().gap(14).items_center().px(14).py(10).rounded(10).border_1().border_color(t.border).bg(U.tint(t.accent, "10"))
     .child(div().size(26).flex_none().rounded(13).flex().items_center().justify_center().bg(U.tint(t.accent, "26"))
       .child(svg(U.icon("bot")).size(14).text_color(t.accent)))
-    .child(div().text_size(12.5).font_semibold().child("The agent runs the prompt"));
+    .child(div().text_size(12.5).font_medium().child("The agent runs the prompt"));
   return v_flex().w_full().gap(0).py(14)
     .child(div().pb(12).text_size(11.5).text_color(t.dim).child("For each step, choose a script file or write an inline script. The timeout is in seconds (max 600). The scripts get the variables as HERDR_AUTO_* environment variables."))
     .child(U.stepCard(t, 1, "Check", "Exit code 0 runs. Other codes skip the run; the output is the reason.", cmd("check"), on("check")))

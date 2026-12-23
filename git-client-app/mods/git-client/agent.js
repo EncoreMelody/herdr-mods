@@ -1,12 +1,11 @@
-// "Resolve with agent": a dialog, opened with props { role: "agent", ctx, op, files, theirs }, that starts a
-// coding agent in a new tab of the shown space, in the repository, with a prompt about the conflicts.
+// Start a merge from the graph or resolve conflicts in an operation already in progress.
 // Based on the agent dialog of the issues mod (herdr-mods).
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { props, closeOverlay, theme, knownAgents, run, notify, spaces, shared, setShared } from "herdr";
+import { props, closeOverlay, openOverlay, theme, knownAgents, run, notify, spaces, shared, setShared } from "herdr";
 import { icon } from "./menu.js";
-import { conflictPrompt } from "./git.js";
-import { agentStart } from "./core.js";
+import { conflictPrompt, mergePrompt } from "./git.js";
+import { agentStart, globalAgentArgs, globalAgentArgsRaw } from "./core.js";
 
 // The known agents per machine, kept in shared("git-client.agents"): knownAgents() starts a shell, so the
 // dialog asks only when no list is kept (first open) or on ↻. The lists of issues and repo-launcher fill an
@@ -26,8 +25,11 @@ export class AgentDialog {
   init(cx) {
     const p = props();
     this.on = p.ctx?.on ?? null;
-    this.prompt = TextareaState.new({ value: conflictPrompt({ op: p.op, files: p.files ?? [], current: p.ctx?.current, theirs: p.theirs, root: p.ctx?.root }), rows: 12 });
+    const value = p.merge ? mergePrompt(p.merge, p.ctx)
+      : conflictPrompt({ op: p.op, files: p.files ?? [], current: p.ctx?.current, theirs: p.theirs, root: p.ctx?.root });
+    this.prompt = TextareaState.new({ value, rows: 12 });
     this.agents = cachedAgents(this.on) ?? [];
+    this.useGlobalArgs = true;
     this.pick();
     if (!this.agents.length) this.refresh(cx);
     this.handle = cx.focus_handle();
@@ -54,9 +56,15 @@ export class AgentDialog {
     const p = props(), prompt = this.prompt.value().trim();
     if (!this.agent || !prompt) return;
     const space = spaces().find((s) => s.active);
+    if ((space?.machine ?? null) !== this.on) {
+      notify({ title: "Open a space on the repository’s machine first", level: "warning" });
+      return;
+    }
     setShared(LAST, this.agent.name);
-    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name: `Resolve ${p.op}`, ...agentStart(this.agent.run, prompt) });
-    notify({ title: `Started ${this.agent.name}`, body: `Resolve the ${p.op} conflicts`, level: "success", timeout: 4000 });
+    const argv = [...this.agent.run, ...(this.useGlobalArgs ? globalAgentArgs(this.agent.key) : [])];
+    const name = p.merge ? `Merge ${p.merge.what} into ${p.merge.branch}` : `Resolve ${p.op}`;
+    run("tab.new", { ...(space ? { space: space.id } : {}), folder: p.ctx.root, name, ...agentStart(argv, prompt) });
+    notify({ title: `Started ${this.agent.name}`, body: p.merge ? name : `Resolve the ${p.op} conflicts`, level: "success", timeout: 4000 });
     closeOverlay(p.overlay);
   }
 
@@ -72,7 +80,7 @@ export class AgentDialog {
     };
     const button = (id, text, primary, enabled, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1()
       .border_color(primary ? t.solid : t.input).bg(primary ? (enabled ? t.solid : t.raised) : t.raised)
-      .text_color(primary ? (enabled ? t.solid_foreground : t.dim) : t.foreground).text_size(12.5).font_medium()
+      .text_color(primary ? (enabled ? t.solid_foreground : t.dim) : t.foreground).text_size(12.5)
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88))).on_click(() => { if (enabled) action(); }).child(text);
     return v_flex().id("git-client-agent").track_focus(this.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_color(t.foreground).text_size(12.8)
       .on_key_down((e, cx) => {
@@ -81,13 +89,29 @@ export class AgentDialog {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().child("Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_bold().child(p.merge ? "Merge with agent" : "Resolve conflicts with an agent")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().text_color(t.muted).child(`The agent starts in a new tab of this space, in ${p.ctx?.root ?? "the repository"}.`))
       .child(h_flex().items_center().gap(8).child(div().flex_1().text_size(11.5).text_color(t.dim).child("Agent"))
         .child(h_flex().id("ga-refresh").size(24).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
           .tooltip("Check the installed agents again").on_click((_e, cx) => this.refresh(cx)).child(svg(icon("refresh")).size(13))))
       .child(h_flex().gap(8).flex_wrap().children(ready.map(card))
         .when(!ready.length, (e) => e.child(div().text_size(12).text_color(t.dim).child(this.checking ? "Looking for the installed agents…" : "No installed agent found (programs.json `run` entries)."))))
+      .when(Boolean(this.agent), (e) => {
+        const gFlags = globalAgentArgsRaw(this.agent.key);
+        const openGlobalFlags = () => openOverlay({ kind: "dialog", mod: "powermods-core", width: 700, height: 640, props: { part: "agents" } });
+        return e.child(gFlags
+          ? h_flex().gap(8).items_center().flex_wrap()
+            .child(h_flex().id("ga-global-flags").gap(6).items_center().cursor_pointer()
+              .on_click((_e, cx) => { this.useGlobalArgs = !this.useGlobalArgs; cx.notify(); })
+              .child(div().size(14).rounded(3).border_1().border_color(this.useGlobalArgs ? t.accent : t.border).when(this.useGlobalArgs, (c) => c.bg(t.accent)).flex().items_center().justify_center()
+                .when(this.useGlobalArgs, (c) => c.child(svg(icon("check")).size(10).text_color(t.background))))
+              .child(div().text_size(11.5).text_color(this.useGlobalArgs ? t.muted : t.dim).child("Global flags:"))
+              .child(div().px(6).py(1).rounded(4).bg(t.surface).border_1().border_color(t.border).font_family("Menlo").text_size(11).text_color(this.useGlobalArgs ? t.foreground : t.dim).child(gFlags)))
+            .child(div().id("ga-global-cfg").text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).on_click(openGlobalFlags).child("Configure…"))
+          : h_flex().gap(8).items_center()
+            .child(div().text_size(11.5).text_color(t.dim).child("No global flags set"))
+            .child(div().id("ga-global-cfg").text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.8)).on_click(openGlobalFlags).child("Configure…")));
+      })
       .child(div().text_size(11.5).text_color(t.dim).child("Prompt"))
       .child(div().id("ga-prompt").flex_1().min_h(160).px(10).py(8).rounded(9).border_1().border_color(t.input).bg(t.background).cursor_text()
         .child(Textarea.new(this.prompt).w_full().h_full().text_size(12.5).text_color(t.foreground)))

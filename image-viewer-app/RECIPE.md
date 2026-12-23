@@ -9,7 +9,7 @@ A pane for the Herdr app that shows one image file. The Files panel (files-md) o
 One pane with two bands, on the `canvas` background (13 px text):
 
 1. **Bar, 42 px, 1 px bottom `border`, 12 px side padding, 8 px gap.** From the left:
-   - `Image` in semibold.
+   - `Image` in medium.
    - The file line, 12 px, `muted`, one line, truncated: `<file name> · <width>×<height> · <size>`. The size reads `B`, `KB` or `MB` (`55.1 KB`). The `<width>×<height>` part is missing when the size is unknown. While the file loads, the line shows the file name only.
    - Five buttons, 24 px tall, 9 px side padding, radius 6, 12 px text, `raised` fill: `Fit`, `100%`, `−`, then the current scale in a 44 px wide label (`100%`, 12 px, `muted`), then `+` and `↻`. The active mode button (`Fit` or `100%`) has an `accent` fill and `accent_foreground` text. A disabled button uses `dim` text and has no hover.
 2. **Body.** The image on the `canvas` background, 10 px padding.

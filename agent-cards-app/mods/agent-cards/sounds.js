@@ -9,6 +9,10 @@ import { appHome, readTextFile, writeTextFile, shared, setShared } from "herdr";
 // The files are relative to ~/.config/herdr-app, as settings.json takes them.
 const DIR = "mods/agent-cards/sounds/";
 export const STYLE_SOUNDS = {
+  robot: { blocked: `${DIR}robot-blocked.mp3` }, // sci-fi notification beep
+  retro: { blocked: `${DIR}retro-blocked.mp3` }, // 8-bit coin/power-up chime
+  modern: { blocked: `${DIR}modern-blocked.mp3` }, // soft airplane cabin chime
+  mainframe: { blocked: `${DIR}mainframe-blocked.mp3` }, // electric typewriter carriage return
   sheep: { blocked: `${DIR}sheep-blocked.mp3` }, // a quavering "me-he-he" bleat
 };
 const SLOTS = ["blocked", "done"];

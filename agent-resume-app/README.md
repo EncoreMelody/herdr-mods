@@ -69,8 +69,8 @@ types the resume command of the agent in each of these shells (for example
 
 `<flags>` are the flags that you used to start the agent (for example
 `--model opus`). The hook keeps the flags that it knows, without the session
-flags and without prompt text. A resume leaves out the flags that give
-permissions, unless **Keep permission flags** is on. When a flag that limits the
+flags and without prompt text. Turn off **Keep permission flags** to leave out
+the flags that give permissions on resume. When a flag that limits the
 agent cannot be kept (for example `--settings` with a space in the path), the
 mod does not resume that session on its own: use **Resume** in the panel. Codex
 and the mode without a hook do not know the flags.
@@ -111,16 +111,10 @@ session. Instead, the mod reads the first line of each session file
 gives each Codex terminal the newest interactive session (`codex-tui`) of its
 folder that no other terminal has.
 
-**Tab names of [Tab Namer](../tab-namer-app).** When Tab Namer saves a tab
-name, it writes `namer.session=<session>` on the agent's terminal. When the
-`resume.session` of that terminal changes (`/clear` in Claude Code, `/new` in
-Codex), the name is about the old session. The mod then runs `tab.rename` with
-an empty name and removes the label: the tab shows the agent's own title again.
-
 ### What the mod runs and reads
 
 - It runs `hc get`, `hc label` and `hc send`.
-- It reads `~/.codex/sessions` (only the Codex session files).
+- It reads Codex session files in `~/.codex/sessions`. A local Node.js process reads just the first record of each new file in batches. If Node.js is unavailable, Herdr reads each new file in full.
 - The hooks run `hc get` and `hc label`. They take `hc` from the PATH. On
   Windows, when it is not on the PATH, they use the `hc.exe` of the installer
   folder, `%LOCALAPPDATA%\Programs\herdr-core`. On Windows, they read the process
@@ -242,6 +236,18 @@ agy runs `SessionStart` at the first prompt of a session.
 5. Run `opencode plugin list`. The list must show
    `~/.config/opencode/herdr-agent-resume`.
 
+**OpenCode Agents panel status (optional OSC 7501 workaround)**: if OpenCode
+does not appear in Herdr's Agents panel (when `HERDR_ENV`/`HERDR_SOCKET_PATH`
+are not set for the OpenCode process), install the companion OSC 7501 TUI plugin:
+
+1. Create the folder `~/.config/opencode/herdr-osc-status/`.
+2. Copy `hooks/opencode-osc-status.js` into it as `tui.js`.
+3. OpenCode 2: add `"./herdr-osc-status"` to `plugins` in
+   `~/.config/opencode/cli.json`.
+4. OpenCode 1: add `"./herdr-osc-status/tui.js"` to `plugin` in
+   `~/.config/opencode/tui.jsonc`.
+5. Remove the entry once Herdr ships native OSC 7501 OpenCode support.
+
 **Codex**: nothing to install. Do not add a hook to `~/.codex/hooks.json`
 (see "How it works").
 
@@ -260,7 +266,8 @@ record the session id.
 
 1. Remove the hooks from `~/.claude/settings.json` and
    `~/.gemini/config/hooks.json`, and the plugin entry from the OpenCode
-   config and the `~/.config/opencode/herdr-agent-resume/` folder.
+   config and the `~/.config/opencode/herdr-agent-resume/` (and
+   `~/.config/opencode/herdr-osc-status/`, if installed) folder.
 2. Remove the `agent-resume` block from your layout and the
    `~/.config/herdr-app/mods/agent-resume/` folder.
 3. The labels stay on the open terminals until they close. To remove them now:

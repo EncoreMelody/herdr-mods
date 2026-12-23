@@ -1,0 +1,21 @@
+{
+  "app": "power-dock-app",
+  "description": "Move Files, Specs, Git and the other Dock panels and views to a companion window on Windows. Arrange tabs and splits that follow your active project.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/power-dock-app",
+  "settings": [
+    {
+      "id": "targetDisplay", "type": "enum", "key": "power-dock.targetDisplay",
+      "default": "auto", "label": "First display",
+      "hint": "PowerDock opens on the display where you closed it. This is the display for the first time, or after you change this setting.",
+      "options": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "portrait", "label": "Portrait secondary" },
+        { "value": "secondary", "label": "First secondary" }
+      ]
+    },
+    {
+      "id": "diagnostics", "type": "action", "label": "Diagnostics", "command": "mod.open",
+      "button": "Open…", "overlay": { "mod": "power-dock", "width": 680, "height": 440, "props": { "role": "diagnostics" } }
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "app": "daily-log-app",
+  "description": "Your day for the team's Daily, on every Herdr machine: the agent sessions of Claude Code and Codex (with their tab names), your commits and the uncommitted changes, grouped by repository, day by day. Summarize asks Claude or Codex for short Daily notes and saves them with the day in a markdown file. Runs git, and pwsh or python3.",
+  "readme": "https://github.com/dougcunha/herdr-mods/tree/main/daily-log-app",
+  "settings": [
+    {
+      "id": "key",
+      "type": "key",
+      "action": "mod.open:daily-log",
+      "label": "Shortcut",
+      "hint": "Opens the Daily Log dialog. Saved in keys.json."
+    },
+    {
+      "id": "agent",
+      "type": "enum",
+      "key": "daily-log.agent",
+      "default": "claude",
+      "label": "Summary agent",
+      "hint": "The agent that writes the Daily notes when you click Summarize. It runs headless, with your account, and only writes text.",
+      "options": [
+        {
+          "value": "claude",
+          "label": "Claude Code"
+        },
+        {
+          "value": "codex",
+          "label": "Codex"
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "text",
+      "key": "daily-log.model",
+      "label": "Summary model",
+      "placeholder": "haiku",
+      "hint": "Empty: haiku for Claude Code, the default model for Codex. Examples: sonnet, gpt-6-luna."
+    },
+    {
+      "id": "style",
+      "type": "enum",
+      "key": "daily-log.style",
+      "default": "short",
+      "label": "Notes style",
+      "hint": "Short: 1 sentence about the day and 1 line for each repository. Detailed: a heading and up to 3 Done items for each repository, and a Pending item.",
+      "options": [
+        {
+          "value": "short",
+          "label": "Short"
+        },
+        {
+          "value": "detailed",
+          "label": "Detailed"
+        }
+      ]
+    },
+    {
+      "id": "instructions",
+      "type": "text",
+      "key": "daily-log.instructions",
+      "label": "Extra instructions",
+      "placeholder": "Start each line with the Jira key. Leave out herdr-mods.",
+      "hint": "Your own words for the agent that writes the notes. They go into the prompt after its rules."
+    },
+    {
+      "id": "folder",
+      "type": "text",
+      "key": "daily-log.folder",
+      "label": "Folder of the day files",
+      "placeholder": "~/.config/herdr-app/data/daily-log",
+      "hint": "Summarize writes YYYY-MM-DD.md here (the notes and the raw day). Empty: data/daily-log of the app. Use a full path, for example a folder of your notes app."
+    },
+    {
+      "id": "ignored",
+      "type": "text",
+      "key": "daily-log.ignored",
+      "label": "Ignored repositories",
+      "placeholder": "dotfiles, D:/tests/sandbox",
+      "hint": "Names, folders or remotes (github.com/owner/name), separated by commas. The Hide button of a card adds its repository here."
+    },
+    {
+      "id": "headless",
+      "type": "bool",
+      "key": "daily-log.headless",
+      "default": false,
+      "label": "Show headless sessions",
+      "hint": "Also show the sessions that a mod or an automation started (claude -p, codex exec) and Codex subagents."
+    }
+  ]
+}

@@ -17,7 +17,7 @@ import * as fs from "fs/promises";
 import { matchRepo } from "./fuzzy.js";
 import { fetchAccount, GhError } from "./gh.js";
 import { machineInfo, probeFolders, expandHome, keyOf, repoOfUrl, pathExists, openUrl, repoUrl } from "./sys.js";
-import { mkey, cacheOf, setCacheOf, order, setOrder, folderFor, rootOf, rulesOf, pending, setPending, removeLauncherRepo } from "./store.js";
+import { mkey, settings, cacheOf, setCacheOf, order, setOrder, folderFor, rootOf, rulesOf, pending, setPending, removeLauncherRepo } from "./store.js";
 import { icon, tint, nameColor, letterTile, pill, kbd, hint, iconButton, button, segmented, chip, highlighted, ago, notice } from "./ui.js";
 import { stepMethods } from "./step.js";
 import { folderMethods } from "./folders.js";
@@ -34,6 +34,7 @@ const STALE_MS = 15 * 60 * 1000; // a list older than this is read again in the 
 const RETRY_MS = 60 * 1000; // a failed read is tried again after this, when the dialog opens
 const PROBE_MS = 15 * 1000; // the clone folders are listed again after this
 const PENDING_MS = 2 * 60 * 1000; // a clone whose folder is still missing after this failed
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const ORDERS = [
   { value: "name", label: "Name", tooltip: "owner/name, A to Z" },
   { value: "pushed", label: "Last push", tooltip: "The repositories with recent work first" },
@@ -51,6 +52,9 @@ export default class GitHubClone extends View {
     this.follow = true;
     this.size = null;
     this.listBoxH = null;
+    this._baseCache = null;
+    this._ownersCache = null;
+    this._rowsCache = null;
     this.handle = cx.focus_handle();
     // A copy of the dialog stops its tasks when it closes, so a read that
     // was in progress is no longer in progress.
@@ -164,12 +168,14 @@ export default class GitHubClone extends View {
         }
         const account = await fetchAccount(machine);
         setCacheOf(machine, { ...account, fetchedAt: Date.now(), error: null });
+        memory.cacheRev = (memory.cacheRev ?? 0) + 1;
         if (loud) notify({ title: "Repositories updated", body: `${account.repos.length} repositories of ${account.login} on ${machineLabel(machine)}`, level: "success", timeout: 3000 });
       } catch (e) {
         setCacheOf(machine, {
           login: prev?.login ?? "", repos: prev?.repos ?? [], orgs: prev?.orgs ?? [], fetchedAt: prev?.fetchedAt ?? 0,
           error: { kind: e?.kind ?? "error", message: String(e?.message ?? e) }, checkedAt: Date.now(),
         });
+        memory.cacheRev = (memory.cacheRev ?? 0) + 1;
       } finally {
         delete memory.loading[k];
       }
@@ -211,16 +217,39 @@ export default class GitHubClone extends View {
     });
   }
 
+  /** Reads settings and probe state once per render so row status checks avoid shared(). */
+  statusContext(machine = this.machine) {
+    if (memory.demo) return { demo: true, root: "", rules: new Map(), probe: null, expanded: new Map() };
+    const s = settings();
+    const mk = mkey(machine);
+    const root = String(s.roots[mk] ?? "").trim();
+    const rules = new Map();
+    for (const r of s.rules) {
+      if ((r.machine ?? null) !== (machine ?? null)) continue;
+      const o = String(r.owner ?? "").trim().toLowerCase();
+      const f = String(r.folder ?? "").trim();
+      if (o && f && !rules.has(o)) rules.set(o, f);
+    }
+    return { demo: false, root, rules, probe: memory.probes[mk] ?? null, expanded: new Map() };
+  }
+
   /**
    * "cloned" when the destination folder of the repository holds it,
    * "used" when the folder exists with something else, else null.
    */
-  repoStatus(repo, machine = this.machine) {
-    if (memory.demo) return DEMO.status[repo.full] ?? null;
-    const folder = folderFor(machine, repo.owner);
-    const p = memory.probes[mkey(machine)];
-    if (!folder || !p) return null;
-    const map = p.byFolder.get(keyOf(expandHome(folder, p.info), p.info.fold));
+  repoStatus(repo, machine = this.machine, ctx = null) {
+    if (ctx?.demo ?? memory.demo) return DEMO.status[repo.full] ?? null;
+    const c = ctx ?? this.statusContext(machine);
+    const p = c.probe;
+    if (!p) return null;
+    const folder = c.rules.get(String(repo.owner ?? "").toLowerCase()) ?? c.root;
+    if (!folder) return null;
+    let fk = c.expanded.get(folder);
+    if (fk === undefined) {
+      fk = keyOf(expandHome(folder, p.info), p.info.fold);
+      c.expanded.set(folder, fk);
+    }
+    const map = p.byFolder.get(fk);
     const entry = map?.get(keyOf(repo.name, p.info.fold));
     if (!entry) return null;
     return entry.git && repoOfUrl(entry.url) === repo.full.toLowerCase() ? "cloned" : "used";
@@ -297,10 +326,29 @@ export default class GitHubClone extends View {
     this.setOwner(list[(list.indexOf(this.owner) + 1) % list.length] ?? "all", cx);
   }
 
+  cacheSig(c, machine = this.machine) {
+    return memory.demo ? "demo" : `${mkey(machine)}|${memory.cacheRev ?? 0}|${c?.fetchedAt ?? 0}|${c?.login ?? ""}|${c?.repos?.length ?? 0}|${c?.orgs?.length ?? 0}`;
+  }
+
+  baseEntries(c = this.account(), machine = this.machine) {
+    const key = `${this.cacheSig(c, machine)}|${this.archived ? 1 : 0}`;
+    if (this._baseCache?.key === key) return this._baseCache.entries;
+    const raw = c?.repos ?? [];
+    const filtered = this.archived ? raw : raw.filter((r) => !r.archived);
+    const entries = filtered.map((repo) => ({
+      repo,
+      ownerLow: String(repo.owner ?? "").toLowerCase(),
+      nameLow: String(repo.name ?? "").toLowerCase(),
+      fullLow: String(repo.full ?? "").toLowerCase(),
+    }));
+    this._baseCache = { key, entries, repos: filtered };
+    return entries;
+  }
+
   /** The repositories that the archived switch lets through. */
-  baseRepos() {
-    const repos = this.account()?.repos ?? [];
-    return this.archived ? repos : repos.filter((r) => !r.archived);
+  baseRepos(c = this.account(), machine = this.machine) {
+    this.baseEntries(c, machine);
+    return this._baseCache.repos;
   }
 
   /**
@@ -308,47 +356,57 @@ export default class GitHubClone extends View {
    * then the organizations with no repository in the list (`warn`: the token
    * may need SSO authorization for them).
    */
-  owners() {
-    const c = this.account();
+  owners(c = this.account(), machine = this.machine) {
     if (!c) return [];
+    const key = `${this.cacheSig(c, machine)}|${this.archived ? 1 : 0}`;
+    if (this._ownersCache?.key === key) return this._ownersCache.list;
     const counts = new Map();
-    for (const r of this.baseRepos()) counts.set(r.owner, (counts.get(r.owner) ?? 0) + 1);
+    for (const e of this.baseEntries(c, machine)) counts.set(e.repo.owner, (counts.get(e.repo.owner) ?? 0) + 1);
     const out = [];
     if (c.login) out.push({ owner: c.login, count: counts.get(c.login) ?? 0, user: true });
-    const others = [...counts.keys()].filter((o) => o !== c.login).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+    const others = [...counts.keys()].filter((o) => o !== c.login).sort((a, b) => cmp(a.toLowerCase(), b.toLowerCase()));
     for (const o of others) out.push({ owner: o, count: counts.get(o) });
     const known = new Set([c.login, ...others].map((o) => String(o).toLowerCase()));
     for (const org of c.orgs ?? []) {
       if (!known.has(org.toLowerCase())) out.push({ owner: org, count: 0, warn: true });
     }
+    this._ownersCache = { key, list: out };
     return out;
   }
 
-  /** The rows of the list: `{ repo, match, status }`, filtered and sorted. */
-  rows() {
-    const c = this.account();
-    let repos = this.baseRepos();
-    if (this.owner !== "all") repos = repos.filter((r) => r.owner.toLowerCase() === this.owner.toLowerCase());
+  /** The rows of the list: `{ repo, match }`, filtered and sorted (memoized per render). */
+  rows(c = this.account(), machine = this.machine, ord = order()) {
     const q = this.filter.trim();
+    const key = `${this.cacheSig(c, machine)}|${this.archived ? 1 : 0}|${this.owner}|${q}|${ord}`;
+    if (this._rowsCache?.key === key) return this._rowsCache.rows;
+    let items = this.baseEntries(c, machine);
+    if (this.owner !== "all") {
+      const ownerLow = this.owner.toLowerCase();
+      items = items.filter((e) => e.ownerLow === ownerLow);
+    }
+    let out;
     if (q) {
       const hits = [];
-      for (const repo of repos) {
-        const match = matchRepo(q, repo.name, repo.owner);
-        if (match) hits.push({ repo, match });
+      for (const e of items) {
+        const match = matchRepo(q, e.repo.name, e.repo.owner);
+        if (match) hits.push({ repo: e.repo, match, fullLow: e.fullLow });
       }
-      hits.sort((a, b) => b.match.score - a.match.score || a.repo.full.localeCompare(b.repo.full));
-      return hits.map((h) => ({ ...h, status: this.repoStatus(h.repo) }));
+      hits.sort((a, b) => b.match.score - a.match.score || cmp(a.fullLow, b.fullLow));
+      out = hits.map((h) => ({ repo: h.repo, match: h.match }));
+    } else {
+      const sorted = [...items];
+      if (ord === "pushed") sorted.sort((a, b) => (b.repo.pushed ?? 0) - (a.repo.pushed ?? 0) || cmp(a.fullLow, b.fullLow));
+      else if (ord === "owner") {
+        const login = String(c?.login ?? "").toLowerCase();
+        sorted.sort((a, b) => (Number(b.ownerLow === login) - Number(a.ownerLow === login))
+          || cmp(a.ownerLow, b.ownerLow) || cmp(a.nameLow, b.nameLow));
+      } else {
+        sorted.sort((a, b) => cmp(a.fullLow, b.fullLow));
+      }
+      out = sorted.map((e) => ({ repo: e.repo, match: null }));
     }
-    const byName = (a, b) => a.full.toLowerCase().localeCompare(b.full.toLowerCase());
-    const sorted = [...repos];
-    const o = order();
-    if (o === "pushed") sorted.sort((a, b) => (b.pushed ?? 0) - (a.pushed ?? 0) || byName(a, b));
-    else if (o === "owner") {
-      const login = String(c?.login ?? "").toLowerCase();
-      sorted.sort((a, b) => (Number(b.owner.toLowerCase() === login) - Number(a.owner.toLowerCase() === login))
-        || a.owner.toLowerCase().localeCompare(b.owner.toLowerCase()) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-    } else sorted.sort(byName);
-    return sorted.map((repo) => ({ repo, match: null, status: this.repoStatus(repo) }));
+    this._rowsCache = { key, rows: out };
+    return out;
   }
 
   selectedRow(rows = this.rows()) {
@@ -456,7 +514,7 @@ export default class GitHubClone extends View {
     return h_flex().h(HEAD_H).flex_none().px(16).gap(12).items_center().border_b(1).border_color(t.border)
       .child(leading)
       .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().text_size(15).font_semibold().truncate().child(title))
+        .child(div().text_size(15).font_medium().truncate().child(title))
         .when(Boolean(subtitle), (e) => e.child(div().text_size(11.5).text_color(t.dim).truncate().child(subtitle))))
       .children(trailing)
       .when(Boolean(props()?.overlay), (e) => e.child(iconButton(t, "gc-close", "close", () => this.close(), { tooltip: "Close", size: 26 })));
@@ -500,11 +558,12 @@ export default class GitHubClone extends View {
 
   renderList(t) {
     const c = this.account();
+    const ord = order();
+    const statusCtx = this.statusContext();
     const loading = this.isLoading();
-    const rows = this.rows();
+    const rows = this.rows(c, this.machine, ord);
     if (this.at >= rows.length) this.at = Math.max(0, rows.length - 1);
-    const sel = rows[this.at]?.repo ?? null;
-    const visible = this.baseRepos().length;
+    const visible = this.baseRepos(c).length;
     const where = machineLabel(this.machine);
     const subtitle = c?.login ? `${c.login} on ${where} · ${visible} repositor${visible === 1 ? "y" : "ies"}`
       : loading ? `Reading the account on ${where}…` : `The gh account of ${where}`;
@@ -528,7 +587,7 @@ export default class GitHubClone extends View {
       .when(Boolean(this.filter), (e) => e.child(div().text_size(11).text_color(t.dim).child(`${rows.length} match${rows.length === 1 ? "" : "es"}`)))
       .when(Boolean(picker), (e) => e.child(picker));
 
-    const owners = this.owners();
+    const owners = this.owners(c);
     const chips = h_flex().mx(16).mt(10).flex_none().gap(10).items_start()
       .child(h_flex().flex_1().min_w(0).flex_wrap().gap(6)
         .when(owners.length > 0, (e) => e
@@ -539,7 +598,7 @@ export default class GitHubClone extends View {
           }))))
         .child(chip(t, "gc-archived", "Archived", this.archived, (cx) => { this.archived = !this.archived; this.at = 0; this.focusQuery(cx); cx.notify(); },
           { symbol: "archive", tooltip: this.archived ? "Hide the archived repositories" : "Show the archived repositories" })))
-      .child(segmented(t, "gc-order", ORDERS, order(), (v, cx) => { setOrder(v); this.at = 0; this.scrollTop = 0; this.focusQuery(cx); cx.notify(); }));
+      .child(segmented(t, "gc-order", ORDERS, ord, (v, cx) => { setOrder(v); this.at = 0; this.scrollTop = 0; this.focusQuery(cx); cx.notify(); }));
 
     const error = c?.error;
     const banner = error && c.repos?.length ? h_flex().mx(16).mt(8).px(10).py(4).flex_none().rounded(8).bg(tint(t.blocked, "14"))
@@ -558,8 +617,8 @@ export default class GitHubClone extends View {
     } else if (!rows.length && this.filter.trim()) content = this.emptyState(t, "search", `No repository matches “${this.filter.trim()}”`, "Try fewer letters, another owner, or the Archived chip.", null, listH);
     else if (!rows.length) content = this.emptyState(t, "github", "No repositories", this.archived ? "" : "The archived repositories are hidden: click Archived to show them.", null, listH);
     else {
-      const selIndex = rows.findIndex((r) => r.repo === sel);
-      content = this.scrollList(t, rows, ROW_H, listH, selIndex, (r, i) => this.repoRow(t, r, i === selIndex, i));
+      const selIndex = rows.length ? this.at : -1;
+      content = this.scrollList(t, rows, ROW_H, listH, selIndex, (r, i) => this.repoRow(t, r, i === selIndex, i, undefined, statusCtx));
     }
 
     const footer = h_flex().h(FOOT_H).flex_none().px(16).gap(14).items_center().border_t(1).border_color(t.border).bg(t.chrome ?? t.popover)
@@ -599,7 +658,7 @@ export default class GitHubClone extends View {
         .child(symbol
           ? svg(icon(symbol)).size(24).text_color(t.accent)
           : svg(icon("spinner")).size(24).text_color(t.accent).spin(900)))
-      .child(div().mt(4).text_size(14).font_semibold().child(title))
+      .child(div().mt(4).text_size(14).font_medium().child(title))
       .when(Boolean(detail), (e) => e.child(div().max_w(520).text_size(12).text_color(t.dim).child(detail)))
       .when(Boolean(action), (e) => e.child(div().mt(8).child(action)));
   }
@@ -638,15 +697,19 @@ export default class GitHubClone extends View {
         .top(max ? ((h - thumb) * top) / max : 0).h(thumb)));
   }
 
-  statusPill(t, status, repo) {
-    if (status === "cloned") return pill(t, "cloned", { color: t.done ?? t.accent, symbol: "check", tooltip: `Cloned in ${folderFor(this.machine, repo.owner)}` });
+  statusPill(t, status, repo, ctx = null) {
+    if (status === "cloned") {
+      const folder = ctx ? (ctx.rules.get(String(repo.owner ?? "").toLowerCase()) ?? ctx.root) : folderFor(this.machine, repo.owner);
+      return pill(t, "cloned", { color: t.done ?? t.accent, symbol: "check", tooltip: `Cloned in ${folder}` });
+    }
     if (status === "used") return pill(t, "folder in use", { color: t.blocked, symbol: "alert", tooltip: "The destination folder exists and holds something else" });
     return null;
   }
 
-  repoRow(t, r, selected, index, select = () => { this.at = index; }) {
-    const { repo, match, status } = r;
-    const statusEl = this.statusPill(t, status, repo);
+  repoRow(t, r, selected, index, select = () => { this.at = index; }, statusCtx = null) {
+    const { repo, match } = r;
+    const status = r.status !== undefined ? r.status : this.repoStatus(repo, this.machine, statusCtx);
+    const statusEl = this.statusPill(t, status, repo, statusCtx);
     return h_flex().id(`gc-row-${repo.full}`).h(ROW_H).px(8).flex_none()
       .child(h_flex().size_full().px(10).gap(12).items_center().rounded(10).cursor_pointer()
         .border_1().border_color(selected ? tint(t.accent, "80") : "#00000000")

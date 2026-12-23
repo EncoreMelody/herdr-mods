@@ -74,7 +74,10 @@ for (const on of [null, "remote-like"]) {
   assert.doesNotMatch(readFileSync(join(repo, "a.txt"), "utf8"), /line 25 changed/); assert.match(readFileSync(join(repo, "a.txt"), "utf8"), /line 2 changed/);
   // A hunk that no longer fits is refused with git's words.
   const bad = await executeAction({ type: "unstageHunk", patch: G.hunkPatch(p, 0) }, {}, c, exec, io);
-  assert.ok(!bad.ok && /refresh/.test(bad.message));
+  assert.equal(bad.ok, false);
+  assert.equal(bad.message, bad.error.summary);
+  assert.match(bad.error.detail, /refresh and try again/);
+  assert.equal(diff(repo, "a.txt", true), "", "a rejected hunk leaves the index unchanged");
   sh(repo, "checkout", "--", "a.txt");
 }
 assert.equal((await executeAction({ type: "stageHunk", patch: "--output=x" }, {}, ctx(), exec, io)).ok, false, "not a patch");

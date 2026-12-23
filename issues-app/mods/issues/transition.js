@@ -101,7 +101,7 @@ export class TransitionMenu extends View {
         .child(div().flex_1().truncate().child(`Move ${this.key} → ${f.tr.to}`)))
       .child(div().text_size(fs.tiny).text_color(t.dim).child("This move asks for:"))
       .children(f.fields.map((x) => v_flex().gap(4)
-        .child(div().text_size(fs.meta).font_semibold().child(x.name))
+        .child(div().text_size(fs.meta).font_medium().child(x.name))
         .child(x.kind === "choice"
           ? chooseList(t, { id: `form-${x.id}`, items: x.allowed, chosen: f.picked.get(x.id), multi: x.multi, top: f.tops.get(x.id) ?? 0,
             search: f.searches.get(x.id), toggle: (id, cx) => this.toggle(x, id, cx),

@@ -4,6 +4,7 @@
 // and appendLine(file, line), for the ignore files of a local repository.
 import { READ, commandsFor, gitError, ignoreLine, ignoreChoices, parseUnmerged } from "./git.js";
 import { describeError } from "./errors.js";
+import { prCommandsFor, formatGhError } from "./pr-providers.js";
 
 const fail = (action, raw, values) => {
   const error = describeError(action, raw, values);
@@ -24,6 +25,22 @@ export async function executeAction(action, values, ctx, exec, io = null) {
   if (action.type === "submoduleChooseBranch") return updateSubmoduleBranch(action, values, ctx, exec);
   if (action.type === "submodulePull") return pullSubmodule(action, ctx, exec);
   if (action.type === "submoduleFetch") return fetchSubmodules(action, values, ctx, exec);
+  if (["prCheckout", "prMerge", "prClose", "prReady"].includes(action.type)) {
+    const ghCommands = prCommandsFor(action, values);
+    for (const args of ghCommands) {
+      let result;
+      try {
+        result = await exec("gh", args, { cwd: ctx.root, on: ctx.on });
+      } catch (e) {
+        return fail(action, formatGhError(e?.message ?? e), values);
+      }
+      if (result.code !== 0) return fail(action, formatGhError(result.stderr || result.stdout || gitError(result)), values);
+    }
+    if (action.type === "prMerge" || action.type === "prClose") {
+      await git(["fetch", "--all", ...(values.prune === false ? [] : ["--prune"])]).catch(() => null);
+    }
+    return { ok: true };
+  }
   if (HUNK[action.type]) return applyPatch(action.patch, HUNK[action.type], ctx, exec, io);
   if (action.type === "ignore") {
     // Only a line that the dialog offers for this file: a value never names an other path.
@@ -69,6 +86,10 @@ export async function executeAction(action, values, ctx, exec, io = null) {
       return { ok: false, stale: true, message: "The repository's branch or HEAD changed. Close this action, refresh the panel, and review it again." };
     }
   }
+  if (action.branch != null && ["merge", "rebase", "fastForward"].includes(action.type)) {
+    const problem = await prepareGraphBranch(action, ctx, git);
+    if (problem) return problem;
+  }
   // Staging everything would mark unresolved conflicts resolved and commit their markers.
   if (action.type === "commit" && values.all) {
     const unmerged = await git([...READ, "ls-files", "--unmerged"]);
@@ -93,6 +114,30 @@ export async function executeAction(action, values, ctx, exec, io = null) {
     }
   }
   return { ok: true };
+}
+
+// A graph drop can involve two branches other than HEAD. Check both tips before switching.
+async function prepareGraphBranch(action, ctx, git) {
+  const { branch, branchHash, ref, refHash } = action;
+  const local = "refs/heads/" + branch;
+  const tips = await git([...READ, "rev-parse", "--revs-only", local, ref + "^{commit}"]);
+  const [branchTip, refTip] = tips.stdout.trim().split(/\r?\n/);
+  if (tips.code !== 0 || branchTip !== branchHash || refTip !== refHash) {
+    return { ok: false, stale: true, message: "A graph reference changed. Refresh the graph and drag again." };
+  }
+  if (branch === ctx.current) return null;
+  const status = await git([...READ, "status", "--porcelain"]);
+  if (status.code !== 0 || status.stdout) {
+    return { ok: false, message: "A clean working tree is required to switch branches. Commit or stash your changes first." };
+  }
+  const switched = await git(["switch", "--no-guess", "--", branch]);
+  if (switched.code !== 0) return fail(action, gitError(switched));
+  const current = await git([...READ, "symbolic-ref", "-q", "HEAD"]);
+  const head = await git([...READ, "rev-parse", "--verify", "HEAD"]);
+  if (current.code !== 0 || current.stdout.trim() !== local || head.code !== 0 || head.stdout.trim() !== branchHash) {
+    return { ok: false, stale: true, message: "HEAD changed while switching branches. Refresh the graph and try again." };
+  }
+  return null;
 }
 
 async function submoduleGit(ctx, path, exec) {

@@ -86,7 +86,7 @@ globalThis.powermods = {
 |---|---|---|
 | `repo` | string | The main checkout of the repository. |
 | `branch` | string | The branch of the worktree. The caller makes the name. |
-| `base` | string, optional | The start point of a new branch. Default: `HEAD`. |
+| `choice` | object | The explicit base or continuation selected in the form. |
 | `on` | string, optional | The machine. Default: this machine. |
 | `path` | string, optional | A folder that the person typed. It replaces the central folder. |
 | `space` | object, optional | `{ name }` of the new space. |
@@ -95,11 +95,10 @@ globalThis.powermods = {
 The core does all the steps:
 
 1. It finds the folder: `<root>/<repo name>/<slug of branch>`, or `path`.
-2. It runs `git worktree add`. It uses `--track` when the branch is only on
-   `origin`. On Windows, it sets `core.longpaths` when the person did not set
-   it.
-3. If step 2 fails, it removes the registered worktree and runs
-   `git worktree prune`, so that a retry starts clean.
+2. It verifies the selected commit, fetching the remote again if online.
+   It stops on rewritten history or divergence and validates the specification.
+3. It creates the worktree from the verified commit or continues an existing
+   branch, allowing only a fast-forward. Windows uses long paths by default.
 4. It opens a new space in the worktree.
 5. It runs the setup (see "Setup").
 6. If the setup ends with code 0, it starts the agent of `request.agent`.
@@ -249,6 +248,27 @@ Not in version 1:
 4. Teach `mods-hub` the field `"required": true`.
 5. Change `issues`, `prs`, `spec-board`, `git-client` and `git-dash`.
 6. Increase `N` in `SETUP-PROMPT.md` and write `whats-new/<N>.md`.
+
+## Local helper daemon (API v3)
+
+See [`docs/powermods-local-daemon-plan-v3.md`](../docs/powermods-local-daemon-plan-v3.md)
+for the full design and review notes.
+
+`api.js` version 3 adds `globalThis.powermods.daemon` (`protocol: 1`,
+`available()`, `stats()`, `contextProbe(payload)`), keeping v1/v2 services
+unchanged. When `powermods-core.daemon` is enabled (default `true`), the status
+copy manages one shared `daemon-server.mjs` process bound to `127.0.0.1:0` with:
+
+- exclusive startup lock (`daemon.lock`) and atomic discovery file (`daemon.json`);
+- constant-time token check (`X-PowerMods-Token`), `Host` check, and `Origin` rejection;
+- lease-based lifecycle (20 s heartbeat, 90 s TTL, 10 s empty grace for layout switches);
+- stale-source self-detection (marks `stale: true`, refuses new leases, exits without grace after last release);
+- single-source context probe (`context-probe.mjs`), synced into `agent-cards-app/mods/agent-cards/context-probe-script.js` via `node tools/sync-context-probe.mjs [--check]`.
+
+Consumers read `globalThis.powermods?.daemon` directly (no changes to
+`client/core.js` or its 12 copies in this delivery) and fall back transparently
+to one-shot `exec()` for standalone installs, remote machines, failures, or when
+the setting is turned off.
 
 ## Request to the Herdr project
 

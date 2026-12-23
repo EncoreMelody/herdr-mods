@@ -93,10 +93,22 @@ A space that needs another project gets a link of its own: **Link space…** →
 
 ## Start agent
 
-The **Start agent** dialog of an issue asks where the agent runs:
+The **Start agent** dialog of a Jira issue starts in the **SDD flow** mode. This mode sends only this prompt, with the key of the issue:
+
+```
+/sdd-triar --jira <KEY> --modo auto
+```
+
+The agent must have the `sdd-triar` skill. The other modes are **Work on it**, **Plan first** and **Investigate only**. A GitHub issue does not have **SDD flow**: it starts in **Work on it**. To change the prompt of a mode, use the cog → **Prompts…**.
+
+The name of the new branch is short: the key of the issue and the first words of the title, without accents (`agent/WIN-3523-pis-vendas-01-fundacao`). For a better name, click **Name with AI** above the **Branch** field. Claude Code (model `haiku`) writes it from the title of the issue; without Claude Code, Codex (model `gpt-6-luna`) writes it. This takes some seconds. **Default name** goes back. You can also type the name.
+
+The dialog also asks where the agent runs:
 
 - **New worktree** (the default): a new branch in a new git worktree of the repository of the shown space, in a new space. [PowerMods Core](../powermods-core-app/README.md) makes it: in its worktree folder (`~/.herdr/worktrees/<repo>/<branch>` by default), with its setup (files to copy, commands in a "setup" tab). The agent starts when the setup ends well. The core must run: its item is in the status row of the Main dock and Kanban layouts.
 - **Open space · new tab**: a new tab in an open space that you pick (the shown space first), on the branch that it has now. Nothing is created in git. Pull requests always use a new worktree: their prompts check out and reset the branch.
+
+Choose a local or refreshed remote base for each new branch. For an existing work branch, the core checks its upstream and stops if the histories diverged.
 
 The dialog shows the repository (the main checkout of the shown space) and its branch. For an issue in a **New worktree**, **Repository** starts as the shown space's repository, marked **this space**. **Change…** opens a filter list of the repositories of the [repo-launcher](../repo-launcher-app/README.md) on the same machine (favorites and recent ones first); a click, or Enter for the first one, picks it, and the branch, the base and the `.herdr/prompts.md` follow. **Use this space's** goes back. **Default** of Model and Effort shows what the agent uses: the `model` and `effortLevel` of `~/.claude/settings.json` (Claude Code), the `model` and `model_reasoning_effort` of `~/.codex/config.toml` (Codex), else the documented default (Claude Code: the account's model, usually Opus 5.5, with medium effort). An environment variable such as `ANTHROPIC_MODEL` can still change them.
 
@@ -115,7 +127,7 @@ Configurable **Issue Actions** let you run custom agent skills or prompts (such 
 
 - **Personal & repository config:** Personal actions, sequences, and agent defaults live in `~/.config/herdr-app/data/issues-app/actions.json` (editable via cog → **Issue actions…** or **PowerMods** → **Settings** → **Issues** → **Issue actions**). Repositories can optionally commit `.herdr/issue-actions.json`, which requires explicit approval before running and supports local per-`id` overrides without changing git.
 - **Environment & skill guards:** Actions can filter by tracker, Jira site/project, issue type, status, required local skill (`SKILL.md`), and target Jira fields (`editmeta`). Actions whose fields or skills do not exist in the current environment are hidden automatically.
-- **Background or interactive execution:** Background runs (`hc run --bg`, local spaces only) capture output, detect `NEEDS_INPUT:` or missing target fields after completion, and offer **View log**, **Run interactively**, and **Switch to interactive** recovery. Filled target fields display `✓` and are skipped by **Run all**.
+- **Background or interactive execution:** Background runs (`hc run --bg`, local spaces) capture output, detect `NEEDS_INPUT:` or missing target fields after completion, and offer **View log**, **Run interactively**, and **Switch to interactive** recovery. On remote spaces, background actions, sequences, and **Run all** automatically open in an interactive tab on the remote space without needing to edit the action. Filled target fields display `✓` and are skipped by **Run all**.
 - **Sequences:** Chain multiple actions serially (for example Refinement → Release Notes); Jira fields reload between steps so later steps see earlier updates.
 
 - On Windows, **Connect** in **Link space** stored the token but showed "The credential store refused it". Fixed.

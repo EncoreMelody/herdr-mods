@@ -289,30 +289,124 @@ export function withUncommitted(commits, changes, head) {
     subject: `Uncommitted changes (${changes})`, author: "", email: "", time: null }, ...commits];
 }
 
-// Labels are drawn at these exact widths (monospace text, fixed padding and
-// icon), so a press can be matched to the label under it: a virtual list's
-// rows can't hold their own handlers.
+// Labels are drawn at these exact widths (fixed padding and icons, text in the
+// UI font measured by an estimate), so a press can be matched to the label under
+// it: a virtual list's rows can't hold their own handlers.
 export const LABEL = { CHAR: 6.6, PAD: 5, ICON: 13, GAP: 6, MAX: 22, FONT: 11 };
 const fit = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-const partWidth = (part) => Math.ceil(LABEL.PAD * 2 + (part.icon ? LABEL.ICON : 0) + part.text.length * LABEL.CHAR) + 1;
+// Width of one character of the proportional UI font, in em (a slight overestimate:
+// a label a pixel too wide looks the same, one too narrow cuts its text).
+function charEm(c) {
+  if ("iljI|!.,:;'`".includes(c)) return 0.3;
+  if ("frt()[]{}-/\\\" ".includes(c)) return 0.4;
+  if ("mwMW@%".includes(c)) return 0.88;
+  if (c >= "A" && c <= "Z") return 0.68;
+  if (c >= "0" && c <= "9") return 0.6;
+  return 0.58;
+}
+/** Estimated width of `text` in the proportional UI font at `size` px (semibold a little wider). */
+export const textWidth = (text, size, bold = false) => [...String(text ?? "")].reduce((n, c) => n + charEm(c), 0) * size * (bold ? 1.06 : 1);
+// A part: [lead icon] text [trail icons]. Icons are 10 px with a 3 px gap.
+const partWidth = (part) => {
+  const icons = (part.lead ? 1 : 0) + (part.trail?.length ?? 0);
+  const text = part.text ? textWidth(part.text, LABEL.FONT, part.head) : 0;
+  return Math.ceil(LABEL.PAD * 2 + icons * LABEL.ICON + text - (part.text ? 0 : 3)) + 1;
+};
+/** "origin/feature/x" -> "feature/x": the remote shows as an icon, not as text. */
+const remoteBranch = (name) => { const slash = name.indexOf("/"); return slash > 0 ? name.slice(slash + 1) : name; };
 
-export function labelsOf(commit, remotesShown = true) {
-  const labels = [], remotes = remotesShown ? commit.refs.filter((r) => r.kind === "remote") : [], paired = new Set();
-  for (const ref of commit.refs) {
-    if (ref.kind === "detached") labels.push({ kind: "head", head: true, parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
-    if (ref.kind !== "branch") continue;
-    // A remote branch with the same name rides on its local branch's label, as in Git Graph.
-    const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true, head: ref.head }];
-    for (const remote of remotes) {
-      const slash = remote.name.indexOf("/");
-      if (remote.name.slice(slash + 1) !== ref.name || paired.has(remote.name)) continue;
-      paired.add(remote.name);
-      parts.push({ kind: "remote", name: remote.name, text: fit(remote.name.slice(0, slash), 12) });
-    }
-    labels.push({ kind: "branch", head: ref.head, parts });
+export function detectRemoteProvider(url) {
+  const s = String(url ?? "").trim().toLowerCase();
+  if (!s) return "cloud";
+  let host = "";
+  const scp = /^[^@]+@([^:/]+):/.exec(s);
+  if (scp) host = scp[1];
+  else {
+    try { host = new URL(s).hostname.toLowerCase(); } catch { host = ""; }
   }
-  for (const remote of remotes) if (!paired.has(remote.name)) labels.push({ kind: "remote", parts: [{ kind: "remote", name: remote.name, text: fit(remote.name, LABEL.MAX), icon: true }] });
-  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), icon: true }] });
+  if (!host) return "cloud";
+  if (host === "github.com" || host.endsWith(".github.com")) return "github";
+  if (host === "gitlab.com" || host.startsWith("gitlab.") || host.endsWith(".gitlab.com")) return "gitlab";
+  if (host === "bitbucket.org" || host.endsWith(".bitbucket.org")) return "bitbucket";
+  if (host === "dev.azure.com" || host.endsWith(".dev.azure.com") || host === "visualstudio.com" || host.endsWith(".visualstudio.com")) return "azure";
+  return "cloud";
+}
+
+// What each local branch tracks, from `git for-each-ref --format=` TRACKING `refs/heads`:
+// branch -> { upstream ("origin/x", or a local branch), ahead, behind, gone }. No entry: no upstream.
+export const TRACKING = ["for-each-ref", "--format=%(refname)%09%(upstream)%09%(upstream:track)", "refs/heads"];
+export function parseTracking(text) {
+  const map = new Map();
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const [ref, up, track = ""] = line.split("\t");
+    if (!ref?.startsWith("refs/heads/") || !up) continue;
+    const upstream = up.startsWith("refs/remotes/") ? up.slice(13) : up.startsWith("refs/heads/") ? up.slice(11) : up;
+    const ahead = +(/ahead (\d+)/.exec(track)?.[1] ?? 0), behind = +(/behind (\d+)/.exec(track)?.[1] ?? 0);
+    map.set(ref.slice(11), { upstream, ahead, behind, gone: /\bgone\b/.test(track) });
+  }
+  return map;
+}
+
+export function remoteProvidersMap(remotes) {
+  const map = new Map();
+  for (const r of remotes ?? []) {
+    if (!r?.name) continue;
+    map.set(r.name, detectRemoteProvider(r.url || r.pushUrl));
+  }
+  return map;
+}
+
+const providerForRef = (remoteName, providers) => {
+  if (!providers || !remoteName) return "cloud";
+  const slash = remoteName.indexOf("/");
+  const remote = slash > 0 ? remoteName.slice(0, slash) : remoteName;
+  return providers.get?.(remote) ?? "cloud";
+};
+
+// The position of a branch against what it tracks, as plain words for a ref's hint.
+const position = ({ upstream, ahead, behind, gone }) => gone ? `upstream ${upstream} is gone`
+  : ahead || behind ? `${[ahead && `↑${ahead}`, behind && `↓${behind}`].filter(Boolean).join(" ")} vs ${upstream}`
+  : `in sync with ${upstream}`;
+
+// tracking: parseTracking's map. Without it (null) nothing is known about upstreams, and a branch's
+// label tells only which remotes point at the same commit.
+export function labelsOf(commit, remotesShown = true, providers = null, tracking = null) {
+  const labels = [], remotes = remotesShown ? commit.refs.filter((r) => r.kind === "remote") : [], paired = new Set();
+  const trackedBy = new Map();
+  for (const [branch, tr] of tracking ?? []) if (!trackedBy.has(tr.upstream)) trackedBy.set(tr.upstream, { branch, ...tr });
+  for (const ref of commit.refs) {
+    if (ref.kind === "detached") labels.push({ kind: "head", head: true, note: "detached HEAD", parts: [{ kind: "head", name: "HEAD", text: "HEAD" }] });
+    if (ref.kind !== "branch") continue;
+    const track = tracking?.get(ref.name) ?? null;
+    // A remote branch with the same name, or the one it tracks, rides on its local branch's label, as in Git Graph.
+    // The local branch: a check when it's checked out, its name, and a laptop for "local".
+    const parts = [{ kind: "branch", name: ref.name, text: fit(ref.name, LABEL.MAX), head: ref.head, lead: ref.head ? "check" : null, trail: ["laptop"] }];
+    let remoteProvider = null;
+    for (const remote of remotes) {
+      if ((remoteBranch(remote.name) !== ref.name && remote.name !== track?.upstream) || paired.has(remote.name)) continue;
+      paired.add(remote.name);
+      const provider = providerForRef(remote.name, providers);
+      if (!remoteProvider) remoteProvider = provider;
+      // Its remote is only the provider's icon (no "origin/" text): a press on it still gives the remote's menu.
+      parts.push({ kind: "remote", name: remote.name, text: "", provider, trail: [provider] });
+    }
+    const others = parts.slice(1).map((p) => p.name).filter((n) => n !== track?.upstream);
+    const note = track ? position(track) + (others.length ? ` · also ${others.join(", ")}` : "")
+      : tracking ? `local only (no upstream)${parts.length > 1 ? ` · also ${parts.slice(1).map((p) => p.name).join(", ")}` : ""}`
+      : parts.length > 1 ? `same commit as ${parts.slice(1).map((p) => p.name).join(", ")}` : "local";
+    labels.push({ kind: "branch", head: ref.head, remoteProvider, track, note, parts });
+  }
+  for (const remote of remotes) {
+    if (!paired.has(remote.name)) {
+      const provider = providerForRef(remote.name, providers), local = trackedBy.get(remote.name);
+      // The local branch that tracks it sits on another commit: say where, from its side.
+      const note = !local ? (tracking ? "remote only" : "remote")
+        : local.ahead || local.behind ? `local ${local.branch} is ${[local.ahead && `↑${local.ahead}`, local.behind && `↓${local.behind}`].filter(Boolean).join(" ")}`
+        : `tracked by ${local.branch}`;
+      labels.push({ kind: "remote", remoteProvider: provider, note, parts: [{ kind: "remote", name: remote.name, text: fit(remoteBranch(remote.name), LABEL.MAX), provider, trail: [provider] }] });
+    }
+  }
+  for (const ref of commit.refs) if (ref.kind === "tag") labels.push({ kind: "tag", note: "tag", parts: [{ kind: "tag", name: ref.name, text: fit(ref.name, LABEL.MAX), lead: "tag" }] });
   // What's checked out comes first.
   labels.sort((a, b) => Number(Boolean(b.head)) - Number(Boolean(a.head)));
   for (const label of labels) {
@@ -320,6 +414,102 @@ export function labelsOf(commit, remotesShown = true) {
     label.width = label.parts.reduce((n, p) => n + p.width, 2); // + a 1 px border each side
   }
   return labels;
+}
+
+// Narrower than COMPACT, the column shows only the pill's icons (its names are in the cell's tooltip).
+export const REFS_COL = { DEFAULT: 148, MIN: 32, COMPACT: 84, MAX: 320, PAD_L: 8, PAD_R: 6, BADGE_GAP: 4, CHAR: 6.8, FONT: 11, ICON: 14,
+  C_PAD_L: 4, C_PAD_R: 3, C_ICON: 10, C_GAP: 3 };
+
+// Every ref of a row, one per line, as plain text: its full name, then where it stands (labelsOf's note).
+export function refsTooltip(labels) {
+  return (labels ?? []).map((l) => {
+    const first = l.parts[0];
+    if (l.kind === "head") return "HEAD (detached)";
+    if (l.kind === "tag") return `Tag: ${first.name}`;
+    if (l.kind === "remote") return `${first.name} · ${l.note ?? "remote"}`;
+    return `${first.name}${l.head ? " (checked out)" : ""} · ${l.note}`;
+  }).join("\n");
+}
+
+// One line of a ref's hint: the pill's icons around the ref's full name (a remote keeps its "origin/"),
+// then labelsOf's note. The hint draws these with the same icons as the pills.
+export function refHintRows(labels) {
+  return (labels ?? []).map((l) => {
+    const first = l.parts[0];
+    if (l.kind === "head") return { kind: "head", lead: "commit", text: "HEAD", trail: [], note: l.note ?? "detached HEAD" };
+    if (l.kind === "tag") return { kind: "tag", lead: "tag", text: first.name, trail: [], note: "tag" };
+    if (l.kind === "remote") return { kind: "remote", lead: null, text: first.name, trail: [first.provider ?? "cloud"], note: l.note ?? "remote" };
+    return { kind: "branch", head: Boolean(l.head), lead: l.head ? "check" : null, text: first.name,
+      trail: ["laptop", ...l.parts.slice(1).map((p) => p.provider ?? "cloud")], note: l.note ?? "" };
+  });
+}
+
+// Computes the single-pill + "+N" layout inside the dedicated left-hand Refs Column.
+export function refsColumnLayout(labels, colWidth) {
+  if (!labels?.length) return null;
+  const primary = labels[0], extra = labels.slice(1);
+  const first = primary.parts[0];
+  // [lead] name [trail]: a check on what's checked out, then a laptop for a local branch
+  // and the provider's icon for its remote (no "origin/" text, it takes too much room).
+  let lead = null, trail = [];
+  if (primary.kind === "head") lead = "commit";
+  else if (primary.kind === "tag") lead = "tag";
+  else if (primary.kind === "remote") trail = [primary.remoteProvider ?? first.provider ?? "cloud"];
+  else {
+    lead = primary.head ? "check" : null;
+    trail = primary.remoteProvider ? ["laptop", primary.remoteProvider] : ["laptop"];
+  }
+
+  const text = primary.kind === "remote" ? remoteBranch(first.name) : first.name;
+  const current = primary.kind === "branch" && primary.head;
+  if (colWidth < REFS_COL.COMPACT) return compactRefsLayout(primary, extra, lead, trail, colWidth);
+  const badgeText = extra.length ? `+${extra.length}` : null;
+  const badgeW = badgeText ? Math.ceil(12 + textWidth(badgeText, 10, true)) : 0;
+  const avail = Math.max(36, colWidth - REFS_COL.PAD_L - REFS_COL.PAD_R - (badgeW ? badgeW + REFS_COL.BADGE_GAP : 0));
+  const naturalW = Math.ceil(12 + ((lead ? 1 : 0) + trail.length) * REFS_COL.ICON + textWidth(text, REFS_COL.FONT, current));
+  const pillW = Math.min(avail, naturalW);
+  const pillX = REFS_COL.PAD_L;
+  const badgeX = badgeW ? pillX + pillW + REFS_COL.BADGE_GAP : null;
+  const connectorStartX = (badgeW ? badgeX + badgeW : pillX + pillW) + 2;
+  return { primary, extra, text, lead, trail, pillX, pillW, naturalW, badgeText, badgeX, badgeW, connectorStartX };
+}
+
+// The icons a narrow pill keeps first. A checked-out branch is always local, so its check says what the laptop
+// would and the laptop goes first; another local branch keeps its laptop before its remote's icon.
+export function compactIcons(primary, lead, trail, room) {
+  const order = [lead, ...trail].filter(Boolean);
+  const priority = primary.kind === "branch" && primary.head
+    ? ["check", ...trail.filter((g) => g !== "laptop"), "laptop"]
+    : order;
+  const kept = (priority.length ? priority : ["branch"]).slice(0, Math.max(1, room));
+  // What stays keeps the pill's order (lead before trail).
+  return kept.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
+// A narrow Refs column: the pill holds only icons (compactIcons says which stay), then "+N" when there is room left for it.
+function compactRefsLayout(primary, extra, lead, trail, colWidth) {
+  const C = REFS_COL, avail = Math.max(0, colWidth - C.C_PAD_L - C.C_PAD_R);
+  const iconsW = (n) => n ? 10 + n * C.C_ICON + (n - 1) * C.C_GAP : 0; // px 4 + border 1, each side
+  let room = [lead, ...trail].filter(Boolean).length || 1;
+  while (room > 1 && iconsW(room) > avail) room--;
+  const icons = compactIcons(primary, lead, trail, room);
+  const pillW = Math.min(avail, iconsW(icons.length));
+  const pillX = C.C_PAD_L;
+  const badgeText = extra.length ? `+${extra.length}` : null;
+  const badgeW = badgeText ? Math.ceil(8 + textWidth(badgeText, 10, true)) : 0;
+  const fits = badgeW && pillW + C.BADGE_GAP + badgeW <= avail;
+  const badgeX = fits ? pillX + pillW + C.BADGE_GAP : null;
+  const connectorStartX = (fits ? badgeX + badgeW : pillX + pillW) + 2;
+  return { primary, extra, text: "", lead: null, trail: icons, compact: true, pillX, pillW,
+    badgeText: fits ? badgeText : null, badgeX, badgeW: fits ? badgeW : 0, connectorStartX };
+}
+
+export function hitRefsColumn(labels, x, colWidth) {
+  const layout = refsColumnLayout(labels, colWidth);
+  if (!layout) return null;
+  if (layout.badgeW && x >= layout.badgeX && x < layout.badgeX + layout.badgeW) return { kind: "overflow", labels };
+  if (x >= layout.pillX && x < layout.pillX + layout.pillW) return { kind: "ref", label: layout.primary, part: layout.primary.parts[0] };
+  return null;
 }
 
 // The label part at `x` in a row whose labels start after a `start`-wide graph
@@ -332,10 +522,10 @@ export function hitLabel(labels, x, start, limit = Infinity) {
     if (x >= left && x < left + label.width) {
       let at = left + 1;
       for (const part of label.parts) {
-        if (x < at + part.width) return { label, part };
+        if (x < at + part.width) return { label, part, left };
         at += part.width;
       }
-      return { label, part: label.parts[label.parts.length - 1] };
+      return { label, part: label.parts[label.parts.length - 1], left };
     }
     left += label.width;
   }
@@ -347,9 +537,40 @@ const currentName = (ctx) => ctx.current ?? "HEAD";
 const section = (...items) => items.filter(Boolean);
 const item = (label, icon, action) => ({ label, icon, action });
 
+const refPrefixes = { branch: "refs/heads/", remote: "refs/remotes/", tag: "refs/tags/" };
+
+// Merge updates the drop target. Rebase updates the dragged branch instead.
+export function canDropRef(from, to) {
+  return Boolean(from && to && (from.kind === "branch" || to.kind === "branch")
+    && Object.hasOwn(refPrefixes, from.kind) && Object.hasOwn(refPrefixes, to.kind)
+    && (from.kind !== to.kind || from.name !== to.name));
+}
+
+function dropMenu(from, to) {
+  if (!canDropRef(from, to)) return [];
+  const action = (type, branch, other) => ({
+    type, branch: branch.name, branchHash: branch.hash,
+    ref: refPrefixes[other.kind] + other.name, refHash: other.hash,
+    what: other.kind === "tag" ? `tag ${other.name}` : other.name,
+  });
+  const items = [];
+  if (to.kind === "branch") {
+    const merge = action("merge", to, from);
+    items.push(item(`Merge ${merge.what} into ${to.name}…`, "merge", merge),
+      item("Merge with agent…", "sparkles", { ...merge, type: "mergeAgent" }),
+      item(`Fast-forward ${to.name} to ${merge.what}…`, "push", { ...merge, type: "fastForward" }));
+  }
+  if (from.kind === "branch") {
+    const rebase = action("rebase", from, to);
+    items.push(item(`Rebase ${from.name} onto ${rebase.what}…`, "rebase", rebase));
+  }
+  return items;
+}
+
 // The right-click menu for a commit, a label part or the uncommitted row:
 // Git Graph's menus, minus what needs VS Code. Sections are separated.
 export function menuFor(target, ctx) {
+  if (target.kind === "refDrop") return dropMenu(target.from, target.to);
   const cur = currentName(ctx), c = target.commit;
   let sections;
   if (target.kind === "file") {
@@ -361,6 +582,7 @@ export function menuFor(target, ctx) {
         target.side === "staged" && item("Unstage", "minus", { type: "unstage", paths, unborn: !ctx.head }),
         target.side === "conflict" && item(oursRef ? `Keep ours (${oursRef})` : "Keep ours (current)", "check", { type: "resolveConflict", side: "ours", paths, label: oursRef }),
         target.side === "conflict" && item(theirsRef ? `Accept theirs (${theirsRef})` : "Accept theirs (incoming)", "check", { type: "resolveConflict", side: "theirs", paths, label: theirsRef }),
+        target.side === "conflict" && !ctx.on && item("Resolve in merge tool", "merge", { type: "mergeTool", paths }),
         target.side === "conflict" && item("Mark resolved (stage)", "plus", { type: "stage", paths }),
         target.side !== "conflict" && item("Stash file…", "stash", { type: "stashFiles", paths }),
         target.side === "unstaged" && item(f.untracked ? "Delete file…" : "Discard changes…", "trash", { type: "discard", paths: f.untracked ? [] : paths, untracked: f.untracked ? paths : [] })),
@@ -384,6 +606,7 @@ export function menuFor(target, ctx) {
         target.side === "staged" && n > 0 && item(`Unstage ${n} files`, "minus", { type: "unstage", paths, unborn: !ctx.head }),
         target.side === "conflict" && n > 0 && item(oursRef ? `Keep ours (${oursRef}) for ${n} files` : `Keep ours for ${n} files`, "check", { type: "resolveConflict", side: "ours", paths, label: oursRef }),
         target.side === "conflict" && n > 0 && item(theirsRef ? `Accept theirs (${theirsRef}) for ${n} files` : `Accept theirs for ${n} files`, "check", { type: "resolveConflict", side: "theirs", paths, label: theirsRef }),
+        target.side === "conflict" && n > 0 && !ctx.on && item(`Resolve ${n} files in merge tool`, "merge", { type: "mergeTool", paths }),
         target.side === "conflict" && n > 0 && item(`Mark ${n} files resolved (stage)`, "plus", { type: "stage", paths }),
         target.side !== "conflict" && n > 0 && item(`Stash ${n} files…`, "stash", { type: "stashFiles", paths }),
         target.side === "unstaged" && n > 0 && item(`${untracked.length === n ? "Delete" : "Discard"} ${n} files…`, "trash", { type: "discard", paths: tracked, untracked })),
@@ -414,7 +637,8 @@ export function menuFor(target, ctx) {
   } else if (target.kind === "worktree") {
     const w = target.worktree, here = Boolean(target.current);
     sections = [
-      section(!here && item("Open in a space", "folder", { type: "openWorktree", path: w.path })),
+      section(!here && !w.bare && !w.prunable && item("Open in the client", "folder", { type: "showWorktree", path: w.path }),
+        !here && item("Open in a space", "folder", { type: "openWorktree", path: w.path })),
       section(!w.main && item(w.locked ? "Unlock" : "Lock", "check", { type: w.locked ? "unlockWorktree" : "lockWorktree", path: w.path }),
         !w.main && !here && item("Remove worktree…", "trash", { type: "removeWorktree", path: w.path, branch: w.branch })),
       section(item("Copy path", "copy", { type: "copy", text: w.path }),
@@ -439,10 +663,19 @@ export function menuFor(target, ctx) {
     const s = target.stash;
     sections = [
       section(item("Apply", "check", { type: "stashApply", ref: s.ref }),
+        s.hash && item("Apply files…", "check", { type: "stashChooseFiles", hash: s.hash }),
         item("Pop (apply and drop)", "stash", { type: "stashPop", ref: s.ref }),
         item("Create branch from stash…", "branch", { type: "stashBranch", ref: s.ref, message: s.message })),
       section(item("Drop…", "trash", { type: "stashDrop", ref: s.ref, message: s.message })),
       section(item("Copy message", "copy", { type: "copy", text: s.message })),
+    ];
+  } else if (target.kind === "stashFile") {
+    // A file in the details of a stash. picked: the ticked files, when this file is one of them.
+    const s = target.stash, picked = target.picked ?? [];
+    sections = [
+      section(item("Apply this file", "check", { type: "stashApplyFiles", stash: s, paths: [target.path] }),
+        picked.length > 1 && item(`Apply the ${picked.length} ticked files`, "check", { type: "stashApplyFiles", stash: s, paths: picked })),
+      section(item("Copy path", "copy", { type: "copy", text: target.path })),
     ];
   } else if (target.kind === "pullModes") {
     const up = target.upstream ?? "";
@@ -513,6 +746,29 @@ export function menuFor(target, ctx) {
       section(item("Delete tag…", "trash", { type: "deleteTag", name })),
       section(ctx.remotes.length > 0 && item("Push tag…", "push", { type: "pushTag", name })),
       section(item("Copy tag name", "copy", { type: "copy", text: name })),
+    ];
+  } else if (target.kind === "pr") {
+    const pr = target.pr, repo = target.target?.repo, remote = target.target?.remote;
+    const isDraft = Boolean(pr.isDraft);
+    sections = [
+      section(
+        target.hasPrsMod && item("Open PR details", "pr", { type: "openPrDialog", pr, allPrs: target.allPrs, target: target.target, login: target.login }),
+        item("Open in browser", "expand", { type: "openUrl", url: pr.url }),
+      ),
+      section(
+        item("Checkout PR branch", "branch", { type: "prCheckout", number: pr.number, repo, headRefName: pr.headRefName }),
+        item("Filter graph by branch", "search", { type: "filterPrBranch", branch: pr.headRefName, remote }),
+      ),
+      section(
+        isDraft
+          ? item("Mark ready for review", "check", { type: "prReady", number: pr.number, repo, title: pr.title })
+          : item("Accept PR…", "merge", { type: "prMerge", number: pr.number, repo, title: pr.title, headRefName: pr.headRefName, baseRefName: pr.baseRefName, fork: pr.fork }),
+        item("Close PR…", "x", { type: "prClose", number: pr.number, repo, title: pr.title, headRefName: pr.headRefName }),
+      ),
+      section(
+        item("Copy PR URL", "copy", { type: "copy", text: pr.url }),
+        item(`Copy #${pr.number}`, "copy", { type: "copy", text: `#${pr.number}` }),
+      ),
     ];
   } else {
     const hash = c.hash, short = shortHash(hash), here = hash === ctx.head, merge = c.parents.length > 1;
@@ -587,6 +843,7 @@ const ignoreFile = (where) => (where === "exclude" ? ".git/info/exclude" : ".git
 const many = (paths) => (paths.length === 1 ? paths[0] : `${paths.length} files`);
 export function dialogFor(action, ctx) {
   const cur = currentName(ctx), a = action;
+  const onBranch = (verb) => a.branch && a.branch !== ctx.current ? `Switch to ${a.branch} and ${verb.toLowerCase()}` : verb;
   switch (a.type) {
     case "discard": {
       const untrackedN = a.untracked?.length ?? 0;
@@ -676,13 +933,15 @@ export function dialogFor(action, ctx) {
       };
     }
     case "deleteTag": return { title: "Delete tag", detail: `Delete the local tag ${a.name}?`, confirm: "Delete", danger: true };
-    case "merge": return { title: "Merge", detail: `Merge ${a.what} into ${cur}?`,
+    case "fastForward": return { title: "Fast-forward",
+      detail: `${onBranch("Fast-forward")} ${a.branch} to ${a.what}? Git will stop if the branches have diverged.`, confirm: "Fast-forward" };
+    case "merge": return { title: "Merge", detail: `${onBranch("Merge")} ${a.what} into ${a.branch ?? cur}?`,
       checks: [
         { id: "noff", label: "Create a merge commit even if it could fast-forward", value: false },
         { id: "noCommit", label: "Do not commit (leave merge changes staged)", value: false },
         { id: "squash", label: "Squash commits (--squash, leave staged)", value: false },
       ], confirm: "Merge" };
-    case "rebase": return { title: "Rebase", detail: `Rebase ${cur} on ${a.what}?`, confirm: "Rebase" };
+    case "rebase": return { title: "Rebase", detail: `${onBranch("Rebase")} ${a.branch ?? cur} on ${a.what}?`, confirm: "Rebase" };
     case "cherryPick": return { title: "Cherry pick", detail: `Apply commit ${a.short} on top of ${cur}?${mergeNote(a)}`,
       checks: [{ id: "noCommit", label: "Do not commit (leave changes staged)", value: false }], confirm: "Cherry pick" };
     case "revert": return { title: "Revert", detail: `Add a commit to ${cur} that undoes ${a.short}?${mergeNote(a)}`,
@@ -712,6 +971,29 @@ export function dialogFor(action, ctx) {
       choice: { id: "mode", label: "Mode", value: "mixed", options: [
         { value: "mixed", label: "Mixed", detail: "Unstage everything, keep the changes" },
         { value: "hard", label: "Hard", detail: "Discard every change to tracked files", danger: true }] } };
+    case "prMerge": return {
+      title: `Accept PR #${a.number}`,
+      detail: `${a.title} (${a.headRefName} → ${a.baseRefName})`,
+      choice: {
+        id: "method",
+        label: "Merge method",
+        value: "merge",
+        options: [
+          { value: "merge", label: "Merge commit", detail: "Keep all commits" },
+          { value: "squash", label: "Squash and merge", detail: "Combine into one commit" },
+          { value: "rebase", label: "Rebase and merge", detail: "Replay onto base branch" },
+        ],
+      },
+      checks: [{ id: "deleteBranch", label: "Delete branch after merge", value: true }],
+      confirm: "Accept PR",
+    };
+    case "prClose": return {
+      title: `Close PR #${a.number}`,
+      detail: `Close "${a.title}" without merging?`,
+      checks: [{ id: "deleteBranch", label: "Delete branch", value: false }],
+      confirm: "Close PR",
+      danger: true,
+    };
     default: return null;
   }
 }
@@ -754,7 +1036,10 @@ export function commandsFor(a, v = {}, ctx = {}) {
   if (hashes.includes(a.type) && !objectId(a.hash)) throw new Error("Invalid commit identity");
   if (a.type === "undoCommit" && (!objectId(a.hash) || !objectId(a.parent))) throw new Error("Invalid commit identity");
   if (names.includes(a.type) && !refName(a.name)) throw new Error("Invalid ref name");
-  if (["merge", "rebase"].includes(a.type) && !refName(a.ref)) throw new Error("Invalid ref name");
+  if (["merge", "rebase", "fastForward"].includes(a.type)) {
+    if (!refName(a.ref)) throw new Error("Invalid ref name");
+    if (a.branch != null && (!refName(a.branch) || !objectId(a.branchHash) || !objectId(a.refHash))) throw new Error("Invalid graph reference");
+  }
   if (a.type === "deleteRemoteBranch" && (!refName(a.remote) || !refName(a.branch))) throw new Error("Invalid remote branch");
   if (["checkoutRemote", "createBranch", "addTag", "renameBranch", "stashBranch"].includes(a.type) && !refName(String(v.name ?? "").trim())) throw new Error("Invalid ref name");
   if (["push", "pushTag"].includes(a.type) && (!refName(v.remote) || !ctx.remotes?.includes(v.remote))) throw new Error("Invalid remote");
@@ -870,6 +1155,7 @@ export function commandsFor(a, v = {}, ctx = {}) {
     }
     case "deleteTag": return [["tag", "-d", a.name]];
     case "merge": return [v.squash ? ["merge", "--squash", a.ref] : ["merge", ...(v.noCommit ? ["--no-ff", "--no-commit"] : ["--no-edit", ...(v.noff ? ["--no-ff"] : [])]), a.ref]];
+    case "fastForward": return [["merge", "--ff-only", a.ref]];
     case "rebase": return [["rebase", a.ref]];
     case "cherryPick": return [["cherry-pick", ...(v.noCommit ? ["--no-commit"] : []), ...(a.merge ? ["-m", "1"] : []), a.hash]];
     case "revert": return [["revert", ...(v.noCommit ? ["--no-commit"] : ["--no-edit"]), ...(a.merge ? ["-m", "1"] : []), a.hash]];
@@ -909,6 +1195,7 @@ export function doneText(a, v = {}) {
     }
     case "deleteTag": return `Deleted tag ${a.name}`;
     case "merge": return v.squash ? `Squashed ${a.what} (staged, not committed)` : v.noCommit ? `Merged ${a.what} (staged, not committed)` : `Merged ${a.what}`;
+    case "fastForward": return `Fast-forwarded ${a.branch} to ${a.what}`;
     case "rebase": return `Rebased on ${a.what}`;
     case "cherryPick": return v.noCommit ? `Cherry-picked ${a.short} (staged, not committed)` : `Cherry-picked ${a.short}`;
     case "revert": return v.noCommit ? `Reverted ${a.short} (staged, not committed)` : `Reverted ${a.short}`;
@@ -969,6 +1256,10 @@ export function doneText(a, v = {}) {
     case "stash": return "Stashed uncommitted changes";
     case "resetUncommitted": return `Reset uncommitted changes (${v.mode})`;
     case "fetch": return "Fetched";
+    case "prCheckout": return `Checked out PR #${a.number} (${a.headRefName})`;
+    case "prMerge": return `Accepted PR #${a.number} (${v.method === "squash" ? "squashed" : v.method === "rebase" ? "rebased" : "merged"})`;
+    case "prClose": return `Closed PR #${a.number}`;
+    case "prReady": return `Marked PR #${a.number} ready for review`;
     default: return "Done";
   }
 }
@@ -1037,6 +1328,16 @@ export function diffRows(text) {
     if (kind === " ") { old++; return { kind, number: next++, text: line.slice(1) || " " }; }
     return { kind: "", text: line };
   });
+}
+
+export function mergePrompt(action, ctx) {
+  return [
+    `Merge ${action.ref} into refs/heads/${action.branch} in ${ctx.root}.`,
+    `Verify the source still points to ${action.refHash} and the destination to ${action.branchHash}.`,
+    "Stop and ask if either tip changed, the worktree is dirty, or another Git operation is in progress.",
+    `Check out ${action.branch} if needed. Merge without rebasing or squashing. Resolve conflicts preserving the intent of both sides. Ask me if a resolution is ambiguous.`,
+    "Run relevant tests, finish the merge if checks pass, and summarize the result. Do not push or discard any local changes.",
+  ].join("\n");
 }
 
 // The first prompt of "Resolve with agent": the operation, the files in conflict and what the agent must not do.

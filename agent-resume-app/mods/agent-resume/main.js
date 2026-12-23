@@ -19,26 +19,19 @@
 
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { notify, theme, props, openOverlay, nextCommand, agents, terminals, hc, run, shared, closeOverlay } from "herdr";
+import { notify, theme, props, openOverlay, nextCommand, agents, terminals, hc, shared, closeOverlay } from "herdr";
 import {
   AGENTS, config, labeled, inspect, sessionState, resumeNow, forget,
   agentForApp, recordWithoutHook, refreshPid,
 } from "./resume.js";
 import { codexSessions, matchCodex, sameFolder } from "./codex.js";
 import { Panel } from "./panel.js";
+import { SCAN_MS, ResumeScanner } from "./scanner.js";
 
 // The mods-hub can turn this mod off (shared "herdr-mods.disabled", a list of mod names). Then the mod draws
 // nothing, closes its dialog and skips its timed work. The bars hide its blocks and buttons.
 const kitOff = () => { const v = shared("herdr-mods.disabled"); return Array.isArray(v) && v.includes("agent-resume"); };
 const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); return div(); };
-
-// Time between 2 scans.
-const SCAN_MS = 3000;
-// An agent that stops its status for this long in the same shell has exited.
-// The delay keeps the labels during a shutdown, when the agents stop before the shells.
-const EXIT_MS = 10000;
-// An agent with no labels for this long has no hook: record it without a session id.
-const NO_HOOK_MS = 10000;
 
 // May the mod resume this terminal on its own? Not when a limiting flag is missing. With no session
 // id, the "last" command opens the last session of the folder: with 2 agents of the same kind in a
@@ -58,12 +51,7 @@ export default class AgentResume extends View {
       this.panel = new Panel(cx);
       return;
     }
-    this.firstSeen = {}; // "<address>#<pid>" -> time the mod first saw that new shell
-    this.active = {}; // address -> true after the mod saw an agent status there
-    this.quietSince = {}; // address -> time the agent status went away
-    this.unlabeledSince = {}; // address -> time the mod first saw an agent with no labels
-    this.agentSince = {}; // address -> time the agent started (0: it ran before the mod started)
-    this.scans = 0;
+    this.scanner = new ResumeScanner();
     this.busy = false;
     this.waiting = 0; // sessions that wait for a person in the panel
     this.lastCount = 0; // sessions resumed in the last scan that resumed any
@@ -82,68 +70,36 @@ export default class AgentResume extends View {
     if (this.busy) return;
     const c = config();
     const now = Date.now();
-    const toResume = [];
-    let waiting = 0; // sessions that wait for a person
-    const toCheckExit = [];
-    const toRefresh = [];
-    const toForget = [];
     const list = labeled();
-    const appOf = new Map(agents().map((a) => [a.address, agentForApp(a.app)]));
-    for (const t of list) {
-      // Another agent runs in this terminal now: the recorded session is not its session.
-      const runs = appOf.get(t.address);
-      if (t.status && runs && runs !== t.labels["resume.agent"]) {
-        toForget.push(t);
-        delete this.active[t.address];
-        delete this.agentSince[t.address];
-        continue;
-      }
-      if (t.status) {
-        if (!this.active[t.address]) {
-          // The agent started (or the mod started). The first scan cannot know when.
-          // A terminal that the mod just recorded keeps the time it was first seen.
-          if (!(t.address in this.agentSince)) this.agentSince[t.address] = this.scans === 0 ? 0 : now;
-          toRefresh.push(t);
-        }
-        this.active[t.address] = true;
-        delete this.quietSince[t.address];
-        continue;
-      }
-      if (this.active[t.address]) {
-        this.quietSince[t.address] ??= now;
-        if (now - this.quietSince[t.address] >= EXIT_MS) toCheckExit.push(t);
-        continue;
-      }
-      if (autoResume(t, list, c)) toResume.push(t);
-      else if (t.pid && sessionState(t) === "waiting") waiting++;
-    }
-    const toRecord = this.unlabeledAgents(now, c.noHook);
-    const codexTerms = list.filter((t) => t.status && t.labels["resume.agent"] === "codex");
-    // The tab-namer mod writes namer.session=<session> when it names a tab. A new
-    // session in the terminal (/clear, /new) makes that name old: clear it, and
-    // the tab shows the agent's own title again.
-    const toUnname = list.filter((t) => {
-      const named = t.labels["namer.session"];
-      const current = t.labels["resume.session"];
-      return named && current && named !== current && t.labels["herdr.tab"];
+    const plan = this.scanner.plan({
+      list,
+      terminals: terminals(),
+      agents: agents(),
+      config: c,
+      now,
+      agentForApp,
+      autoResume,
     });
-    this.scans++;
-    if (waiting !== this.waiting) { this.waiting = waiting; cx.notify(); }
+    if (plan.waiting !== this.waiting) { this.waiting = plan.waiting; cx.notify(); }
+    if (!plan.hasAsyncWork) return;
 
     this.busy = true;
     cx.spawn(async (cx) => {
       const resumed = [];
       try {
-        for (const t of toForget) await forget(t.address);
-        for (const t of toCheckExit) await this.checkExit(t);
-        for (const t of toRefresh) await refreshPid(t.address);
-        for (const a of toRecord) await recordWithoutHook(a.address, a.agent, a.since);
-        if (codexTerms.length > 0) await this.matchCodex(codexTerms, list);
-        for (const t of toUnname) {
-          run("tab.rename", { id: t.labels["herdr.tab"], name: "" });
-          await hc(["label", t.address, "namer.session="]);
+        for (const t of plan.toForget) await forget(t.address);
+        for (const t of plan.toCheckExit) await this.checkExit(t);
+        for (const t of plan.toRefresh) await refreshPid(t.address, t.pid, t.labels?.["resume.pid"]);
+        for (const a of plan.toRecord) await recordWithoutHook(a.address, a.agent, a.since);
+        if (plan.codexTerms.length > 0) await this.matchCodex(plan.codexTerms, list);
+        for (const t of plan.toInspect) {
+          const info = await inspect(t.address);
+          this.scanner.recordInspect(t.address, t, info, Date.now());
+          if (info && sessionState(info) === "waiting" && autoResume(t, list, config())) {
+            if (await this.tryResume(t, info)) resumed.push(t);
+          }
         }
-        for (const t of toResume) {
+        for (const t of plan.toResume) {
           if (await this.tryResume(t)) resumed.push(t);
         }
       } finally {
@@ -171,7 +127,7 @@ export default class AgentResume extends View {
       address: t.address,
       cwd: t.cwd,
       session: t.labels["resume.session"] ?? "",
-      since: this.agentSince[t.address] ?? 0,
+      since: this.scanner.agentSince[t.address] ?? 0,
       created: t.created_ms ?? 0,
     }));
     const taken = list
@@ -183,52 +139,20 @@ export default class AgentResume extends View {
     }
   }
 
-  // Agents (with a pane, not sub-agents) that have no labels after NO_HOOK_MS.
-  // Codex is always recorded (the mod finds its session). The others only with noHook on.
-  unlabeledAgents(now, noHook) {
-    const byAddress = new Map(terminals().map((t) => [t.address, t]));
-    const found = [];
-    const seen = new Set();
-    for (const a of agents()) {
-      const agent = agentForApp(a.app);
-      const term = byAddress.get(a.address);
-      if (!agent || !term || term.parent || term.labels?.["resume.agent"]) continue;
-      if (agent !== "codex" && !noHook) continue;
-      seen.add(a.address);
-      // The first scan cannot know when the agent started: 0.
-      this.unlabeledSince[a.address] ??= this.scans === 0 ? 0 : now;
-      // Codex has no hook to wait for: record it at once, with the time it was first seen.
-      const wait = agent === "codex" ? 0 : NO_HOOK_MS;
-      if (now - (this.unlabeledSince[a.address] || now - NO_HOOK_MS) >= wait) {
-        this.agentSince[a.address] = this.unlabeledSince[a.address];
-        found.push({ address: a.address, agent, since: this.unlabeledSince[a.address] });
-      }
-    }
-    for (const address of Object.keys(this.unlabeledSince)) {
-      if (!seen.has(address)) delete this.unlabeledSince[address];
-    }
-    return found;
-  }
-
   // The agent status went away. If the shell is the same, the agent exited: forget it.
   async checkExit(t) {
-    delete this.active[t.address];
-    delete this.quietSince[t.address];
-    delete this.agentSince[t.address];
+    this.scanner.markExited(t.address);
     const info = await inspect(t.address);
     if (info && !info.status && sessionState(info) === "stopped") await forget(t.address);
   }
 
   // Returns true when the mod typed the resume command in the terminal.
-  async tryResume(t) {
-    const info = await inspect(t.address);
+  async tryResume(t, prefetched = null) {
+    const info = prefetched ?? await inspect(t.address);
     // Only a new shell (other pid) after a loss.
     if (!info || sessionState(info) !== "waiting") return false;
     // Give the new shell time to show its prompt.
-    const key = `${info.address}#${info.pid}`;
-    const now = Date.now();
-    if (!this.firstSeen[key]) this.firstSeen[key] = now;
-    if (now - this.firstSeen[key] < config().settleMs) return false;
+    if (!this.scanner.shouldResumeAfterSettle(info, config().settleMs, Date.now())) return false;
     return resumeNow(t.address);
   }
 
@@ -238,8 +162,8 @@ export default class AgentResume extends View {
       mod: "agent-resume",
       kind: atPointer ? "popup" : "dialog",
       ...(atPointer ? { at: "pointer" } : {}),
-      width: 440,
-      height: 520,
+      width: 480,
+      height: 680,
       props: { panel: true },
     });
   }

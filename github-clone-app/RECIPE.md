@@ -6,7 +6,7 @@ A dialog for the Herdr app that lists the GitHub repositories of the `gh` accoun
 
 ## What you see
 
-A dialog of 840 × 660 (`mod.json`: `"overlay": { "kind": "dialog", "width": 840, "height": 660 }`), `popover` fill, 13 px text. 3 views share a 60 px header (a 34 px tile or a back button, a 15 px semibold title, an 11.5 px `dim` subtitle, buttons, a close `×`) and a 38 px footer (`chrome` fill, key hints on the left, a note or buttons on the right).
+A dialog of 840 × 660 (`mod.json`: `"overlay": { "kind": "dialog", "width": 840, "height": 660 }`), `popover` fill, 13 px text. 3 views share a 60 px header (a 34 px tile or a back button, a 15 px medium title, an 11.5 px `dim` subtitle, buttons, a close `×`) and a 38 px footer (`chrome` fill, key hints on the left, a note or buttons on the right).
 
 1. **List.**
    - Header: an `accent` tile with the GitHub mark, `Clone a repository`, the subtitle `<login> on <machine> · <n> repositories`, the tab switch (a segmented control: `Mine` with a user icon, `GitHub` with a globe; `Ctrl+G`), a refresh button (it turns while a read runs) and a gear button (the folders view).
@@ -29,7 +29,7 @@ A dialog for the Herdr app that lists the GitHub repositories of the `gh` accoun
 
 ## What you see
 
-A dialog of 840 × 660 (`mod.json`: `"overlay": { "kind": "dialog", "width": 840, "height": 660 }`), `popover` fill, 13 px text. 3 views share a 60 px header (a 34 px tile or a back button, a 15 px semibold title, an 11.5 px `dim` subtitle, buttons, a close `×`) and a 38 px footer (`chrome` fill, key hints on the left, a note or buttons on the right).
+A dialog of 840 × 660 (`mod.json`: `"overlay": { "kind": "dialog", "width": 840, "height": 660 }`), `popover` fill, 13 px text. 3 views share a 60 px header (a 34 px tile or a back button, a 15 px medium title, an 11.5 px `dim` subtitle, buttons, a close `×`) and a 38 px footer (`chrome` fill, key hints on the left, a note or buttons on the right).
 
 1. **List.**
    - Header: an `accent` tile with the GitHub mark, `Clone a repository`, the subtitle `<login> on <machine> · <n> repositories`, the tab switch (a segmented control: `Mine` with a user icon, `GitHub` with a globe; `Ctrl+G`), a refresh button (it turns while a read runs) and a gear button (the folders view).

@@ -169,7 +169,7 @@ export const searchMethods = {
   },
 
   searchRows() {
-    return (memory.search.results ?? []).map((repo) => ({ repo, match: null, status: this.repoStatus(repo) }));
+    return (memory.search.results ?? []).map((repo) => ({ repo, match: null }));
   },
 
   searchKey(e, cx) {
@@ -197,6 +197,7 @@ export const searchMethods = {
 
   renderSearch(t) {
     const s = memory.search;
+    const statusCtx = this.statusContext();
     const rows = this.searchRows();
     if (this.searchAt >= rows.length) this.searchAt = Math.max(0, rows.length - 1);
     const where = machineLabel(this.machine);
@@ -253,7 +254,7 @@ export const searchMethods = {
       content = div().opacity(this.searching ? 0.6 : 1).child(this.scrollList(t, items, ROW_H, listH, this.searchAt, (r, i) => (r.more
         ? h_flex().h(ROW_H).items_center().justify_center()
           .child(button(t, "gc-more", `More results (up to ${Math.min(MAX, s.limit + STEP)})`, (cx) => this.moreResults(cx), { symbol: "plus" }))
-        : this.repoRow(t, r, i === this.searchAt, i, () => { this.searchAt = i; })), scroll));
+        : this.repoRow(t, r, i === this.searchAt, i, () => { this.searchAt = i; }, statusCtx)), scroll));
     }
 
     const count = rows.length ? `${rows.length} result${rows.length === 1 ? "" : "s"}${s.ran?.sort ? ` · by ${s.ran.sort}` : ""}` : "";

@@ -1,5 +1,5 @@
 import * as fs from "fs/promises";
-import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces } from "herdr";
+import { exec, notify, readTextFile, writeTextFile, setShared, openOverlay, appHome, run, panes, spaces, window } from "herdr";
 import { dialogFor, dialogHeight, doneText } from "./git.js";
 import { describeError, errorDialogHeight } from "./errors.js";
 import { samePath } from "./refs.js";
@@ -62,14 +62,17 @@ async function viaCore(action, values, ctx, { quiet }) {
     return { ok: true };
   }
   const name = String(values.name ?? "").trim();
-  const base = String(values.base ?? "").trim() || undefined;
-  const r = await wt.create({ repo: ctx.root, branch: name, base, on: ctx.on ?? null, path: String(values.path ?? "").trim() || undefined, select: values.open !== false, name });
+  const r = await wt.create({ repo: ctx.root, branch: name, choice: values.choice, on: ctx.on ?? null, path: String(values.path ?? "").trim() || undefined, select: values.open !== false, name });
   if (!quiet) notify({ title: r.setup === "running" ? `Setting up the worktree of ${name}` : doneText(action, values), body: r.path, level: "success", timeout: 3000 });
   return { ok: true };
 }
 
 // Opens the action's dialog; false when it has none and should run at once.
 export function openDialog(action, ctx) {
+  if (action.type === "mergeAgent") {
+    openOverlay({ mod: "git-client", kind: "dialog", width: 640, height: 560, props: { role: "agent", ctx, merge: action } });
+    return true;
+  }
   if (action.type === "addWorktree") {
     openOverlay({ mod: "git-client", kind: "dialog", width: 480, height: 540, props: { role: "worktree", action, ctx } });
     return true;
@@ -80,7 +83,8 @@ export function openDialog(action, ctx) {
   }
   const spec = dialogFor(action, ctx);
   if (!spec) return false;
-  openOverlay({ mod: "git-client", kind: "dialog", width: 420, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
+  const width = action.type === "prMerge" ? 480 : 420;
+  openOverlay({ mod: "git-client", kind: "dialog", width, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
   return true;
 }
 
@@ -92,11 +96,119 @@ export function openWorktree(path, on, name = null) {
   run("space.new", { folder: path, machine: on ?? "", ...(name ? { name } : {}) });
 }
 
+// A PowerShell script for -EncodedCommand: base64 of its UTF-16LE text, so no quote of a path can break it.
+function encodePs(script) {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes = [];
+  for (let i = 0; i < script.length; i++) { const c = script.charCodeAt(i); bytes.push(c & 255, c >> 8); }
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const [a, b, c] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0);
+    out += abc[(n >> 18) & 63] + abc[(n >> 12) & 63] + (b === undefined ? "=" : abc[(n >> 6) & 63]) + (c === undefined ? "=" : abc[n & 63]);
+  }
+  return out;
+}
+
+// Opens files in conflict in the merge tool of the person's git config (merge.tool), with no terminal: git mergetool
+// runs hidden and on its own, and this returns at once. When the tool closes, git stages each file that it saved.
+// A file left as it was stays in conflict: git's question "Was the merge successful?" reads an empty input.
+// A merge tool is a desktop program: not for a folder on another machine.
+export async function openMergeTool(paths, ctx) {
+  if (!ctx?.root || ctx.on || !paths?.length) return;
+  const set = await exec("git", ["config", "--get", "merge.tool"], { cwd: ctx.root }).catch(() => null);
+  const tool = set?.code === 0 ? set.stdout.trim() : "";
+  if (!tool) {
+    notify({ title: "No merge tool", body: "Set one in your git config, for example: git config --global merge.tool vscode", level: "warning" });
+    return;
+  }
+  const args = ["mergetool", "--no-prompt", "--", ...paths];
+  let r;
+  if (window()?.platform === "windows") {
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    // Start-Process joins the arguments with spaces: each one goes in double quotes ([char]34).
+    const list = args.map((a) => `([char]34 + ${q(a)} + [char]34)`).join(", ");
+    const script = [
+      "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+      "$in = [IO.Path]::GetTempFileName(); $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()",
+      `Start-Process -FilePath 'git' -ArgumentList @(${list}) -WorkingDirectory ${q(ctx.root)} -WindowStyle Hidden -RedirectStandardInput $in -RedirectStandardOutput $out -RedirectStandardError $err`,
+    ].join("\n");
+    r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePs(script)], { cwd: ctx.root })
+      .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  } else {
+    r = await exec("sh", ["-c", 'nohup git mergetool --no-prompt -- "$@" </dev/null >/dev/null 2>&1 &', "sh", ...paths], { cwd: ctx.root })
+      .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+  }
+  if (r.code !== 0) {
+    notify({ title: "The merge tool did not open", body: String(r.stderr || r.stdout || "").trim().slice(0, 300) || `git mergetool failed (${tool})`, level: "error" });
+    return;
+  }
+  notify({
+    title: `Opening ${tool}`,
+    body: paths.length === 1 ? `${paths[0]}: save and close the tool. Git then stages the file.`
+      : `${paths.length} files, one after the other: save and close the tool for each. Git then stages the file.`,
+    level: "info", timeout: 5000,
+  });
+}
+
 // Where a popup menu opens: the spot of the click. "pointer" is the last spot that the layout saw,
 // so in a dialog (the dock's panel dialog) it is wrong.
 export function atEvent(e) {
   const p = e?.position;
   return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : "pointer";
+}
+
+// One file of a stash as a patch into "git apply": a git alias runs the pipe in git's own sh, here and on another
+// machine. $1 the stash, $2 the path, $3 "" or "-3".
+const STASH_FILE = '!f() { git diff --binary --no-color --no-ext-diff --no-textconv --no-renames "$1^1" "$1" -- "$2" | git apply $3; }; f';
+const firstLine = (r) => String(r?.stderr || r?.stdout || "").trim().split(/\r?\n/).filter(Boolean).pop() ?? "";
+
+// Applies only some files of a stash, one at a time, so one file that cannot apply does not stop the others
+// (git stash apply stops at the first). A tracked file: its patch, else a 3-way merge that can leave conflict
+// markers. A file that the stash kept untracked: copied when no file is there. The stash stays.
+export async function applyStashFiles(stash, paths, ctx) {
+  if (!ctx?.root || !paths?.length) return;
+  const ref = stash.hash || stash.ref, label = stash.ref ?? "the stash";
+  const git = (args) => exec("git", args, { cwd: ctx.root, on: ctx.on ?? undefined }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+  const u = await git(["ls-tree", "-r", "-z", "--name-only", `${ref}^3`]);
+  const untracked = new Set(u.code === 0 ? u.stdout.split("\0").filter(Boolean) : []);
+  const applied = [], conflicts = [], failed = [];
+  try {
+    for (const p of paths) {
+      if (untracked.has(p)) {
+        const [tracked, here] = await Promise.all([git(["ls-files", "-c", "--", p]), git(["ls-files", "-o", "--", p])]);
+        if (tracked.stdout.trim() || here.stdout.trim()) { failed.push({ path: p, why: "a file is already there" }); continue; }
+        const r = await git(["restore", `--source=${ref}^3`, "--worktree", "--", p]);
+        if (r.code === 0) applied.push(p); else failed.push({ path: p, why: firstLine(r) });
+        continue;
+      }
+      const plain = await git(["-c", `alias.gc-stash-file=${STASH_FILE}`, "gc-stash-file", ref, p, ""]);
+      if (plain.code === 0) { applied.push(p); continue; }
+      const merged = await git(["-c", `alias.gc-stash-file=${STASH_FILE}`, "gc-stash-file", ref, p, "-3"]);
+      if (merged.code === 0) { applied.push(p); continue; }
+      const unmerged = await git(["ls-files", "-u", "--", p]);
+      if (unmerged.stdout.trim()) conflicts.push(p);
+      else failed.push({ path: p, why: /does not match index/.test(merged.stderr) ? "it has changes of yours that the stash changes too" : firstLine(merged) || firstLine(plain) });
+    }
+  } finally {
+    setShared("git-client.changed", { at: Date.now(), type: "stashApply", root: ctx.root, on: ctx.on ?? null });
+  }
+  const lines = [
+    ...conflicts.map((p) => `${p}: in conflict, fix it and stage it`),
+    ...failed.map((f) => `${f.path}: not applied, ${f.why}`),
+  ];
+  const n = applied.length + conflicts.length;
+  notify({
+    title: lines.length ? `Applied ${n} of ${paths.length} files from ${label}` : `Applied ${n === 1 ? paths[0] : `${n} files`} from ${label}`,
+    body: lines.length ? lines.slice(0, 6).join("\n") + (lines.length > 6 ? `\nand ${lines.length - 6} more` : "") : undefined,
+    level: failed.length ? "error" : conflicts.length ? "warning" : "success",
+    timeout: lines.length ? 12000 : 3000,
+  });
+}
+
+// Asks the copies that show the repository `root` to open a stash with its files, to pick the ones to apply.
+export function showStashFiles(hash, root, on) {
+  setShared("git-client.show", { stashFiles: { hash, root, on: on ?? null }, at: Date.now() });
 }
 
 // Asks every copy of the panel to show a tab (a menu or a dialog has no panel of its own).
@@ -107,6 +219,11 @@ export function showTab(tab) {
 // Asks every copy to show a submodule (a path from the repository's top folder) in place of its repository.
 export function showSubmodule(root, path, on, meta = {}) {
   setShared("git-client.show", { sub: { cwd: `${root}/${path}`, on: on ?? null, name: path, parentRoot: root, ...meta }, at: Date.now() });
+}
+
+// Asks the copies that show the repository `root` to show another checkout of it (a worktree) in its place.
+export function showWorktree(path, root, on) {
+  setShared("git-client.show", { worktree: { cwd: path, root, on: on ?? null }, at: Date.now() });
 }
 
 // Asks every copy to show the history or the blame of a file (a path from the repository's top folder).

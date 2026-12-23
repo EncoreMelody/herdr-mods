@@ -28,12 +28,14 @@ The mod is one panel of the [Dock](../dock-app). The panel-open button of the do
 
 The detail has the status, the phase with names, the progress, the level, the mode, the review status, the next action of the checkpoint, the actions, and a tab for each file: **PRD**, **TechSpec**, **Tasks** (the plan and each task with its state), **Reviews** (each `codereview_NN` with APROVADO, APROVADO COM RESSALVAS or REPROVADO, its fix tasks, and the design reviews), **Workflow**, **Snapshot** and **Brief** when they exist.
 
+In **Reviews**, click the heading of **Code review**, **QA**, **Design review** or **Concept** to collapse or expand that section. The count stays visible. Each section starts open and remembers its state for that spec while the panel is loaded.
+
 ## What you can do
 
 - **Read and edit.** The markdown shows rendered. **Edit** opens an editor; **Save** writes the file only if nobody changed it since you opened it. If an agent changed it, the panel says so, and **Reload** reads it again.
 - **New spec** (+ in the header). Write the request, then **Start here** or **Start in a worktree…**. The agent starts with `/sdd-triar --prompt "<request>"`.
 - **Start** (a spec that is not started) and **Continue** (a spec with a checkpoint). The agent starts with `/sdd-orquestrar-fluxo --prd <name>` in the folder of the spec: a new tab of the space that works there, else a new space. The arrow next to the button adds `--modo auto` or `--modo monitorado`. When an open session of the agent is idle in the folder of the spec, the arrow also shows **Continue in open session** (or **Start in open session**): the prompt goes to that session (`hc send`) and its terminal comes to the front. The button itself always starts a new agent.
-- **Start in worktree** (a spec that is not started). You edit the branch (`feat/<name>`). [PowerMods Core](../powermods-core-app/README.md) makes the worktree in `<worktree folder>/<repository>/<branch>` (the folder of its settings, `~/.herdr/worktrees` by default; slashes of the branch become `-`), runs its setup in a new space, and then the agent starts there. If the folder of the spec is not in the last commit, the panel says so and offers to copy the folder into the worktree (on by default). The original stays.
+- **Start in worktree** (a spec that is not started). You edit the branch (`feat/<name>`). [PowerMods Core](../powermods-core-app/README.md) makes the worktree in `<worktree folder>/<repository>/<branch>` (the folder of its settings, `~/.herdr/worktrees` by default; slashes of the branch become `-`), runs its setup in a new space, and then the agent starts there. Choose a base for the new branch. If the specification is missing or different at the final commit, change the base or explicitly confirm copying the local files. The original stays.
 - **Delete** (trash icon). The folder goes to the Recycle Bin after a confirmation. A spec that is not done, and a folder that git tracks, show a warning.
 - **Open folder** opens the folder of the spec in the file manager.
 

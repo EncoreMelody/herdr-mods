@@ -140,7 +140,7 @@ export class ComponentsDialog extends View {
         if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control)) { this.save(cx); cx.stop_propagation(); }
       })
       .child(v_flex().flex_none().gap(3).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
-        .child(div().font_semibold().text_size(fs.title + 1).child("Repository components"))
+        .child(div().font_medium().text_size(fs.title + 1).child("Repository components"))
         .child(div().text_size(fs.meta).text_color(t.muted).child(
           `${this.repo ? repoName(this.repo) : this.space?.name ?? "?"}${machine}: the Jira components of its issues${this.project ? `, in ${this.project.key}` : ""}. The Repo chip shows only these.`)))
       .child(v_flex().id("repo-components-body").flex_1().min_h(0).px(16).py(12).gap(8)

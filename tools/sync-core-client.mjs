@@ -20,6 +20,8 @@ const TARGETS = [
   "automations-app/mods/automations/core.js",
   "skill-bundles-app/mods/skill-bundles/core.js",
   "quick-actions-app/mods/quick-actions/core.js",
+  "repo-launcher-app/mods/repo-launcher/core.js",
+  "visual-review-app/mods/visual-review/core.js",
 ];
 
 const check = process.argv.includes("--check");
@@ -33,6 +35,15 @@ for (const t of TARGETS) {
   if (check) { console.log(`differs: ${t}`); bad++; continue; }
   writeFileSync(file, text);
   console.log(`copied: ${t}`);
+}
+const picker = readFileSync(join(root, "powermods-core-app/client/base-picker.js"), "utf8");
+for (const t of TARGETS.filter((path) => /^(issues|git-client|spec-board)-app\//.test(path))) {
+  const file = join(root, dirname(t), "base-picker.js");
+  let now;
+  try { now = readFileSync(file, "utf8"); } catch { /* missing */ }
+  if (now === picker) continue;
+  if (check) { console.log("differs:", file); bad++; continue; }
+  writeFileSync(file, picker);
 }
 if (check && bad) process.exit(1);
 if (check) console.log("All copies match.");

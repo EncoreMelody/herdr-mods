@@ -4,7 +4,8 @@
 // every copy shows it. The runner copy that holds the lease checks the running jobs every second: the end,
 // the exit code, the timeout. At the end it saves the output in data/quick-actions/output/ and shows a toast.
 
-import { hc, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
+import { fileOutput, visibleOutput } from "./tail.js";
+import { exec, hc, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import * as fs from "fs/promises";
 import { KEY, dataDir, ensureDir } from "./store.js";
 
@@ -100,11 +101,11 @@ async function screenText(address) {
 }
 
 /** The output of a job: live while it runs, else the saved file. */
-export async function jobOutput(key) {
+export async function jobOutput(key, previous) {
   const j = jobs()[key];
-  if (!j) return "";
-  if (isRunning(j)) return j.outFile ? (await readTextFile(j.outFile).catch(() => null)) ?? "" : screenText(j.address);
-  return (await readTextFile(outputPath(key)).catch(() => null)) ?? "";
+  if (!j) return visibleOutput("");
+  if (isRunning(j) && !j.outFile) return visibleOutput(await screenText(j.address), previous);
+  return fileOutput(isRunning(j) ? j.outFile : outputPath(key), previous, exec, readTextFile);
 }
 
 /** A short signature of a file (length and a hash), or null when it is not there. */

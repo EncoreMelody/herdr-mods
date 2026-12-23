@@ -33,6 +33,16 @@ const ownOnly = R.computeMergedMap([{ name: "topic", current: false, upstream: "
 ]);
 assert.equal(ownOnly.has("topic"), false);
 
+// Fixed branches get no badge, but they still count as the branch that holds a feature or a hotfix
+const withFixed = ["master", "main", "Production", "develop", "feature/login", "hotfix/crash"]
+  .map((name) => ({ name, current: false, upstream: null }));
+const fixedMap = R.computeMergedMap(withFixed, "feat/next", [
+  { target: "HEAD", merged: new Set(withFixed.map((b) => b.name)) },
+  { target: "origin/main", merged: new Set(withFixed.map((b) => b.name)) },
+]);
+assert.deepEqual([...fixedMap.keys()], ["feature/login", "hotfix/crash"]);
+assert.deepEqual(fixedMap.get("hotfix/crash"), ["feat/next", "origin/main"]);
+
 // ---- submodule status parsing
 const st1 = R.parseSubmoduleStatus("## feat/lib...origin/feat/lib [ahead 2, behind 1]\0 M a.txt\0?? b.txt\0");
 assert.deepEqual(st1, {

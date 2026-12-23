@@ -132,7 +132,15 @@ assert.throws(() => G.commandsFor({ type: "stashDrop", ref: "--all" }), /stash/)
 // ---- menus of the new rows
 const labels = (target) => G.menuFor(target, ctx()).filter((i) => !i.separator).map((i) => i.label);
 assert.deepEqual(labels({ kind: "remoteConfig", remote: { name: "origin", url: remote } }), ["Fetch origin", "Rename remote…", "Change URL…", "Remove remote…", "Copy URL"]);
-assert.deepEqual(labels({ kind: "worktree", worktree: { path: "/x", branch: "b", main: false, locked: true }, current: false }), ["Open in a space", "Unlock", "Remove worktree…", "Copy path", "Copy branch name"]);
+const linked = { kind: "worktree", worktree: { path: "/x", branch: "b", main: false, locked: true }, current: false };
+assert.deepEqual(labels(linked), ["Open in the client", "Open in a space", "Unlock", "Remove worktree…", "Copy path", "Copy branch name"]);
+assert.deepEqual(G.menuFor(linked, ctx()).slice(0, 2).map((i) => i.action), [
+  { type: "showWorktree", path: "/x" },
+  { type: "openWorktree", path: "/x" },
+]);
+for (const flag of ["bare", "prunable"]) {
+  assert.ok(!labels({ ...linked, worktree: { ...linked.worktree, [flag]: true } }).includes("Open in the client"));
+}
 assert.deepEqual(labels({ kind: "worktree", worktree: { path: "/x", branch: "main", main: true }, current: true }), ["Copy path", "Copy branch name"], "no remove of the main or the current one");
 assert.deepEqual(labels({ kind: "stash", stash: { ref: "stash@{0}", message: "m" } }), ["Apply", "Pop (apply and drop)", "Create branch from stash…", "Drop…", "Copy message"]);
 assert.ok(R.ago(Date.now() / 1000 - 7200) === "2h");

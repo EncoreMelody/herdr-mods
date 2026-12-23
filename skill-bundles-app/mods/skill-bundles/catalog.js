@@ -10,7 +10,7 @@
 // to a folder of the same computer. Every function here takes `on`, the machine (null: this
 // computer), and place(on) gives the folders of the mod there.
 
-import { exec, appHome, window, readTextFile } from "herdr";
+import { exec, appHome, window, readTextFile, shared } from "herdr";
 import { machineInfo, writeFileOn } from "./remote.js";
 
 const isWindows = () => window()?.platform === "windows";
@@ -41,7 +41,24 @@ const at = (on, opts = {}) => (on ? { ...opts, on } : opts);
 /** The folder of this mod (the link script is in it). */
 export const modDir = () => `${slash(appHome())}/mods/skill-bundles`;
 
-const readOn = (path, on) => (on ? readTextFile(path, { on }) : readTextFile(path));
+/** The longest time that a read of a file on another machine may take. */
+const READ_LIMIT_MS = 30000;
+// Prints the file. Exit code 44: there is no file.
+const READ = "try{process.stdout.write(require('fs').readFileSync(process.argv[1]))}"
+  + "catch(e){if(e.code!=='ENOENT')throw e;process.exitCode=44}";
+
+/**
+ * readTextFile on the machine `on` (null: this computer): the text, or null when there is no file.
+ * readTextFile has no time limit there, and a read that never answers stops every later read of
+ * the mod. exec has one, so node reads the file on the other machine.
+ */
+export async function readOn(path, on) {
+  if (!on) return readTextFile(path);
+  const r = await exec("node", ["-e", READ, path], { on, timeout: READ_LIMIT_MS });
+  if (r.code === 44) return null;
+  if (r.code !== 0) throw new Error(String(r.stderr || r.stdout || `node exit ${r.code}`).trim());
+  return String(r.stdout ?? "");
+}
 
 const places = new Map(); // machine → a promise of its place
 
@@ -56,11 +73,12 @@ const places = new Map(); // machine → a promise of its place
  */
 export const forgetPlace = (on = null) => places.delete(on ?? "");
 
+// In the companion window of PowerDock the clones stay in the folder of the main window: the skill links point there.
 export function place(on = null) {
   const key = on ?? "";
   if (!places.has(key)) {
     const work = (async () => {
-      const home = on ? `${(await machineInfo(on)).home}/.config/herdr-app` : slash(appHome());
+      const home = on ? `${(await machineInfo(on)).home}/.config/herdr-app` : slash(shared("power-dock.primaryAppHome") || appHome());
       const cache = `${home}/cache/skill-bundles`;
       const p = { on, appHome: home, cache, sourcesRoot: `${cache}/sources`, script: `${modDir()}/link-skills.mjs`, shared: {} };
       if (!on) return p;
@@ -124,12 +142,74 @@ export async function ensureClone(slug, dir, gitUrl, on = null) {
   return null;
 }
 
-/** Brings the mod's own clone to the newest commit of its default branch. Returns null or an error. */
-export async function updateOwnClone(dir, on = null) {
+/** True when a Git branch name is safe to pass to git refs/checkout. */
+export function validBranch(name) {
+  const s = String(name ?? "").trim();
+  if (!s || s.startsWith("-") || s.startsWith("/") || s.endsWith("/") || s.endsWith(".") || s.endsWith(".lock")) return false;
+  if (s.includes("..") || s.includes("//") || s.includes("@{")) return false;
+  return /^[A-Za-z0-9_./+-]+$/.test(s);
+}
+
+/** Fetches origin and updates origin/HEAD. Returns null or an error text. */
+export async function fetchOrigin(dir, on = null) {
   const f = await sh("git", ["-C", dir, "fetch", "--quiet", "--prune", "origin"], at(on));
   if (f.code !== 0) return tail(f);
   // origin/HEAD is set by the clone; a remote that changed its default branch needs it again.
   await sh("git", ["-C", dir, "remote", "set-head", "origin", "--auto"], at(on));
+  return null;
+}
+
+/**
+ * Checks out and resets the mod's cache clone to `branch` (or origin/HEAD when null).
+ * If `branch` does not exist on origin, leaves the working tree intact and returns `{ error: null, missingBranch: branch }`.
+ */
+export async function checkoutCacheBranch(dir, branch, on = null) {
+  if (!branch) {
+    const r = await sh("git", ["-C", dir, "reset", "--hard", "--quiet", "origin/HEAD"], at(on));
+    return { error: r.code === 0 ? null : tail(r), missingBranch: null };
+  }
+  if (!validBranch(branch)) return { error: `Invalid branch "${branch}"`, missingBranch: null };
+  const ref = `refs/remotes/origin/${branch}`;
+  const exists = await sh("git", ["-C", dir, "rev-parse", "--verify", "--quiet", ref], at(on));
+  if (exists.code !== 0) return { error: null, missingBranch: branch };
+  const co = await sh("git", ["-C", dir, "checkout", "--quiet", "--force", "-B", branch, ref], at(on));
+  if (co.code !== 0) return { error: tail(co), missingBranch: null };
+  const rs = await sh("git", ["-C", dir, "reset", "--hard", "--quiet", ref], at(on));
+  return { error: rs.code === 0 ? null : tail(rs), missingBranch: null };
+}
+
+/**
+ * Safely switches the person's own clone to `branch` only when there are no uncommitted changes
+ * (including untracked files). If the branch is not local yet, tracks `origin/<branch>`.
+ * Returns null or an error text.
+ */
+export async function checkoutOwnBranch(dir, branch, on = null) {
+  if (!validBranch(branch)) return `Invalid branch "${branch}"`;
+  const dirty = await sh("git", ["-C", dir, "status", "--porcelain"], at(on));
+  if (dirty.code !== 0) return tail(dirty) || "git status failed";
+  if (dirty.out.trim()) return "Your own clone has uncommitted changes. Commit, stash, or discard them before switching branches.";
+  const local = await sh("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], at(on));
+  if (local.code === 0) {
+    const co = await sh("git", ["-C", dir, "checkout", "--quiet", branch], at(on));
+    if (co.code !== 0) return tail(co) || `git checkout ${branch}`;
+    await pullOwnClone(dir, on);
+    return null;
+  }
+  const ref = `refs/remotes/origin/${branch}`;
+  let remote = await sh("git", ["-C", dir, "rev-parse", "--verify", "--quiet", ref], at(on));
+  if (remote.code !== 0) {
+    await fetchOrigin(dir, on);
+    remote = await sh("git", ["-C", dir, "rev-parse", "--verify", "--quiet", ref], at(on));
+  }
+  if (remote.code !== 0) return `Remote branch "origin/${branch}" was not found.`;
+  const co = await sh("git", ["-C", dir, "checkout", "--quiet", "-b", branch, "--track", ref], at(on));
+  return co.code === 0 ? null : tail(co) || `git checkout -b ${branch}`;
+}
+
+/** Brings the mod's own clone to the newest commit of its default branch. Returns null or an error. */
+export async function updateOwnClone(dir, on = null) {
+  const err = await fetchOrigin(dir, on);
+  if (err) return err;
   const r = await sh("git", ["-C", dir, "reset", "--hard", "--quiet", "origin/HEAD"], at(on));
   return r.code === 0 ? null : tail(r);
 }
@@ -159,15 +239,16 @@ export async function headCommit(dir, on = null) {
 
 /**
  * The state of the person's own clone: { branch, current, problem }. `branch` is set when the
- * clone is not on its default branch. `problem` says why the mod cannot pull it: "dirty"
- * (changes that are not committed), "ahead" or "unpushed" (not on the remote), "diverged".
- * The projects see the clone as it is, so a problem does not stop the links.
+ * clone is not on its default branch (or one of the Catalog's declared channel branches). `problem`
+ * says why the mod cannot pull it: "dirty" (changes that are not committed), "ahead" or "unpushed"
+ * (not on the remote), "diverged". The projects see the clone as it is, so a problem does not stop the links.
  */
-export async function ownCloneRef(dir, on = null) {
+export async function ownCloneRef(dir, on = null, validChannelBranches = []) {
   const cur = (await sh("git", ["-C", dir, "branch", "--show-current"], at(on))).out.trim();
   if (!cur) return { branch: null };
   const def = (await sh("git", ["-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], at(on))).out.trim().replace(/^origin\//, "");
-  const branch = def && def === cur ? null : cur;
+  const expected = (def && def === cur) || validChannelBranches.includes(cur);
+  const branch = expected ? null : cur;
   const dirty = (await sh("git", ["-C", dir, "status", "--porcelain"], at(on))).out.trim();
   if (dirty) return { branch, current: cur, problem: "dirty" };
   const remote = await sh("git", ["-C", dir, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${cur}`], at(on));

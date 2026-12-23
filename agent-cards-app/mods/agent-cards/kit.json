@@ -1,6 +1,6 @@
 {
   "app": "agent-cards-app",
-  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with sub-agents, a pin button, a duplicate button, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
+  "description": "The agents of the sidebar as cards: a small robot acts out each status (types when working, sleeps when idle, waves when it needs you, jumps when done, watches an hourglass while Claude Code waits for background work), with a tag with the git repository of each agent, a real-time context window usage meter for Claude Code, Codex and Antigravity, timed agent reminders with notes and snooze, sub-agents, a pin button, a duplicate button, temporary hide/restore via a dedicated Hidden tab synced with kanban, a machine filter for agents and terminals, and a Terminals tab listing open terminals with folder, branch, duplicate and close actions. Pick a robot, retro 8-bit, modern, mainframe or sheep animation style.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/agent-cards-app",
   "settings": [
     {
@@ -17,13 +17,13 @@
       "key": "agent-cards.animation",
       "default": "robot",
       "label": "Animation",
-      "hint": "The style of the scene on each card. Robot: the first robot. Retro: an 8-bit robot on an old screen. Modern: a soft orb with rings. Mainframe: punched cards and tape reels of the first computer rooms. Sheep: a fluffy sheep that jumps the fence, sleeps in a nightcap, bleats, bounces with hearts and chews grass. A style can bring its own sounds: Sheep bleats when an agent needs you. Picking a style sets Herdr's alert sounds; a style without a sound gives Herdr's own sound back.",
+      "hint": "The style of the scene on each card. Robot: the first robot. Retro: an 8-bit robot on an old screen. Modern: a soft orb with rings. Mainframe: punched cards and tape reels of the first computer rooms. Sheep: a fluffy sheep that jumps the fence, sleeps in a nightcap, bleats, bounces with hearts and chews grass. Each style brings its own alert sound when an agent needs you. Picking a style sets Herdr's blocked sound; turning the mod off gives Herdr's own sound back.",
       "options": [
-        { "value": "robot", "label": "Robot" },
-        { "value": "retro", "label": "Retro (8-bit)" },
-        { "value": "modern", "label": "Modern" },
-        { "value": "mainframe", "label": "Mainframe (cards & tape)" },
-        { "value": "sheep", "label": "Sheep (fluffy)" }
+        { "value": "robot", "label": "Robot", "sound": "mods/agent-cards/sounds/robot-blocked.mp3" },
+        { "value": "retro", "label": "Retro (8-bit)", "sound": "mods/agent-cards/sounds/retro-blocked.mp3" },
+        { "value": "modern", "label": "Modern", "sound": "mods/agent-cards/sounds/modern-blocked.mp3" },
+        { "value": "mainframe", "label": "Mainframe (cards & tape)", "sound": "mods/agent-cards/sounds/mainframe-blocked.mp3" },
+        { "value": "sheep", "label": "Sheep (fluffy)", "sound": "mods/agent-cards/sounds/sheep-blocked.mp3" }
       ]
     },
     {
@@ -42,6 +42,46 @@
       "default": true,
       "label": "Waiting status",
       "hint": "Show the Claude Code agents that wait for their background subagents or commands as Waiting. The same switch as the Waiting column of kanban."
+    },
+    {
+      "id": "contextUsage",
+      "type": "bool",
+      "key": "agent-cards.contextUsage",
+      "default": true,
+      "label": "Context usage",
+      "hint": "Show a compact context window meter on each Claude Code, Codex and Antigravity card. Off: no session logs are read and no meter is shown."
+    },
+    {
+      "id": "contextRemote",
+      "type": "bool",
+      "key": "agent-cards.contextRemote",
+      "default": true,
+      "label": "Remote context usage",
+      "hint": "Read and show context usage for agents running on remote machines. Off: remote sessions are skipped and show no meter."
+    },
+    {
+      "id": "contextWarnAt",
+      "type": "number",
+      "key": "agent-cards.contextWarnAt",
+      "default": 70,
+      "min": 10,
+      "max": 95,
+      "step": 5,
+      "unit": "%",
+      "label": "Context warning threshold",
+      "hint": "Percentage at which the context meter turns amber."
+    },
+    {
+      "id": "contextCritAt",
+      "type": "number",
+      "key": "agent-cards.contextCritAt",
+      "default": 90,
+      "min": 20,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "label": "Context critical threshold",
+      "hint": "Percentage at which the context meter turns red."
     }
   ]
 }

@@ -5,8 +5,10 @@
 import { exec } from "herdr";
 
 const CAP = 500;
-const LIST = "number,title,labels,assignees,author,updatedAt,url,issueType,parent,blockedBy";
-const VIEW = "number,title,body,url,state,labels,assignees,author,milestone,issueType,parent,comments,createdAt,updatedAt,blockedBy,blocking,subIssues";
+const LIST_FIELDS = ["id", "number", "title", "labels", "assignees", "author", "updatedAt", "url", "issueType", "parent", "blockedBy"];
+const VIEW_FIELDS = ["number", "title", "body", "url", "state", "labels", "assignees", "author", "milestone", "issueType", "parent", "comments", "createdAt", "updatedAt", "blockedBy", "blocking", "subIssues"];
+const OPTIONAL_FIELDS = new Set(["issueType", "parent", "blockedBy", "blocking", "subIssues"]);
+const SUB_ISSUE_PAGES = 10;
 export const SITE = "github.com";
 
 // where: { cwd, on, github }; `github` ("owner/repo") picks the repository, the folder
@@ -15,6 +17,70 @@ async function gh(args, where) {
   const r = await exec("gh", args, { cwd: where.cwd, on: where.on });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `gh ${args[0]} failed`);
   return r.stdout;
+}
+
+// Unsupported optional `--json` fields per machine and gh subcommand, learned on first error.
+const unsupported = new Map();
+
+async function ghJson(sub, baseArgs, allFields, where) {
+  const key = `${where.on ?? ""}|${sub}`;
+  let skip = unsupported.get(key);
+  if (!skip) {
+    skip = new Set();
+    unsupported.set(key, skip);
+  }
+  for (;;) {
+    const fields = allFields.filter((f) => !skip.has(f));
+    try {
+      const stdout = await gh([...baseArgs, "--json", fields.join(",")], where);
+      return { data: JSON.parse(stdout), skipped: skip };
+    } catch (e) {
+      const m = /Unknown JSON field:\s*["']?([A-Za-z0-9_]+)["']?/i.exec(String(e?.message ?? e));
+      if (m && OPTIONAL_FIELDS.has(m[1]) && !skip.has(m[1])) {
+        skip.add(m[1]);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+// Batch-fetches parent issue numbers via GraphQL when `gh issue list` lacks `parent`.
+async function fetchParents(ids, where) {
+  const list = ids.filter((id) => typeof id === "string" && id);
+  const parents = new Map();
+  const query = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on Issue { id parent { number } } } }";
+  for (let i = 0; i < list.length; i += 100) {
+    const chunk = list.slice(i, i + 100);
+    const args = ["api", "graphql", "-f", `query=${query}`];
+    for (const id of chunk) args.push("-f", `ids[]=${id}`);
+    const out = await gh(args, where).then((s) => JSON.parse(s), () => null);
+    for (const node of out?.data?.nodes ?? []) {
+      if (node?.id && node.parent?.number) parents.set(node.id, node.parent);
+    }
+  }
+  return parents;
+}
+
+async function fetchSubIssues(repo, number, where) {
+  const out = [];
+  for (let page = 1; page <= SUB_ISSUE_PAGES; page++) {
+    const items = await gh(["api", `repos/${repo}/issues/${number}/sub_issues?per_page=100&page=${page}`], where)
+      .then((s) => JSON.parse(s), () => null);
+    if (!Array.isArray(items) || !items.length) break;
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out.map((s) => ({
+    key: ref({ number: s.number, url: s.html_url }, repo),
+    summary: s.title ?? "",
+    done: String(s.state ?? "").toLowerCase() === "closed",
+  }));
+}
+
+async function fetchParentRest(repo, number, where) {
+  const p = await gh(["api", `repos/${repo}/issues/${number}/parent`], where).then((s) => JSON.parse(s), () => null);
+  return p?.number ? { number: p.number } : null;
 }
 
 // The login gh uses on each machine, read once: the filters compare assignees and the author with it.
@@ -59,10 +125,17 @@ function slim(i, repo) {
 // Open issues of one repository, newest first, at most CAP. `filter` is GitHub search
 // syntax (`label:bug milestone:v2`) and only narrows.
 export async function search(p, where) {
-  const args = ["issue", "list", "-R", p.repo, "--state", "open", "--limit", String(CAP + 1), "--json", LIST];
-  args.push("--search", `${p.filter ? `${p.filter} ` : ""}sort:updated-desc`);
-  const raw = JSON.parse(await gh(args, where));
-  return { issues: raw.slice(0, CAP).map((i) => slim(i, p.repo)), capped: raw.length > CAP };
+  const args = ["issue", "list", "-R", p.repo, "--state", "open", "--limit", String(CAP + 1), "--search", `${p.filter ? `${p.filter} ` : ""}sort:updated-desc`];
+  const { data: raw, skipped } = await ghJson("list", args, LIST_FIELDS, where);
+  const slice = raw.slice(0, CAP);
+  if (skipped.has("parent") && slice.length) {
+    const parents = await fetchParents(slice.map((i) => i.id), where);
+    for (const i of slice) {
+      const parent = parents.get(i.id);
+      if (parent) i.parent = parent;
+    }
+  }
+  return { issues: slice.map((i) => slim(i, p.repo)), capped: raw.length > CAP };
 }
 
 // The keys of the open issues that mention the signed-in account (`mentions:@me`).
@@ -74,12 +147,23 @@ export async function mentioned(p, where) {
 // One issue's page, in the shape the detail view reads (Markdown instead of ADF).
 // Its timeline gives the events (labels, assignees, closing) and the pull requests that mention it.
 export async function issue(i, where) {
-  const [raw, tl] = await Promise.all([
-    gh(["issue", "view", String(i.number), "-R", i.repo, "--json", VIEW], where),
+  const [{ data: v, skipped }, tl] = await Promise.all([
+    ghJson("view", ["issue", "view", String(i.number), "-R", i.repo], VIEW_FIELDS, where),
     gh(["api", `repos/${i.repo}/issues/${i.number}/timeline?per_page=100`], where).catch(() => "[]"),
   ]);
-  const v = JSON.parse(raw), timeline = JSON.parse(tl || "[]");
+  const [sub, restParent] = await Promise.all([
+    skipped.has("subIssues")
+      ? fetchSubIssues(i.repo, i.number, where)
+      : Promise.resolve((v.subIssues?.nodes ?? []).map((n) => ({ key: ref(n, i.repo), summary: n.title ?? "", done: n.state === "CLOSED" }))),
+    skipped.has("parent") && !v.parent?.number
+      ? fetchParentRest(i.repo, i.number, where)
+      : Promise.resolve(null),
+  ]);
+  const timeline = JSON.parse(tl || "[]");
   const labels = (v.labels ?? []).map((l) => l.name);
+  const parent = v.parent?.number ? { key: `#${v.parent.number}` }
+    : restParent?.number ? { key: `#${restParent.number}` }
+    : i.fields?.parent ?? null;
   return {
     fields: {
       summary: (v.title ?? "").trim(), description: v.body ?? "", labels,
@@ -87,7 +171,7 @@ export async function issue(i, where) {
       priority: priority(labels) && { name: priority(labels) },
       assignee: v.assignees?.[0] && { displayName: v.assignees.map((a) => a.login).join(", ") },
       reporter: v.author && { displayName: v.author.login },
-      parent: v.parent?.number ? { key: `#${v.parent.number}` } : null,
+      parent,
       milestone: v.milestone?.title ?? null,
       created: v.createdAt,
       comment: { comments: (v.comments ?? []).map((c) => ({ author: { displayName: c.author?.login ?? "?" }, created: c.createdAt, body: c.body ?? "" })) },
@@ -99,7 +183,7 @@ export async function issue(i, where) {
       ...(v.blockedBy?.nodes ?? []).map((n) => ({ label: "blocked by", key: ref(n, i.repo), summary: n.title ?? "", done: n.state === "CLOSED" })),
       ...(v.blocking?.nodes ?? []).map((n) => ({ label: "blocks", key: ref(n, i.repo), summary: n.title ?? "", done: n.state === "CLOSED" })),
     ],
-    sub: (v.subIssues?.nodes ?? []).map((n) => ({ key: ref(n, i.repo), summary: n.title ?? "", done: n.state === "CLOSED" })),
+    sub,
   };
 }
 

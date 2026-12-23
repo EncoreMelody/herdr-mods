@@ -111,10 +111,10 @@ export function renderSplitDiffOverlay({ filePath, range, diffText, diffLoading,
         .border_b(1)
         .border_color(t.border)
         .child(svg(`${ICONS}/file.svg`).size(14).text_color(t.accent).flex_none())
-        .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).truncate().child(filePath || "Diff"))
+        .child(div().flex_1().min_w(0).text_size(13).font_medium().text_color(t.foreground).truncate().child(filePath || "Diff"))
         .when(range, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`L${range.start}–${range.end}`)))
         .child(
-          h_flex().flex_none().gap(6).items_center().text_size(11).font_semibold()
+          h_flex().flex_none().gap(6).items_center().text_size(11).font_medium()
             .when(parsed.added > 0, (el) => el.child(div().text_color(t.ansi2).child(`+${parsed.added}`)))
             .when(parsed.removed > 0, (el) => el.child(div().text_color(t.ansi1).child(`−${parsed.removed}`))),
         )
@@ -128,7 +128,7 @@ export function renderSplitDiffOverlay({ filePath, range, diffText, diffLoading,
           ))
         .child(
           h_flex().id("vr-sd-close").flex_none().h(24).px(9).gap(5).rounded(4).bg(t.accent).text_color(t.accent_foreground)
-            .items_center().text_size(11).font_semibold()
+            .items_center().text_size(11).font_medium()
             .on_click((_e, cx) => onClose(cx))
             .child(svg(`${ICONS}/x.svg`).size(11).text_color(t.accent_foreground))
             .child("Close (Esc)"),
@@ -136,7 +136,7 @@ export function renderSplitDiffOverlay({ filePath, range, diffText, diffLoading,
     )
     // Column headers
     .child(
-      h_flex().w_full().h(26).bg(t.surface).border_b(1).border_color(t.border).text_size(11).font_semibold().text_color(t.muted)
+      h_flex().w_full().h(26).bg(t.surface).border_b(1).border_color(t.border).text_size(11).font_medium().text_color(t.muted)
         .child(h_flex().flex_1().min_w(0).px(12).items_center().border_r(1).border_color(t.border).child("Before (Base)"))
         .child(h_flex().flex_1().min_w(0).px(12).items_center().child("After (Selected)")),
     )
@@ -182,7 +182,7 @@ export function renderSplitDiffOverlay({ filePath, range, diffText, diffLoading,
 
 function sectionHead(title, t, right = null) {
   return h_flex().w_full().gap(8).pb(4).mt(8).border_b(1).border_color(t.border).items_center().justify_between()
-    .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(t.muted).child(title))
+    .child(div().flex_1().min_w(0).truncate().text_size(11).font_medium().text_color(t.muted).child(title))
     .when(right, (el) => el.child(div().flex_none().child(right)));
 }
 
@@ -289,7 +289,7 @@ export function renderDetailsPanel({
 
   panel.child(
     h_flex().w_full().h(34).px(10).gap(6).items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(titleText))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(titleText))
       .child(
         div().id("vr-details-hide").size(22).rounded(4).flex().items_center().justify_center()
           .hover((s) => s.bg(t.hover))
@@ -316,7 +316,7 @@ export function renderDetailsPanel({
           )
           .child(
             div().id("vr-det-ai").px(10).h(24).rounded(4).bg(t.accent).text_color(t.accent_foreground)
-              .flex().items_center().justify_center().text_size(11).font_semibold()
+              .flex().items_center().justify_center().text_size(11).font_medium()
               .on_click((_e, cx) => !aiRunning && onEnrichAI(cx))
               .child(aiRunning ? "Running AI…" : "Enrich with AI"),
           ),
@@ -362,7 +362,7 @@ export function renderDetailsPanel({
     body.child(
       h_flex().gap(6).items_center()
         .child(badgeEl(u.state, t, 10))
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).truncate().child(u.name))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).truncate().child(u.name))
         .child(div().text_size(11).text_color(t.dim).child(u.kind))
         .child(div().flex_1())
         .child(
@@ -379,12 +379,12 @@ export function renderDetailsPanel({
     body.child(
       h_flex().flex_wrap().gap(8).py(6).px(8).rounded(4).bg(t.surface).border(1).border_color(t.border).text_size(11)
         .when(u.lines != null, (el) => el.child(div().text_color(t.foreground).child(`${u.lines} lines`)))
-        .when(u.added != null, (el) => el.child(div().text_color(t.ansi2).font_semibold().child(`+${u.added}`)))
-        .when(u.removed != null, (el) => el.child(div().text_color(t.ansi1).font_semibold().child(`−${u.removed}`)))
+        .when(u.added != null, (el) => el.child(div().text_color(t.ansi2).font_medium().child(`+${u.added}`)))
+        .when(u.removed != null, (el) => el.child(div().text_color(t.ansi1).font_medium().child(`−${u.removed}`)))
         .when(u.methods != null, (el) => el.child(div().text_color(t.muted).child(`${u.methods} methods`)))
         .child(div().text_color(t.muted).child(`Ce ${u.ce ?? 0}`))
         .child(div().text_color(t.muted).child(`Ca ${u.ca ?? 0}`))
-        .when(u.cohesion, (el) => el.child(div().text_color(t.accent).font_semibold().child(`Cohesion ${u.cohesion.score}/5`))),
+        .when(u.cohesion, (el) => el.child(div().text_color(t.accent).font_medium().child(`Cohesion ${u.cohesion.score}/5`))),
     );
 
     if (u.summary) {
@@ -445,7 +445,7 @@ export function renderDetailsPanel({
     body.child(
       h_flex().gap(6).items_center()
         .child(badgeEl(tbl.state, t, 10))
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(tbl.id))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).child(tbl.id))
         .child(div().text_size(11).text_color(t.dim).child("table")),
     );
     if (tbl.source) body.child(div().text_size(11).text_color(t.dim).child(tbl.source));
@@ -464,7 +464,7 @@ export function renderDetailsPanel({
         body.child(
           h_flex().gap(6).px(6).py(3).items_center().text_size(11)
             .child(badgeEl(c.state, t, 9))
-            .child(div().font_semibold().text_color(t.foreground).child(c.name))
+            .child(div().font_medium().text_color(t.foreground).child(c.name))
             .child(div().text_color(t.muted).child(c.baseType ? `${c.baseType} → ${c.type}` : c.type))
             .when(c.isPrimaryKey, (el) => el.child(div().px(4).rounded(2).bg(t.surface).text_size(9).text_color(t.accent).child("PK")))
             .when(c.references, (el) => el.child(div().text_size(10).text_color(t.dim).child(`→ ${c.references}`))),
@@ -481,7 +481,7 @@ export function renderDetailsPanel({
     body.child(
       h_flex().gap(6).items_center()
         .child(badgeEl(meta.state || "unchanged", t, 10))
-        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(meta.label || meta.kind || "Relation")),
+        .child(div().text_size(13).font_medium().text_color(t.foreground).child(meta.label || meta.kind || "Relation")),
     );
     const list = meta.relations || [{ from: meta.from, to: meta.to, kind: meta.kind, state: meta.state }];
     if (composer) body.child(composer);
@@ -513,7 +513,7 @@ export function renderDetailsPanel({
     body.child(
       h_flex().gap(6).items_center()
         .child(badgeEl(f.state, t, 10))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(f.path)),
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(f.path)),
     );
     if (composer) body.child(composer);
     body.child(renderDiffBox({ diffText, diffLoading, filePath: f.path, range: null, t, onOpenFile, onOpenSplitDiff }));

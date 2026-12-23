@@ -11,7 +11,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, TextareaState, ScrollHandle } from "gpui-base";
-import { theme, props, shared, setShared, closeOverlay, openOverlay, nextCommand, run, notify, focused, panes, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
+import { watchFolder, theme, props, shared, setShared, closeOverlay, openOverlay, nextCommand, run, notify, focused, panes, checking, window, knownAgents, pickFiles, appHome, readTextFile } from "herdr";
 import { startWriter, startWriterBackground, headlessOf, writerPath, shortPath } from "./writer.js";
 import * as S from "./store.js";
 import { currentTarget, context, filterMatches, filterNeedsRepo, asksOf } from "./vars.js";
@@ -20,7 +20,7 @@ import { listView, visible, allowed } from "./list.js";
 import { editView, confirmView, errors } from "./form.js";
 import { DEMO, DEMO_CTX } from "./demo.js";
 import { jobs as allJobs, jobKey, isRunning, anyRunning, holdLease, checkJobs, stopJob, jobOutput, pruneJobs } from "./jobs.js";
-import { outputView } from "./output.js";
+import { OutputRows, outputView } from "./output.js";
 import * as U from "./ui.js";
 
 const { KEY, MOD } = S;
@@ -195,7 +195,7 @@ export default class QuickActions extends View {
     this.runnerId = Math.random().toString(36).slice(2); // for the lease of the background jobs
     this.tracking = false;
     this.outputKey = null; // the job of the output view
-    this.outputText = null;
+    this.resetOutput();
     this.agentList = []; // knownAgents(), for "with an agent" in the form
     this.hasKeybinds = false;
     // The cx of a callback (init, a click, a key, a timer) is not valid after an await: async work goes
@@ -415,33 +415,71 @@ export default class QuickActions extends View {
   openOutput(cx, kind, a) {
     this.outputFrom = this.view === "edit" && this.draft ? "edit" : "list";
     this.outputKey = jobKey(kind, a.id);
-    this.outputText = null;
-    this.outputReadAt = 0;
+    this.resetOutput();
+    this.outputRows = cx.new(OutputRows, {
+      read: () => ({ output: this.output, running: isRunning(allJobs()[this.outputKey]) }),
+    });
     this.view = "output";
     this.handle.focus();
     this.updateOutput(cx);
     cx.notify();
   }
 
-  /** Reads the output again: every second while the job runs, once after its end. */
+  resetOutput() {
+    this.outputWatch?.cancel();
+    this.outputWatch = null;
+    this.output = null;
+    this.outputRows = null;
+    this.outputFinal = false;
+    this.outputReadAt = 0;
+    this.outputReading = null;
+  }
+
+  /** The existing one-second timer coalesces file changes and keeps elapsed time current. */
   updateOutput(cx) {
     const key = this.outputKey;
-    const j = key ? allJobs()[key] ?? null : null;
     if (!key || this.outputReading) return;
-    if (!isRunning(j) && this.outputText != null && this.outputReadAt > (j?.ended ?? 0)) return;
-    this.outputReading = true;
+    const job = allJobs()[key];
+    const running = isRunning(job);
+    if (!running && this.outputFinal) return;
+    if (running && job.outFile && this.outputWatch && Date.now() - this.outputReadAt < 15000) {
+      cx.notify(); // elapsed time
+      return;
+    }
+    if (running && job.outFile && !this.outputWatch) {
+      const dir = job.outFile.slice(0, job.outFile.lastIndexOf("/"));
+      cx.spawn(async () => {
+        let watch;
+        try {
+          watch = watchFolder(dir);
+          this.outputWatch = watch;
+          await watch;
+        } catch { /* Poll when folder watches are unavailable. */ }
+        finally { if (this.outputWatch === watch) this.outputWatch = null; }
+      });
+    }
+    const read = this.outputReading = {};
     cx.spawn(async (cx) => {
-      try { this.outputText = await jobOutput(key); } catch { /* keep the old text */ }
-      this.outputReadAt = Date.now();
-      this.outputReading = false;
-      cx.notify();
+      try {
+        const result = await jobOutput(key, this.output);
+        if (this.outputReading !== read) return;
+        const changed = result !== this.output;
+        this.output = result;
+        this.outputReadAt = Date.now();
+        this.outputFinal = !running;
+        if (!running) this.outputWatch?.cancel();
+        if (changed || !running) cx.notify(this.outputRows);
+        cx.notify();
+      } finally {
+        if (this.outputReading === read) this.outputReading = null;
+      }
     });
   }
 
   /** Leaves the output view: back to the form that opened it, else to the list. */
   closeOutput(cx) {
     this.outputKey = null;
-    this.outputText = null;
+    this.resetOutput();
     if (this.outputFrom === "edit" && this.draft) { this.view = "edit"; cx.notify(); return; }
     this.back(cx);
   }
@@ -629,7 +667,7 @@ export default class QuickActions extends View {
   back(cx) {
     this.view = "list";
     this.outputKey = null;
-    this.outputText = null;
+    this.resetOutput();
     this.draft = null;
     this.confirmAction = null;
     this.askFields = null;

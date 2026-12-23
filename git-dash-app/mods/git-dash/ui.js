@@ -111,7 +111,7 @@ export function iconButton(t, id, name, onClick, { active = false, disabled = fa
 export function smallButton(t, id, label, onClick, { tone = "", disabled = false, symbol = "", tooltip = "" } = {}) {
   const color = disabled ? t.dim : tone === "danger" ? t.ansi1 : tone === "primary" ? t.accent : t.muted;
   const filled = Boolean(tone) && !disabled;
-  return h_flex().id(id).h(24).px(9).gap(5).flex_none().items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id(id).h(24).px(9).gap(5).flex_none().items_center().rounded(6).text_size(11).font_medium()
     .border_1().border_color(filled ? color : t.border).bg(filled ? tint(color, "1f") : t.background).text_color(color)
     .when(Boolean(tooltip), (e) => e.tooltip(tooltip))
     .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onClick(cx); })
@@ -125,7 +125,7 @@ export function button(t, id, label, onClick, { primary = false } = {}) {
   return div().id(id).h(30).px(14).flex_none().flex().items_center().rounded(8).text_size(12)
     .border_1().border_color(primary ? t.accent : t.border)
     .bg(primary ? tint(t.accent, "26") : t.background)
-    .text_color(primary ? t.accent : t.muted).font_semibold()
+    .text_color(primary ? t.accent : t.muted).font_medium()
     .cursor_pointer().hover((s) => s.bg(primary ? tint(t.accent, "40") : t.hover))
     .on_click((_e, cx) => onClick(cx))
     .child(label);

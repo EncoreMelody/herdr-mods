@@ -7,15 +7,16 @@ import { closeOverlay, notify, props, spaces, theme } from "herdr";
 import { editMeta, extraFields, issue as fetchJiraIssue, issueFields } from "./jira.js";
 import * as github from "./github.js";
 import { extraFieldNames, placeholderOf } from "./prompts.js";
-import { button, fs, icon, openActionLogDialog, openActionsConfigDialog, tint } from "./links.js";
+import { button, fs, icon, openActionLogDialog, openActionsConfigDialog, spaceRepo, tint } from "./links.js";
 import {
-  dismissRun, evaluateAction, evaluateSequence, fieldText, getRun, issueRunKey,
+  clearSkillCache, dismissRun, evaluateAction, evaluateSequence, fieldText, getRun, issueRunKey,
   loadPersonalConfig, loadRepoConfig, mergeConfigs, resolveTargetFields, scanSkills,
   setActionModeOrOverride,
 } from "./actions-store.js";
 import { cancelActionRun, resolveCwd, retryCurrentStepInteractively, startActionRun } from "./actions-runner.js";
 
 const SPIN = "mods/workspace-chrome/spinner.svg";
+const SERVER = "mods/workspace-chrome/server.svg";
 const MAX_ROWS = 10;
 const ROW_H = 32;
 
@@ -29,6 +30,8 @@ export class ActionsMenu extends View {
     this.error = "";
     this.merged = null;
     this.repoCfg = null;
+    this.resolvedRepo = null;
+    this.missingSkills = [];
     this.rows = [];
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -41,28 +44,36 @@ export class ActionsMenu extends View {
   }
 
   repoObj() {
-    return this.p.repoMain ? { main: this.p.repoMain, on: this.p.repoOn ?? null } : null;
+    return this.p.repoMain ? { main: this.p.repoMain, on: this.p.repoOn ?? null } : this.resolvedRepo;
   }
 
   runKey() {
     return issueRunKey(this.p.site, this.p.repo, this.p.key);
   }
 
-  load(cx) {
+  load(cx, forceSkills = false) {
     this.loading = true;
     this.error = "";
+    this.missingSkills = [];
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const p = this.p, repo = this.repoObj(), sp = this.space();
+        const p = this.p, sp = this.space();
+        let repo = this.repoObj();
+        if (!repo && sp) {
+          repo = await spaceRepo(sp).catch(() => null);
+          this.resolvedRepo = repo;
+        }
         const on = repo?.on ?? sp?.machine ?? null;
         const cwd = resolveCwd(sp, repo);
-        const [personal, repoCfg, skills] = await Promise.all([
+        const [personal, repoCfg] = await Promise.all([
           loadPersonalConfig(),
           loadRepoConfig(repo),
-          scanSkills({ repoMain: repo?.main ?? "", cwd, on }),
         ]);
         const merged = mergeConfigs(personal, repoCfg);
+        const requiredSkills = merged.actions.filter((a) => a.enabled !== false && a.skill).map((a) => a.skill);
+        if (forceSkills) clearSkillCache(repo?.main ?? null);
+        const skills = await scanSkills({ repoMain: repo?.main ?? "", cwd, on, force: forceSkills, requiredSkills });
         this.repoCfg = repoCfg;
         this.merged = merged;
 
@@ -84,6 +95,7 @@ export class ActionsMenu extends View {
         for (const a of merged.actions) {
           evalById.set(a.id, evaluateAction(a, { issue: p.issue, isGh: Boolean(p.isGh), skills, editMeta: meta, fieldValues: vals }));
         }
+        this.missingSkills = [...new Set(merged.actions.filter((a) => evalById.get(a.id)?.skillMissing).map((a) => a.skill).filter(Boolean))];
 
         const rows = [];
         const visibleActions = merged.actions.filter((a) => evalById.get(a.id)?.visible);
@@ -179,7 +191,7 @@ export class ActionsMenu extends View {
           steps: row.steps,
           label: row.label,
         });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -196,7 +208,7 @@ export class ActionsMenu extends View {
     cx.spawn(async (cx) => {
       try {
         await retryCurrentStepInteractively(this.runKey(), { space: this.space(), repo: this.repoObj() });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -213,7 +225,7 @@ export class ActionsMenu extends View {
       try {
         await setActionModeOrOverride({ id: step.actionId, _source: step.source ?? "personal" }, { mode: "interactive" });
         await retryCurrentStepInteractively(this.runKey(), { space: this.space(), repo: this.repoObj() });
-        closeOverlay(props().overlay);
+        closeOverlay(this.p.overlay ?? props()?.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
@@ -230,7 +242,7 @@ export class ActionsMenu extends View {
       return v_flex().gap(6).p(8).rounded(7).border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "12"))
         .child(h_flex().gap(6).items_center()
           .child(svg(SPIN).size(13).flex_none().text_color(t.accent).spin(900))
-          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_semibold()
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_medium()
             .child(r.status === "awaiting_verification" ? `Verifying ${step?.name ?? r.label}${stepInfo}…` : `Running ${step?.name ?? r.label}${stepInfo}…`))
           .when(r.status === "running", (e) => e.child(button(t, "act-cancel", "Cancel", (cx) => {
             cx.spawn(async (cx) => { await cancelActionRun(this.runKey()); cx.notify(); });
@@ -241,7 +253,7 @@ export class ActionsMenu extends View {
       return v_flex().gap(6).p(8).rounded(7).border_1().border_color(tint(col, "66")).bg(tint(col, "12"))
         .child(h_flex().gap(6).items_center()
           .child(icon("alert", col, 13))
-          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_semibold().text_color(col)
+          .child(div().flex_1().min_w(0).truncate().text_size(fs.meta).font_medium().text_color(col)
             .child(r.status === "needs_input" ? "Needs input" : r.status === "timed_out" ? "Timed out" : "Failed"))
           .child(button(t, "act-dismiss", "Dismiss", (cx) => { dismissRun(this.runKey()); cx.notify(); }, { kind: "link", small: true })))
         .when(Boolean(r.reason), (e) => e.child(div().text_size(fs.tiny).text_color(t.muted).child(r.reason)))
@@ -259,6 +271,9 @@ export class ActionsMenu extends View {
   render() {
     const t = theme(), p = this.p, run = getRun(this.runKey());
     const running = run?.status === "running" || run?.status === "awaiting_verification";
+    const sp = this.space();
+    const remoteMachine = sp?.machine || null;
+    const hasBgRows = this.rows.some((r) => (r.steps ?? []).some((s) => s.mode !== "interactive"));
     const rowEl = (x, n) => {
       const active = n === this.at;
       const iconName = x.kind === "runAll" ? "play" : x.kind === "sequence" ? "stack" : x.filled ? "check" : "zap";
@@ -269,7 +284,7 @@ export class ActionsMenu extends View {
         .when(active, (e) => e.bg(t.selected))
         .child(icon(iconName, iconColor, 14))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(fs.meta).when(x.kind === "runAll", (e) => e.font_semibold().text_color(t.accent)).child(x.label))
+          .child(div().truncate().text_size(fs.meta).when(x.kind === "runAll", (e) => e.font_medium().text_color(t.accent)).child(x.label))
           .when(Boolean(x.sub), (e) => e.child(div().truncate().text_size(fs.tiny - 1).text_color(t.dim).child(x.sub))))
         .when(x.mode === "interactive", (e) => e.child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(fs.tiny - 1).text_color(t.muted).child("interactive")))
         .when(x.source === "repo", (e) => e.child(div().flex_none().px(5).py(1).rounded(4).bg(tint(t.accent, "18")).text_size(fs.tiny - 1).text_color(t.accent).child("repo")));
@@ -292,11 +307,19 @@ export class ActionsMenu extends View {
         else if (e.key === "enter") { this.trigger(this.rows[this.at], cx); cx.stop_propagation(); }
       })
       .child(h_flex().px(4).gap(6).items_center()
-        .child(div().flex_1().truncate().text_size(fs.tiny).font_semibold().text_color(t.muted).child(`Actions · ${p.key ?? ""}`))
+        .child(div().flex_1().truncate().text_size(fs.tiny).font_medium().text_color(t.muted).child(`Actions · ${p.key ?? ""}`))
         .child(button(t, "act-manage", "Manage…", () => {
           closeOverlay(props().overlay);
           openActionsConfigDialog(p.mod ?? "issues", this.space());
         }, { kind: "link", small: true })))
+      .when(Boolean(remoteMachine && hasBgRows && !this.loading), (e) => {
+        const col = t.ansi5 || t.accent;
+        return e.child(h_flex().gap(6).items_center().px(8).py(5).rounded(6)
+          .bg(tint(col, "16")).border_1().border_color(tint(col, "44"))
+          .child(svg(SERVER).size(12).flex_none().text_color(col))
+          .child(div().flex_1().min_w(0).text_size(fs.tiny).text_color(t.muted)
+            .child(`Remote (${remoteMachine}) · actions open in an interactive tab`)));
+      })
       .when(Boolean(this.repoCfg?.exists && !this.repoCfg.trusted), (e) => e.child(h_flex().gap(6).items_center().px(8).py(6).rounded(6).bg(tint(t.ansi3, "18")).border_1().border_color(tint(t.ansi3, "44"))
         .child(icon("alert", t.ansi3, 13))
         .child(div().flex_1().min_w(0).text_size(fs.tiny).child(".herdr/issue-actions.json is waiting for approval."))
@@ -308,10 +331,14 @@ export class ActionsMenu extends View {
       .when(this.loading, (e) => e.child(div().px(6).py(8).text_color(t.dim).child("Checking issue fields and skills…")))
       .when(!this.loading && this.rows.length === 0 && !this.error, (e) => e.child(v_flex().px(6).py(6).gap(6)
         .child(div().text_color(t.dim).child("No issue actions apply to this issue."))
-        .child(button(t, "act-configure", "Configure Issue actions…", () => {
-          closeOverlay(props().overlay);
-          openActionsConfigDialog(p.mod ?? "issues", this.space());
-        }, { small: true }))))
+        .when(this.missingSkills.length > 0, (e2) => e2.child(div().text_size(fs.tiny).text_color(t.ansi3)
+          .child(`Missing local ${this.missingSkills.length === 1 ? "skill" : "skills"}: ${this.missingSkills.join(", ")}`)))
+        .child(h_flex().gap(6).flex_wrap()
+          .when(this.missingSkills.length > 0, (e2) => e2.child(button(t, "act-rescan", "Rescan skills", (cx) => this.load(cx, true), { small: true, icon: "refresh" })))
+          .child(button(t, "act-configure", "Configure Issue actions…", () => {
+            closeOverlay(props().overlay);
+            openActionsConfigDialog(p.mod ?? "issues", this.space());
+          }, { small: true })))))
       .when(!this.loading && this.rows.length > 0, (e) => e.child(listBox()))
       .when(Boolean(this.error), (e) => e.child(div().px(4).text_size(fs.tiny).text_color(t.ansi1).child(this.error)));
   }

@@ -71,6 +71,10 @@ export function failTitle(action, values = {}) {
     case "renameRemote":
     case "setRemoteUrl":
     case "removeRemote": return "Couldn't update remote";
+    case "prCheckout": return `Couldn't check out PR #${action.number ?? ""}`.trim();
+    case "prMerge": return `Couldn't accept PR #${action.number ?? ""}`.trim();
+    case "prClose": return `Couldn't close PR #${action.number ?? ""}`.trim();
+    case "prReady": return `Couldn't mark PR #${action.number ?? ""} ready`.trim();
     case "aiMessage": return "Couldn't generate a commit message";
     default: return "Git command failed";
   }
@@ -178,11 +182,12 @@ export function describeError(action, raw, values = {}) {
 
   // 7. Merge / rebase / cherry-pick / revert / stash conflicts
   if (/CONFLICT \(|Automatic merge failed|Merge conflict in|could not apply |Resolve all conflicts/i.test(cleaned)) {
-    return make(
+    const conflict = make(
       "Stopped on merge conflicts",
       "Git could not combine the changes automatically because the same lines changed on both sides.",
       "Open the Changes tab to resolve the conflicted files (manually or with an agent), then continue or abort.",
     );
+    return { ...conflict, conflict: true };
   }
 
   // 8. Unmerged branch on delete

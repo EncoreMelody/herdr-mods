@@ -137,6 +137,8 @@ Other agents have no background mode: use **In a tab**. The agent works in a wor
 
 ## What it runs
 
+For file-backed output, a local Node.js process counts the lines on the first read and keeps the last 600 for display. The view watches the output folder while a job runs. Later reads of a growing file skip older lines. Without Node.js, Herdr reads the whole file. The saved output remains complete.
+
 - `hc keys` (Esc or Ctrl+U, to clear a draft at the prompt), `hc send` and `hc read` on the terminal that gets the line, and `hc put` to copy a run file to another machine.
 - A background run: `hc run --bg` (on the machine of the space), then `hc get` each second, `hc read` for the output, `hc kill` for Stop and the timeout, and `hc rm` at the end.
 - `git rev-parse --show-toplevel` and `git branch --show-current` in the folder of the terminal, only when the script or its filter needs `{repo}`, `{repo_name}` or `{branch}`.

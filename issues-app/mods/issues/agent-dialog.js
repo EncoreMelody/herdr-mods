@@ -1,3 +1,4 @@
+import { BasePicker } from "./base-picker.js";
 // Start an agent on a work item in a fresh git worktree, and the Prompts dialog behind the
 // cog. Part of prs and issues: each opens itself as one of these dialogs with
 // props.dialog "agent" or "prompts". The source is shared/agent-dialog.js.
@@ -8,17 +9,20 @@
 //   key, title, icon: what the header shows (icon: a kind from links.js, e.g. "bug", "pr")
 //   vars:     the placeholders the prompt templates read (prompts.js PLACEHOLDERS)
 //   branches: { mode: branch }, the new branch per mode, editable here
+//   branchId: the Jira key or "issue-12" (issues only): shows "Name with AI" (branch-name.js)
 //   tabs:     { mode: name }, the new space's first tab per mode
 // "prompts" props: { mod, kind, space }
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { run, props, closeOverlay, theme, exec, knownAgents, notify, spaces, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, exec, knownAgents, notify, spaces, readTextFile, shared, setShared, home as localHome, window as appWindow } from "herdr";
 const platform = () => { try { return appWindow().platform; } catch { return "macos"; } };
 import { fs, icon, kindColor, avatar, spaceRepo, button as kitButton, chip as kitChip, segmented, iconButton, programTile } from "./links.js";
 import { MODES, ABOUT, PLACEHOLDERS, DEFAULTS, promptModes, placeholdersOf, fill, clean, repoPrompts, trustPrompts, userPrompts, saveUserPrompts, template, mainCheckout, placeholderOf } from "./prompts.js";
-import { worktrees, maybeWorktrees, agentStart } from "./core.js";
+import { worktrees, maybeWorktrees, globalAgentArgs, globalAgentArgsRaw } from "./core.js";
+import { ACCOUNT_AGENTS, detectAccounts, displayAccountDir, pathKey, buildAgentLaunch } from "./agent-accounts.js";
 import { JiraChecklist } from "./jira-checklist.js";
+import { issueBranches, namingAgent, aiName } from "./branch-name.js";
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 const slug = (branch) => branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -50,9 +54,21 @@ function parts(t) {
   const seg = (id, options, current, pick) => segmented(id, options, current, pick, t, false);
   const chip = (id, text, on, onClick) => kitChip(t, id, text, on, onClick);
   const header = (title, sub) => v_flex().flex_none().gap(3).px(16).pt(14).pb(12).border_b_1().border_color(t.border)
-    .child(div().font_semibold().text_size(fs.title + 1).child(title)).child(sub);
+    .child(div().font_medium().text_size(fs.title + 1).child(title)).child(sub);
   const footer = (children) => h_flex().flex_none().px(16).py(10).gap(8).items_center().border_t_1().border_color(t.border).bg(t.surface).children(children);
-  return { label, hint, button, seg, chip, header, footer };
+  const section = (title, right, children) => v_flex().gap(10).p(12).rounded(9).border_1().border_color(t.border).bg(t.surface)
+    .child(h_flex().gap(8).items_center()
+      .child(div().font_medium().text_size(fs.meta).text_color(t.foreground).child(title))
+      .child(div().flex_1())
+      .when(Boolean(right), (e) => e.child(right)))
+    .children((Array.isArray(children) ? children : [children]).filter(Boolean));
+  const divider = () => div().h(1).w_full().bg(t.border);
+  const field = (labelText, control, { alignTop = false } = {}) => h_flex().gap(10)
+    .when(alignTop, (e) => e.items_start())
+    .when(!alignTop, (e) => e.items_center())
+    .child(div().w(64).flex_none().when(alignTop, (e) => e.pt(5)).text_size(fs.tiny).text_color(t.muted).child(labelText))
+    .child(div().flex_1().min_w(0).child(control));
+  return { label, hint, button, seg, chip, header, footer, section, divider, field };
 }
 // Model and effort per agent (Program.key), with the flags each CLI takes. Others take their
 // model from their own settings. The last choice per agent is kept in local storage.
@@ -72,24 +88,31 @@ const OPTIONS = {
 //   Codex: config.toml `model` and `model_reasoning_effort` (top level); unset: Codex's own, not documented.
 // An environment variable (ANTHROPIC_MODEL, CLAUDE_CODE_EFFORT_LEVEL) can still change them.
 const claudeEffort = (model) => (/opus-4-7|opus-4\.7/.test(model ?? "") ? "xhigh" : /-4-|4\.\d/.test(model ?? "") ? "high" : "medium");
-async function agentDefaults(key, home, on) {
+async function agentDefaults(key, home, on, account = null) {
   if (!home) return null;
   if (key === "claude") {
-    const raw = await readTextFile(`${home}/.claude/settings.json`, { on }).catch(() => null);
+    const dir = account?.dir || `${home}/.claude`;
+    const from = `${displayAccountDir(dir, home)}/settings.json`;
+    const raw = await readTextFile(`${dir}/settings.json`, { on }).catch(() => null);
     let j = {};
     try { j = raw ? JSON.parse(raw) : {}; } catch { /* unreadable: the documented defaults */ }
     const model = typeof j.model === "string" ? j.model : null, effort = typeof j.effortLevel === "string" ? j.effortLevel : null;
     return {
-      model: model ?? "account default", modelFrom: model ? "~/.claude/settings.json" : "usually Opus 5.5",
-      effort: effort ?? claudeEffort(model), effortFrom: effort ? "~/.claude/settings.json" : `the default of ${model ?? "Opus 5.5"}`,
+      model: model ?? "account default", modelFrom: model ? from : "usually Opus 5.5", modelFromFile: Boolean(model),
+      effort: effort ?? claudeEffort(model), effortFrom: effort ? from : `the default of ${model ?? "Opus 5.5"}`, effortFromFile: Boolean(effort),
     };
   }
   if (key === "codex") {
-    const raw = await readTextFile(`${home}/.codex/config.toml`, { on }).catch(() => null);
+    const dir = account?.dir || `${home}/.codex`;
+    const from = `${displayAccountDir(dir, home)}/config.toml`;
+    const raw = await readTextFile(`${dir}/config.toml`, { on }).catch(() => null);
     const top = (raw ?? "").replace(/\r\n?/g, "\n").split(/^\s*\[/m)[0];
     const read = (k) => new RegExp(`^\\s*${k}\\s*=\\s*"([^"]*)"`, "m").exec(top)?.[1] ?? null;
     const model = read("model"), effort = read("model_reasoning_effort");
-    return { model: model ?? "Codex's own", modelFrom: model ? "~/.codex/config.toml" : "not set", effort: effort ?? "Codex's own", effortFrom: effort ? "~/.codex/config.toml" : "not set" };
+    return {
+      model: model ?? "Codex's own", modelFrom: model ? from : "not set", modelFromFile: Boolean(model),
+      effort: effort ?? "Codex's own", effortFrom: effort ? from : "not set", effortFromFile: Boolean(effort),
+    };
   }
   return null;
 }
@@ -113,6 +136,9 @@ function keepAgents(on, list) {
 const optionsKey = (a) => `agent-opts:${a?.key ?? a?.name}`;
 const lastOptions = (a) => { try { return JSON.parse(localStorage.getItem(optionsKey(a)) ?? "null") ?? {}; } catch { return {}; } };
 const keepOptions = (a, o) => { try { localStorage.setItem(optionsKey(a), JSON.stringify(o)); } catch { /* best effort */ } };
+const accountKey = (a, on) => `agent-account:${machineKey(on)}:${a?.key ?? a?.name}`;
+const lastAccount = (a, on) => { try { return localStorage.getItem(accountKey(a, on)); } catch { return null; } };
+const keepAccount = (a, on, dir) => { try { if (dir) localStorage.setItem(accountKey(a, on), dir); else localStorage.removeItem(accountKey(a, on)); } catch { /* best effort */ } };
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,79}$/;
 
 const SOURCE = { repo: "the repository's .herdr/prompts.md", yours: "your prompt (cog, Prompts…)", default: "the default prompt" };
@@ -123,22 +149,25 @@ export class AgentDialog extends View {
     this.kind = p.kind ?? "issue";
     // "Fix failing checks" only when a check fails.
     // "Fix stack to merge" only with the gh stack extension.
-    this.modes = MODES[this.kind].filter(([id]) => (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
+    // "SDD flow" only for a Jira issue (/sdd-triar takes a Jira key).
+    this.modes = MODES[this.kind].filter(([id]) => (id !== "sdd" || Boolean(p.jira)) && (id !== "checks" || (p.vars?.failing && p.vars.failing !== "none")) && (id !== "stack-fix" || p.ghStack !== false));
     // The mode the list picked (a stack row's Review or Fix), else the first.
     this.mode = this.modes.some(([id]) => id === p.mode) ? p.mode : this.modes[0][0];
-    this.agents = []; this.agent = null; this.busy = false; this.error = "";
+    this.agents = []; this.agent = null; this.accounts = []; this.account = null; this.useGlobalArgs = true; this.busy = false; this.error = "";
     this.repoTemplates = {}; this.mine = userPrompts(p.mod);
     this.editing = false; this.edited = false; this.stay = false;
     // Where the agent runs: "worktree" (a new branch in a new worktree, in a new space) or "space" (a new
     // tab of an open space, on the branch that space has now). The shown space is the first choice there.
     this.target = "worktree"; this.targetSpace = spaces().find((s) => s.active)?.id ?? null;
     this.branchState = null; this.main = null; this.base = ""; this.home = "";
-    this.setBranch = p.branches?.[this.mode] ?? ""; this.typed = false;
+    this.branches = p.branches ?? {}; this.naming = false; this.nameError = ""; this.nameSeq = 0;
+    this.setBranch = this.branches[this.mode] ?? ""; this.typed = false;
     this.branch = InputState.new({ placeholder: "Branch", value: this.setBranch });
     // An unedited prompt follows the branch ({branch} in it).
     // Typing (anything not set by the dialog itself) is the person's: never rewritten under them.
     this.branch.on("change", (_e, cx) => {
-      if (this.branch.value() !== this.setBranch) { this.typed = true; this.renamed = null; }
+      // The person's text also wins over an AI name that is still on its way.
+      if (this.branch.value() !== this.setBranch) { this.typed = true; this.renamed = null; this.nameSeq++; this.naming = false; }
       if (!this.edited) this.fillPrompt();
       this.checkBranch(cx);
     });
@@ -152,6 +181,7 @@ export class AgentDialog extends View {
     const kept = cachedAgents(p.on ?? null);
     if (kept) this.useAgents(kept.list, cx);
     else this.refreshAgents(cx);
+    this.loadAccounts(cx);
     // The repository: the shown space's, or one the person picks (issues only: see repoSection).
     this.repoDir = null; this.defaultMain = null; this.pickingRepo = false; this.loadingRepo = false; this.repoError = "";
     this.repoFilter = InputState.new({ placeholder: "Filter the repositories" });
@@ -181,6 +211,7 @@ export class AgentDialog extends View {
   loadRepo(cx) {
     const p = props() ?? {}, on = p.on ?? null, folder = this.repoDir ?? p.repo;
     const n = this.repoSeq = (this.repoSeq ?? 0) + 1;
+    this.picker = null;
     this.loadingRepo = true; this.repoError = "";
     this.main = null; this.base = ""; this.repoTemplates = {}; this.branchState = null; this.branchSeq = (this.branchSeq ?? 0) + 1;
     cx.notify();
@@ -195,6 +226,7 @@ export class AgentDialog extends View {
         } else if (this.repoDir) error = `Not a git repository: ${folder}`;
       } catch (e) { error = `Cannot read the repository: ${e?.message ?? e}`; }
       if (n !== this.repoSeq) return;
+      if (main) this.picker = new BasePicker(cx, main, on);
       this.main = main; this.repoTemplates = templates; this.base = base; this.repoError = error;
       if (home) this.home = home;
       if (!this.repoDir && main) this.defaultMain = main;
@@ -246,7 +278,7 @@ export class AgentDialog extends View {
     const keep = this.agent && ready.find((a) => a.name === this.agent.name);
     this.agent = keep ?? ready.find((a) => a.name === lastAgent()) ?? ready[0] ?? null;
     this.error = this.agent ? (this.error.startsWith("No installed agent") ? "" : this.error) : "No installed agent found (programs.json `run` entries).";
-    if (!keep) { this.loadOptions(); this.loadDefaults(cx); }
+    if (!keep) { this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); }
     cx.notify();
   }
   // Asks Herdr for the agents (it starts a shell: a second or two) and keeps the list.
@@ -254,6 +286,7 @@ export class AgentDialog extends View {
     if (this.checkingAgents) return;
     const on = props()?.on ?? null;
     this.checkingAgents = true; cx.notify();
+    this.loadAccounts(cx);
     cx.spawn(async (cx) => {
       try {
         const list = await knownAgents({ on });
@@ -264,15 +297,48 @@ export class AgentDialog extends View {
     });
   }
 
+  accountsFor(agentKey) {
+    return this.accounts.filter((a) => a.agent === agentKey);
+  }
+  syncAccount() {
+    const list = this.accountsFor(this.agent?.key);
+    if (!list.length) { this.account = null; return; }
+    const on = props()?.on ?? null;
+    const keep = this.account && list.find((a) => pathKey(a.dir) === pathKey(this.account.dir));
+    const saved = lastAccount(this.agent, on);
+    this.account = keep ?? (saved ? list.find((a) => pathKey(a.dir) === pathKey(saved)) : null) ?? list[0];
+  }
+  loadAccounts(cx) {
+    const on = props()?.on ?? null;
+    const n = this.accountSeq = (this.accountSeq ?? 0) + 1;
+    cx.spawn(async (cx) => {
+      const home = this.home || await homeOf(on);
+      const list = await detectAccounts(on, home).catch(() => []);
+      if (n !== this.accountSeq) return;
+      if (home && !this.home) this.home = home;
+      const prevDir = this.account?.dir ?? null;
+      this.accounts = list;
+      this.syncAccount();
+      if (this.account?.dir !== prevDir) this.loadDefaults(cx);
+      cx.notify();
+    });
+  }
+  pickAccount(acc, cx) {
+    this.account = acc;
+    keepAccount(this.agent, props()?.on ?? null, acc.dir);
+    this.loadDefaults(cx);
+    cx.notify();
+  }
+
   // The agent's own defaults (agentDefaults), for the Default chips.
   loadDefaults(cx) {
-    const a = this.agent, on = props()?.on ?? null;
+    const a = this.agent, acc = this.account, on = props()?.on ?? null;
     this.defaults = null;
     if (!a || !OPTIONS[a.key]) return;
     cx.spawn(async (cx) => {
       const home = this.home || await homeOf(on);
-      const d = await agentDefaults(a.key, home, on).catch(() => null);
-      if (this.agent === a) { this.defaults = d; cx.notify(); }
+      const d = await agentDefaults(a.key, home, on, acc).catch(() => null);
+      if (this.agent === a && (this.account?.dir ?? null) === (acc?.dir ?? null)) { this.defaults = d; cx.notify(); }
     });
   }
 
@@ -327,10 +393,41 @@ export class AgentDialog extends View {
   // (Reset brings the mode's prompt back).
   pickMode(mode, cx) {
     this.mode = mode;
-    const b = props()?.branches?.[mode];
+    const b = this.branches[mode];
     if (b && !this.typed) { this.renamed = null; this.setBranch = b; this.branch.set_value(b); }
     if (!this.edited) this.fillPrompt();
     this.checkBranch(cx); cx.notify();
+  }
+
+  // Takes a new set of branch names (one per mode) and shows the one of the chosen mode.
+  useBranches(branches, cx) {
+    this.branches = branches;
+    this.typed = false; this.renamed = null; this.nameError = "";
+    this.setBranch = branches[this.mode] ?? "";
+    this.branch.set_value(this.setBranch);
+    if (!this.edited) this.fillPrompt();
+    this.checkBranch(cx); cx.notify();
+  }
+
+  // Asks a small model for a better name from the title of the issue.
+  nameWithAi(cx) {
+    const p = props() ?? {}, agent = namingAgent(this.agents);
+    if (this.naming || !agent) return;
+    const n = ++this.nameSeq;
+    this.naming = true; this.nameError = "";
+    cx.spawn(async (cx) => {
+      try {
+        const name = await aiName(agent, p.title, p.branchId, p.on ?? null);
+        if (n !== this.nameSeq) return;
+        this.naming = false;
+        this.useBranches(issueBranches(p.branchId, name), cx);
+      } catch (e) {
+        if (n !== this.nameSeq) return;
+        this.naming = false; this.nameError = `The AI could not name the branch: ${e?.message ?? e}`;
+        cx.notify();
+      }
+    });
+    cx.notify();
   }
 
   checkBranch(cx) {
@@ -351,7 +448,7 @@ export class AgentDialog extends View {
         // Typed by the person: say so instead of changing their text.
         if (this.typed) { this.branchState = "busy"; cx.notify(); return; }
         let k = 2, next;
-        do { next = `${branch.replace(/-\d+$/, "")}-${k++}`; } while (k < 50 && (used.includes(next) || (await git(this.main, ["show-ref", "--verify", "--quiet", `refs/heads/${next}`], on)).ok));
+        do { next = `${branch}-${k++}`; } while (k < 50 && (used.includes(next) || (await git(this.main, ["show-ref", "--verify", "--quiet", `refs/heads/${next}`], on)).ok));
         if (n !== this.branchSeq) return;
         this.renamed = branch; this.setBranch = next; this.branch.set_value(next); cx.notify(); return;
       }
@@ -360,7 +457,7 @@ export class AgentDialog extends View {
   }
 
   start(cx) {
-    if (this.busy || !this.agent) return;
+    if (this.busy || !this.agent || (this.target === "worktree" && !this.picker?.choice(this.branch.value().trim()))) return;
     this.busy = true; this.error = "";
     cx.spawn(async (cx) => {
       try { await this.create(); this.close(); }
@@ -376,13 +473,17 @@ export class AgentDialog extends View {
     const prompt = clean(this.prompt.value()).trim();
     if (!prompt) throw new Error("Type a prompt.");
     const extra = this.extraArgs();
+    const gArgs = this.useGlobalArgs ? globalAgentArgs(this.agent.key) : [];
+    const home = this.home || await homeOf(on);
+    const launch = await buildAgentLaunch(this.agent, extra, prompt, this.account, on, home, gArgs);
     // An open space: a new tab there, in the folder of its focused pane, on its branch. Nothing is created in git.
     if (this.target === "space") {
       const s = this.chosenSpace();
       if (!s) throw new Error("Pick an open space.");
       const before = spaces().find((x) => x.active)?.id;
       keepAgent(this.agent.name);
-      run("tab.new", { space: s.id, name: p.tabs?.[this.mode] ?? p.title, ...agentStart([...this.agent.run, ...extra], prompt) });
+      if (this.account) keepAccount(this.agent, on, this.account.dir);
+      run("tab.new", { space: s.id, name: p.tabs?.[this.mode] ?? p.title, ...launch });
       if (!this.stay) run("space.select", { id: s.id });
       else if (before && before !== s.id) run("space.select", { id: before });
       notify({ title: `Started ${this.agent.name}`, body: `${p.tabs?.[this.mode] ?? p.title ?? ""} · ${s.name}`, level: "success", timeout: 4000 });
@@ -395,10 +496,11 @@ export class AgentDialog extends View {
     // "setup" tab of the new space, and then starts the agent (see powermods-core-app).
     const tab = p.tabs?.[this.mode] ?? p.title;
     const r = await worktrees().create({
-      repo: main, branch, on, name: cut(tab ?? branch, 40), select: !this.stay,
-      agent: { argv: [...this.agent.run, ...extra], task: prompt, tab },
+      repo: main, branch, choice: this.picker?.choice(branch), on, name: cut(tab ?? branch, 40), select: !this.stay,
+      agent: { ...launch, tab },
     });
     keepAgent(this.agent.name);
+    if (this.account) keepAccount(this.agent, on, this.account.dir);
     const copied = r.copied ? ` · ${r.copied} file${r.copied > 1 ? "s" : ""} copied` : "";
     notify(r.setup === "running"
       ? { title: `Setting up ${branch}`, body: `${tab ?? branch}${copied} · ${this.agent.name} starts after the setup`, level: "info", timeout: 5000 }
@@ -408,8 +510,8 @@ export class AgentDialog extends View {
   // Repository of a new worktree: the shown space's by default, or any repository of the repo-launcher.
   repoSection(t, ui) {
     const chosen = Boolean(this.repoDir), name = this.main ? this.main.split("/").pop() : (this.repoDir ?? props()?.repo ?? "").split(/[\\/]/).pop();
-    const head = h_flex().gap(8).items_center().min_w(0).text_size(fs.meta)
-      .child(div().flex_none().font_semibold().child(this.loadingRepo ? `${name}…` : name || "(none)"))
+    const head = h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
+      .child(div().flex_none().font_medium().child(this.loadingRepo ? `${name}…` : name || "(none)"))
       .child(div().flex_none().px(6).py(1).rounded(4).text_size(fs.tiny).bg(chosen ? t.accent + "20" : t.raised).text_color(chosen ? t.accent : t.muted)
         .child(chosen ? "chosen" : "this space"))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.main ? `${this.main} · on ${this.base || "HEAD"}` : ""))
@@ -419,21 +521,26 @@ export class AgentDialog extends View {
         if (this.pickingRepo) { this.repoFilter.set_value(""); this.repoFilter.focus(); }
         cx.notify();
       }));
-    let box = v_flex().gap(4).child(ui.label("Repository")).child(head);
-    if (this.repoError) box = box.child(div().text_size(fs.meta).text_color(t.ansi1).child(this.repoError));
-    if (!this.pickingRepo) return box;
-    const { list, scanned, key } = this.repoChoices(), shown = list.slice(0, 50), now = this.main ? key(this.main) : null;
-    const row = (r, i) => h_flex().id(`repo-${i}`).h(30).flex_none().gap(8).items_center().px(8).rounded(4).min_w(0).text_size(fs.meta)
-      .cursor_pointer().hover((s) => s.bg(t.hover)).when(i === 0, (e) => e.bg(t.hover))
-      .on_click((_e, cx) => this.chooseRepo(r.path, cx))
-      .child(div().flex_none().font_semibold().child(r.name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(r.path))
-      .when(r.space, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.muted).child("this space")))
-      .when(!r.space && key(r.path) === now, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.accent).child("current")));
-    box = box.child(div().px(8).py(4).rounded(6).border_1().border_color(t.accent).text_size(fs.meta).child(Input.new(this.repoFilter)));
-    if (!shown.length) return box.child(ui.hint(scanned ? "No repository matches." : "The repo-launcher has no repositories yet: add a root folder there, then they show here."));
-    box = box.child(v_flex().id("repo-list").h(Math.min(shown.length, 7) * 30 + 2).rounded(6).border_1().border_color(t.border).overflow_y_scrollbar().children(shown.map(row)));
-    return box.child(ui.hint(`${list.length > shown.length ? `${shown.length} of ${list.length}: type to narrow. ` : ""}Enter picks the first one.`));
+    let content = v_flex().gap(6).min_w(0).child(head);
+    if (this.repoError) content = content.child(div().text_size(fs.meta).text_color(t.ansi1).child(this.repoError));
+    if (this.pickingRepo) {
+      const { list, scanned, key } = this.repoChoices(), shown = list.slice(0, 50), now = this.main ? key(this.main) : null;
+      const row = (r, i) => h_flex().id(`repo-${i}`).h(30).flex_none().gap(8).items_center().px(8).rounded(4).min_w(0).text_size(fs.meta)
+        .cursor_pointer().hover((s) => s.bg(t.hover)).when(i === 0, (e) => e.bg(t.hover))
+        .on_click((_e, cx) => this.chooseRepo(r.path, cx))
+        .child(div().flex_none().font_medium().child(r.name))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(r.path))
+        .when(r.space, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.muted).child("this space")))
+        .when(!r.space && key(r.path) === now, (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(t.accent).child("current")));
+      content = content.child(div().px(8).py(4).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(fs.meta).child(Input.new(this.repoFilter)));
+      if (!shown.length) content = content.child(ui.hint(scanned ? "No repository matches." : "The repo-launcher has no repositories yet: add a root folder there, then they show here."));
+      else {
+        content = content
+          .child(v_flex().id("repo-list").h(Math.min(shown.length, 7) * 30 + 2).rounded(6).border_1().border_color(t.border).bg(t.background).overflow_y_scrollbar().children(shown.map(row)))
+          .child(ui.hint(`${list.length > shown.length ? `${shown.length} of ${list.length}: type to narrow. ` : ""}Enter picks the first one.`));
+      }
+    }
+    return ui.field("Repo", content, { alignTop: this.pickingRepo });
   }
 
   render(cx) {
@@ -444,22 +551,81 @@ export class AgentDialog extends View {
     else if (sp !== this.openSpace && !this.busy) { try { cx.timer.after(0, () => this.close()); } catch { /* next change */ } }
     const branch = this.branch.value().trim();
     const modes = this.modes;
+    const namer = p.branchId ? namingAgent(this.agents) : null;
+    const ownName = this.typed || this.branches.work !== p.branches?.work;
     const verb = this.mode === "review" || this.mode === "stack-review" ? "Start review" : "Start agent";
+    const readyAgents = this.agents.filter((a) => a.installed !== false);
+    const unavailable = this.agents.filter((a) => a.installed === false).length;
     const agentCard = (a) => {
-      const on = this.agent?.name === a.name, ok = a.installed !== false;
-      return h_flex().id(`agent-${a.name}`).gap(8).items_center().px(10).py(7).rounded(8).min_w(150)
-        .border_1().border_color(on ? t.accent : t.border).when(on, (e) => e.bg(t.accent + "10"))
+      const on = this.agent?.name === a.name, ok = a.installed !== false, isLast = ok && a.name === lastAgent();
+      return h_flex().id(`agent-${a.name}`).gap(8).items_center().px(10).py(6).rounded(7)
+        .border_1().border_color(on ? t.accent : t.border).bg(on ? t.accent + "14" : t.background)
         .when(!ok, (e) => e.opacity(0.5))
-        .when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; this.loadOptions(); this.loadDefaults(cx); cx.notify(); }))
+        .when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; this.syncAccount(); this.loadOptions(); this.loadDefaults(cx); cx.notify(); }))
         // The icon of the provider, as Herdr's programs table and the repo-launcher show it.
-        .child(programTile(t, a, 26))
-        .child(v_flex().child(div().text_size(fs.meta).child(a.name))
-          .child(div().text_size(fs.tiny).text_color(t.dim).child(!ok ? "not installed" : a.name === lastAgent() ? "last used" : "installed")));
+        .child(programTile(t, a, 22))
+        .child(v_flex().child(div().text_size(fs.meta).font_medium().child(a.name))
+          .when(!ok || isLast, (e) => e.child(div().text_size(fs.tiny).text_color(t.dim).child(!ok ? "not installed" : "last used"))));
     };
+    const openGlobalFlags = () => openOverlay({ kind: "dialog", mod: "powermods-core", width: 700, height: 640, props: { part: "agents" } });
+    const homeNow = this.home || (!p.on ? localHome() : "");
+    const agentOptions = () => {
+      if (!this.agent) return null;
+      const rows = [];
+      const accList = this.accountsFor(this.agent.key);
+      if (accList.length > 1) {
+        const chosen = this.account ?? accList[0];
+        const spec = ACCOUNT_AGENTS[this.agent.key];
+        rows.push(ui.field("Account", h_flex().gap(6).flex_wrap().children(accList.map((acc, i) => ui.chip(
+          `account-${i}`,
+          acc.email ? `${acc.label} · ${acc.email}` : acc.label,
+          chosen?.dir === acc.dir,
+          (cx) => this.pickAccount(acc, cx),
+        ).tooltip(acc.isDefault
+          ? `Using default ${spec.folder} folder`
+          : `${spec.env}=${displayAccountDir(acc.dir, homeNow)}`)))));
+      }
+      const o = OPTIONS[this.agent.key];
+      if (o) {
+        const d = this.defaults;
+        const fromSettings = Boolean(d?.effortFromFile), claude = this.agent.key === "claude";
+        const runs = this.model ?? (d?.modelFromFile ? d.model : "Opus 5.5");
+        const effortNow = !d ? null : claude && !fromSettings ? claudeEffort(runs) : d.effort;
+        const modelTip = d ? `Default: ${d.model} (${d.modelFrom})` : "Default: the agent's own setting";
+        const effortTip = !d ? "Default effort from agent settings" : `Default: ${effortNow} (${fromSettings ? d.effortFrom : claude ? `default of ${runs}` : d.effortFrom})`;
+        rows.push(ui.field("Model", o.models
+          ? h_flex().gap(6).flex_wrap()
+            .child(ui.chip("model-default", d ? `Default · ${d.model}` : "Default", !this.model, (cx) => { this.model = null; cx.notify(); }).tooltip(modelTip))
+            .children(o.models.map((m) => ui.chip(`model-${m}`, m, this.model === m, (cx) => { this.model = m; cx.notify(); })))
+          : div().w(300).px(8).py(4).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(fs.meta).child(Input.new(this.modelText))));
+        if (o.efforts) {
+          rows.push(ui.field("Effort", h_flex().gap(6).flex_wrap()
+            .child(ui.chip("effort-default", effortNow ? `Default · ${effortNow}` : "Default", !this.effort, (cx) => { this.effort = null; cx.notify(); }).tooltip(effortTip))
+            .children(o.efforts.map((x) => ui.chip(`effort-${x}`, x, this.effort === x, (cx) => { this.effort = x; cx.notify(); })))));
+        }
+      } else {
+        rows.push(ui.hint(`${this.agent.name} uses its own model settings.`));
+      }
+      const gFlags = globalAgentArgsRaw(this.agent.key);
+      rows.push(ui.field("Flags", h_flex().gap(8).items_center().flex_wrap()
+        .when(Boolean(gFlags), (e) => e.child(h_flex().id("global-flags-toggle").gap(6).items_center().cursor_pointer()
+          .on_click((_e, cx) => { this.useGlobalArgs = !this.useGlobalArgs; cx.notify(); })
+          .child(div().size(14).rounded(3).border_1().border_color(this.useGlobalArgs ? t.accent : t.border).when(this.useGlobalArgs, (c) => c.bg(t.accent)).flex().items_center().justify_center()
+            .when(this.useGlobalArgs, (c) => c.child(icon("check", t.background, 10))))
+          .child(div().px(6).py(1).rounded(4).bg(t.background).border_1().border_color(t.border).font_family("Menlo").text_size(fs.tiny).text_color(this.useGlobalArgs ? t.foreground : t.dim).child(gFlags))))
+        .when(!gFlags, (e) => e.child(div().text_size(fs.tiny).text_color(t.dim).child("None")))
+        .child(div().flex_1())
+        .child(ui.button("global-flags-cfg", "Configure…", "link", true, openGlobalFlags))));
+      return v_flex().gap(8).child(ui.divider()).children(rows);
+    };
+
     // An issue can start in any repository (a new worktree); a pull request belongs to its own.
     const pickable = this.kind === "issue" && this.target === "worktree";
     const preview = this.prompt.value().split("\n").slice(0, 5).join("\n");
     const path = this.main ? maybeWorktrees()?.preview({ repo: this.main, branch: branch || "…" }) ?? "(PowerMods Core is not running)" : "";
+    const branchStatus = { exists: "exists: reuses it", remote: "on origin", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState]
+      ?? (this.renamed ? `new (${this.renamed} is in use)` : "new");
+
     return v_flex().id("dispatch").size_full().text_size(fs.body).text_color(t.foreground).bg(t.background).track_focus(this.handle)
       .on_key_down((e, cx) => {
         // Esc closes an inline checklist editor or the repository list first, then the dialog.
@@ -475,98 +641,75 @@ export class AgentDialog extends View {
       .child(ui.header(this.mode === "review" || this.mode === "stack-review" ? "Review with agent" : "Start agent", h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
         .when(Boolean(p.icon), (e) => e.child(icon(p.icon, kindColor(p.icon, t), 14)))
         .when(Boolean(p.key), (e) => e.child(div().flex_none().text_color(t.dim).child(p.key)))
-        .child(div().min_w(0).truncate().font_semibold().child(p.title ?? ""))))
+        .child(div().min_w(0).truncate().font_medium().child(p.title ?? ""))))
       .child(v_flex().id("dispatch-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).py(12).gap(12)
         .when(Boolean(this.checklist), (e) => e.child(this.checklist.render(t)))
-        .child(v_flex().gap(4)
-          // ↻ asks Herdr for the installed agents again (the list is kept: see cachedAgents).
-          .child(h_flex().gap(6).items_center().child(ui.label("Agent")).child(div().flex_1())
-            .child(iconButton(t, "agents-refresh", "refresh", (cx) => this.refreshAgents(cx), { spin: Boolean(this.checkingAgents), size: 24, tooltip: "Check the installed agents again" })))
-          .when(!this.agents.length && this.checkingAgents, (e) => e.child(ui.hint("Looking for the installed agents…")))
-          .child(h_flex().gap(8).flex_wrap().children(this.agents.filter((a) => a.installed !== false).map(agentCard)))
-          .when(this.agents.some((a) => a.installed === false), (e) => e.child(ui.hint(`${this.agents.filter((a) => a.installed === false).length} more known agents aren't installed on this machine.`))))
-        .when(Boolean(this.agent), (e) => {
-          const o = OPTIONS[this.agent.key];
-          if (!o) return e.child(ui.hint(`${this.agent.name} takes its model from its own settings.`));
-          // "Default" says what it is: the agent's settings file, else its documented default.
-          const d = this.defaults;
-          const fromSettings = Boolean(d?.effortFrom.startsWith("~")), claude = this.agent.key === "claude";
-          // Claude's default effort follows the model that runs: the chosen one, else the default one.
-          const runs = this.model ?? (d?.modelFrom.startsWith("~") ? d.model : "Opus 5.5");
-          const effortNow = !d ? null : claude && !fromSettings ? claudeEffort(runs) : d.effort;
-          const modelHint = d ? `Default model: ${d.model} (${d.modelFrom})` : "Default model: the agent's own setting";
-          const effortHint = !d ? "" : `default effort: ${effortNow} (${fromSettings ? d.effortFrom : claude ? `the default of ${runs}` : d.effortFrom})`;
-          return e.child(v_flex().gap(4).child(h_flex().gap(16).flex_wrap().items_start()
-            .child(v_flex().gap(4).child(ui.label("Model"))
-              .child(o.models ? h_flex().gap(6).flex_wrap().child(ui.chip("model-default", d ? `Default · ${d.model}` : "Default", !this.model, (cx) => { this.model = null; cx.notify(); }))
-                  .children(o.models.map((m) => ui.chip(`model-${m}`, m, this.model === m, (cx) => { this.model = m; cx.notify(); })))
-                : div().w(300).px(8).py(4).rounded(6).border_1().border_color(t.input).text_size(fs.meta).child(Input.new(this.modelText))))
-            .when(Boolean(o.efforts), (e) => e.child(v_flex().gap(4).child(ui.label("Effort"))
-              .child(h_flex().gap(6).flex_wrap().child(ui.chip("effort-default", effortNow ? `Default · ${effortNow}` : "Default", !this.effort, (cx) => { this.effort = null; cx.notify(); }))
-                .children(o.efforts.map((x) => ui.chip(`effort-${x}`, x, this.effort === x, (cx) => { this.effort = x; cx.notify(); })))))))
-            .child(ui.hint([modelHint, effortHint].filter(Boolean).join(" · "))));
-        })
-        .child(v_flex().gap(4).child(ui.label("Mode"))
-          .child(h_flex().child(ui.seg("mode", modes, this.mode, (m, cx) => this.pickMode(m, cx))))
-          .child(ui.hint(ABOUT[this.mode])))
-        // Where the agent runs. The repository is the one of the shown space (its link, else its terminal's folder).
-        // Only an issue can go to an open space: the pull request prompts check out and reset the branch
-        // of their folder (gh pr checkout, git reset --hard), which would change that space's checkout.
-        .child(v_flex().gap(4).child(ui.label("Where"))
-          .when(this.kind === "issue", (e) => e.child(h_flex().child(ui.seg("target", [["worktree", "New worktree"], ["space", "Open space · new tab"]], this.target, (v, cx) => this.pickTarget(v, cx)))))
-          .child(ui.hint(this.target === "worktree"
-            ? "A new branch in a new git worktree of the repository below, in a new space."
-            : "A new tab in an open space, in the folder of its focused pane, on the branch it has now. Nothing is created in git."))
-          .when(Boolean(this.main) && !pickable, (e) => e.child(h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
-            .child(div().flex_none().text_color(t.muted).child("Repository"))
-            .child(div().flex_none().font_semibold().child(this.main.split("/").pop()))
-            .child(div().min_w(0).truncate().text_color(t.dim).child(`${this.main} · on ${this.base || "HEAD"}`)))))
-        .when(pickable, (e) => e.child(this.repoSection(t, ui)))
-        .when(this.target === "space", (e) => {
-          const list = this.openSpaces(), chosen = this.chosenSpace();
-          return e.child(v_flex().gap(4).child(ui.label("Space"))
-            .child(h_flex().gap(6).flex_wrap().children(list.map((s) => ui.chip(`space-${s.id}`, `${s.name}${s.branch ? ` · ${s.branch}` : ""}${s.active ? " (shown)" : ""}`, s.id === this.targetSpace, (cx) => this.pickSpace(s.id, cx)))))
-            .child(ui.hint(chosen ? `The agent works on ${chosen.branch ? `the branch ${chosen.branch}` : "the folder"} of ${chosen.name}.` : "Pick an open space.")));
-        })
-        .when(this.target === "worktree", (e) => e.child(v_flex().gap(4)
-          .child(ui.label("Branch"))
-          .child(h_flex().gap(8).items_center().px(8).py(5).rounded(6).border_1().border_color(t.input)
-            .child(div().flex_1().min_w(0).font_family("Menlo").text_size(fs.meta).child(Input.new(this.branch)))
-            .when(Boolean(this.branchState), (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(this.branchState === "busy" || this.branchState === "invalid" ? t.ansi1 : this.branchState === "new" ? t.dim : t.ansi3)
-              .child({ exists: "exists: reuses it", remote: "on origin: starts from it", busy: "in use by another worktree", invalid: "not a valid branch name" }[this.branchState] ?? (this.renamed ? `new (${this.renamed} is in use)` : "new")))))
-          .when(Boolean(this.main), (e) => e.child(ui.hint(`from ${this.base || "HEAD"} (the main checkout) · worktree ${path}`)))))
-        .when(Boolean(p.fork), (e) => e.child(h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
-          .child(icon("alert", t.ansi3, 13))
-          .child(div().flex_1().min_w(0).child("This pull request comes from a fork: the agent builds and runs its code on this machine, with your environment. Only for authors you trust."))))
-        .when(Boolean(this.repoTemplates?.templates?.[this.mode] && !this.repoTemplates.trusted), (e) => e.child(h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.surface).text_size(fs.meta).text_color(t.muted)
-          .child(div().flex_1().min_w(0).child("This repository has its own prompts (.herdr/prompts.md). They're used only after you've read them."))
-          .child(ui.button("trust-prompts", "Show and use them", "link", true, (cx) => { trustPrompts(this.repoTemplates); this.repoTemplates.trusted = true; this.fillPrompt(); cx.notify(); }))))
-        .child(v_flex().gap(4)
-          .child(h_flex().gap(8).items_center().child(div().flex_1().child(ui.label("Prompt")))
-            .child(ui.hint(this.edited ? `edited (was ${SOURCE[this.source]})` : `from ${SOURCE[this.source]}`))
-            .when(this.edited, (e) => e.child(ui.button("reset", "Reset", "link", true, (cx) => { this.fillPrompt(); cx.notify(); })))
-            .child(ui.button("edit", this.editing ? "Done" : "Edit", "link", true, (cx) => { this.editing = !this.editing; if (this.editing) this.prompt.focus(); cx.notify(); })))
-          .child(this.editing ? div().h(240).px(8).py(5).rounded(6).border_1().border_color(t.accent).child(Textarea.new(this.prompt))
-            : div().id("prompt-preview").px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.surface).text_size(fs.meta).text_color(t.muted)
-              .cursor_pointer().on_click((_e, cx) => { this.editing = true; this.prompt.focus(); cx.notify(); })
-              .child(div().max_h(96).overflow_hidden().child(preview))))
-        .child(v_flex().gap(3).text_size(fs.tiny).text_color(t.muted)
-          .when(this.target === "worktree", (e) => e
-            .child(`① Creates the worktree and branch ${branch || "…"}${this.branchState === "exists" ? " (the branch exists, so it is reused)" : ` from ${this.base || "HEAD"}`}; nothing is pushed.`)
-            .child(`② Opens a new space "${p.tabs?.[this.mode] ?? p.title ?? ""}", copies the files and runs the setup of PowerMods Core.`)
-            .child(`③ Starts ${this.agent?.name ?? "the agent"} with this prompt when the setup ends well.`))
-          .when(this.target === "space", (e) => e
-            .child(`Opens a new tab "${p.tabs?.[this.mode] ?? p.title ?? ""}" in ${this.chosenSpace()?.name ?? "the space"} and starts ${this.agent?.name ?? "the agent"} with this prompt.`))
-          .child(h_flex().id("stay").gap(6).items_center().cursor_pointer().on_click((_e, cx) => { this.stay = !this.stay; cx.notify(); })
-            .child(div().size(14).rounded(3).border_1().border_color(this.stay ? t.border : t.accent).when(!this.stay, (e) => e.bg(t.accent)).flex().items_center().justify_center()
-              .when(!this.stay, (e) => e.child(icon("check", t.background, 10))))
-            .child(this.target === "space" ? "Switch to that space" : "Switch to the new space")))
-        .when(Boolean(this.error), (e) => e.child(div().text_size(fs.meta).text_color(t.ansi1).child(this.error))))
+        .child(ui.section("Agent", h_flex().gap(8).items_center()
+          .when(unavailable > 0, (e) => e.child(ui.hint(`${unavailable} unavailable`)))
+          .child(iconButton(t, "agents-refresh", "refresh", (cx) => this.refreshAgents(cx), { spin: Boolean(this.checkingAgents), size: 22, tooltip: "Check the installed agents again" })), [
+          !this.agents.length && this.checkingAgents ? ui.hint("Looking for the installed agents…") : null,
+          h_flex().gap(6).flex_wrap().children(readyAgents.map(agentCard)),
+          agentOptions(),
+        ]))
+        .child(ui.section("Workspace", this.kind === "issue"
+          ? ui.seg("target", [["worktree", "New worktree"], ["space", "Open space"]], this.target, (v, cx) => this.pickTarget(v, cx))
+          : null, [
+          this.target === "worktree" ? v_flex().gap(8)
+            .when(pickable, (e) => e.child(this.repoSection(t, ui)))
+            .when(Boolean(this.main) && !pickable, (e) => e.child(ui.field("Repo", h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
+              .child(div().flex_none().font_medium().child(this.main.split("/").pop()))
+              .child(div().min_w(0).truncate().text_color(t.dim).child(`${this.main} · on ${this.base || "HEAD"}`)))))
+            .child(ui.field("Branch", v_flex().gap(4)
+              .child(h_flex().gap(8).items_center().px(8).py(5).rounded(6).border_1().border_color(t.input).bg(t.background)
+                .child(div().flex_1().min_w(0).font_family("Menlo").text_size(fs.meta).child(Input.new(this.branch)))
+                .when(Boolean(this.branchState), (e) => e.child(div().flex_none().text_size(fs.tiny).text_color(this.branchState === "busy" || this.branchState === "invalid" ? t.ansi1 : this.branchState === "new" ? t.dim : t.ansi3)
+                  .child(branchStatus))))
+              .child(h_flex().gap(8).items_center()
+                .child(div().flex_1().min_w(0).truncate().text_size(fs.tiny).text_color(t.dim).child(this.main ? path : ""))
+                .when(Boolean(p.branchId) && ownName, (e) => e.child(ui.button("branch-default", "Default name", "link", true, (cx) => { this.nameSeq++; this.naming = false; this.useBranches(p.branches, cx); })))
+                .when(Boolean(namer), (e) => e.child(ui.hint(`${namer.key} · ${namer.model}`))
+                  .child(ui.button("branch-ai", this.naming ? "Naming…" : "Name with AI", "link", !this.naming, (cx) => this.nameWithAi(cx)))))
+              .when(Boolean(this.nameError), (e) => e.child(div().text_size(fs.tiny).text_color(t.ansi1).child(this.nameError))), { alignTop: true }))
+            .when(Boolean(this.picker), (e) => e.child(ui.field("Base", this.picker.render(t, branch, this.busy), { alignTop: true })))
+            : (() => {
+              const list = this.openSpaces(), chosen = this.chosenSpace();
+              return ui.field("Space", v_flex().gap(4)
+                .child(h_flex().gap(6).flex_wrap().children(list.map((s) => ui.chip(`space-${s.id}`, `${s.name}${s.branch ? ` · ${s.branch}` : ""}${s.active ? " (shown)" : ""}`, s.id === this.targetSpace, (cx) => this.pickSpace(s.id, cx)))))
+                .child(ui.hint(chosen ? `New tab in ${chosen.name}${chosen.branch ? ` on ${chosen.branch}` : ""}` : "Pick an open space.")), { alignTop: true });
+            })(),
+        ]))
+        .child(ui.section("Task", null, [
+          v_flex().gap(6)
+            .child(h_flex().child(ui.seg("mode", modes, this.mode, (m, cx) => this.pickMode(m, cx))))
+            .child(ui.hint(ABOUT[this.mode])),
+          p.fork ? h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.ansi3 + "1a").text_size(fs.meta).text_color(t.foreground)
+            .child(icon("alert", t.ansi3, 13))
+            .child(div().flex_1().min_w(0).child("This pull request comes from a fork: the agent builds and runs its code on this machine, with your environment. Only for authors you trust.")) : null,
+          this.repoTemplates?.templates?.[this.mode] && !this.repoTemplates.trusted ? h_flex().gap(8).items_center().px(10).py(7).rounded(6).bg(t.background).border_1().border_color(t.border).text_size(fs.meta).text_color(t.muted)
+            .child(div().flex_1().min_w(0).child("This repository has its own prompts (.herdr/prompts.md). They're used only after you've read them."))
+            .child(ui.button("trust-prompts", "Show and use them", "link", true, (cx) => { trustPrompts(this.repoTemplates); this.repoTemplates.trusted = true; this.fillPrompt(); cx.notify(); })) : null,
+          ui.divider(),
+          v_flex().gap(4)
+            .child(h_flex().gap(8).items_center().child(div().flex_1().child(ui.label("Prompt")))
+              .child(ui.hint(this.edited ? `edited (was ${SOURCE[this.source]})` : `from ${SOURCE[this.source]}`))
+              .when(this.edited, (e) => e.child(ui.button("reset", "Reset", "link", true, (cx) => { this.fillPrompt(); cx.notify(); })))
+              .child(ui.button("edit", this.editing ? "Done" : "Edit", "link", true, (cx) => { this.editing = !this.editing; if (this.editing) this.prompt.focus(); cx.notify(); })))
+            .child(this.editing ? div().h(240).px(8).py(5).rounded(6).border_1().border_color(t.accent).bg(t.background).child(Textarea.new(this.prompt))
+              : div().id("prompt-preview").px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(fs.meta).text_color(t.muted)
+                .cursor_pointer().on_click((_e, cx) => { this.editing = true; this.prompt.focus(); cx.notify(); })
+                .child(div().max_h(96).overflow_hidden().child(preview))),
+        ]))
+        .when(Boolean(this.error), (e) => e.child(div().px(12).py(8).rounded(8).border_1().border_color(t.ansi1 + "55").bg(t.ansi1 + "14").text_size(fs.meta).text_color(t.ansi1).child(this.error))))
       .child(ui.footer([
-        div().flex_1().child(ui.hint("Esc cancels")),
+        h_flex().id("stay").gap(6).items_center().cursor_pointer().on_click((_e, cx) => { this.stay = !this.stay; cx.notify(); })
+          .child(div().size(14).rounded(3).border_1().border_color(this.stay ? t.border : t.accent).when(!this.stay, (e) => e.bg(t.accent)).flex().items_center().justify_center()
+            .when(!this.stay, (e) => e.child(icon("check", t.background, 10))))
+          .child(div().text_size(fs.meta).text_color(t.muted).child(this.target === "space" ? "Switch to that space" : "Switch to new space")),
+        div().flex_1(),
+        ui.hint("Esc cancels"),
         ui.button("cancel", "Cancel", null, true, () => this.close()),
         ui.button("start", this.busy ? "Starting…" : verb, "primary", !this.busy && Boolean(this.agent) && !(this.target === "worktree" && this.loadingRepo)
-          && (this.target === "space" ? Boolean(this.chosenSpace()) : this.branchState !== "invalid" && this.branchState !== "busy"), (cx) => this.start(cx)),
+          && (this.target === "space" ? Boolean(this.chosenSpace()) : Boolean(this.picker?.choice(branch)) && this.branchState !== "invalid" && this.branchState !== "busy"), (cx) => this.start(cx)),
       ]));
   }
 }

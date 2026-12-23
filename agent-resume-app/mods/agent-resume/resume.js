@@ -10,6 +10,7 @@
 //   resume.tried   = the shell pid of the last resume attempt
 
 import { terminals, hc, shared, setShared } from "herdr";
+import { refreshPidWith } from "./scanner.js";
 
 // One entry for each agent. app: the program name that the agent reports (status.app).
 // resume: the command with a session id. last: the command without one (the last
@@ -175,12 +176,8 @@ export async function forget(address) {
 
 // An agent runs in this terminal now. If the shell is new (a resume, or an agent started
 // by hand after a reboot), write the new shell pid, so the next reboot is seen.
-export async function refreshPid(address) {
-  const info = await inspect(address);
-  if (!info || !info.status) return false;
-  if (String(info.pid) === info.labels?.["resume.pid"]) return true;
-  const r = await hc(["label", address, `resume.pid=${info.pid}`, "resume.tried="]);
-  return r.code === 0;
+export async function refreshPid(address, livePid = null, recordedPid = null) {
+  return refreshPidWith(inspect, hc, address, livePid, recordedPid);
 }
 
 // Records an agent that has no hook. With no id in the command of its terminal either, the

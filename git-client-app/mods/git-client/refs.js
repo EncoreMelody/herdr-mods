@@ -41,6 +41,48 @@ export function parseRefs(text) {
   return out;
 }
 
+// Tags as folders split on "/": "app/11.2" sits in the folder "app" (named "11.2" there). Folders keep the
+// order of their newest tag, the tags keep their order. Each folder counts all the tags under it.
+export function buildTagTree(tags = []) {
+  const root = { dirs: new Map(), tags: [] };
+  for (const tag of tags) {
+    const parts = String(tag?.name ?? "").split("/").filter(Boolean);
+    if (!parts.length) continue;
+    let node = root, path = "";
+    for (const part of parts.slice(0, -1)) {
+      path = path ? `${path}/${part}` : part;
+      let dir = node.dirs.get(part);
+      if (!dir) { dir = { name: part, path, dirs: new Map(), tags: [], count: 0 }; node.dirs.set(part, dir); }
+      dir.count++;
+      node = dir;
+    }
+    node.tags.push({ tag, leaf: parts[parts.length - 1] });
+  }
+  return root;
+}
+
+// What the Tags tree shows in at most `limit` rows: folders first, then tags, opening the folders in `open`
+// (every folder while `filtering`). items: { dir, depth, open } for a folder, { tag, leaf, depth } for a tag.
+// hidden: the tags past the limit, which no click can reach (a closed folder's tags are not hidden).
+export function tagTreePlan(tags, { open = new Set(), filtering = false, limit = Infinity } = {}) {
+  const items = [];
+  let hidden = 0;
+  const walk = (node, depth) => {
+    for (const dir of node.dirs.values()) {
+      if (items.length >= limit) { hidden += dir.count; continue; }
+      const isOpen = filtering || open.has(dir.path);
+      items.push({ dir, depth, open: isOpen });
+      if (isOpen) walk(dir, depth + 1);
+    }
+    for (const x of node.tags) {
+      if (items.length >= limit) { hidden++; continue; }
+      items.push({ ...x, depth });
+    }
+  };
+  walk(buildTagTree(tags), 0);
+  return { items, hidden };
+}
+
 // The branches that already hold a commit: `git for-each-ref --contains <hash>` over the local and the
 // remote branches. A branch whose tip is in another branch is merged there: deleting it loses no commit.
 export const containArgs = (hash) => ["for-each-ref", "--format=%(refname)", "--contains", hash, "refs/heads", "refs/remotes"];
@@ -57,10 +99,18 @@ export function defaultBranchTarget(local = [], remote = []) {
   return null;
 }
 
+// Long-lived branches (the same names that git-dash protects, and the usual environment branches).
+// They are often "in" another branch, but that does not make them finished: no "merged" badge for them.
+const FIXED_BRANCHES = new Set([
+  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "prod", "release",
+  "stable", "qa", "homolog",
+]);
+export const isFixedBranch = (name) => FIXED_BRANCHES.has(String(name ?? "").toLowerCase());
+
 export function computeMergedMap(localBranches = [], currentBranch = null, mergedTargets = []) {
   const out = new Map();
   for (const b of localBranches) {
-    if (b.current) continue;
+    if (b.current || isFixedBranch(b.name)) continue;
     const holders = [];
     for (const { target, merged } of mergedTargets) {
       if (!target || !merged?.has(b.name)) continue;

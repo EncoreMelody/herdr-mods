@@ -9,7 +9,7 @@
       "key": "herdr-mods.lang",
       "default": null,
       "label": "Language",
-      "hint": "The language of the Kanban, Dock and Git Dash bars. Each layout decides: the lang prop of its blocks.",
+      "hint": "The language of the Kanban, Dock and Cleanup Dash bars. Each layout decides: the lang prop of its blocks.",
       "options": [
         {
           "value": null,

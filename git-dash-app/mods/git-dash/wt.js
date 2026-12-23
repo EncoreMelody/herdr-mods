@@ -1,13 +1,12 @@
 // The Worktrees tab of Git Dash: every linked worktree of the repositories of
 // Git Dash and Repo Launcher, with its state and its actions.
 import { exec, shared } from "herdr";
-import { findBase, listWorktrees, samePath, mapLimit } from "./git.js";
+import { findBase, listWorktrees, samePath, mapLimit, isProtected } from "./git.js";
 import { worktrees } from "./core.js";
 
 const git = (cwd, args) =>
   exec("git", ["--no-optional-locks", "-c", "core.quotepath=false", ...args], { cwd });
 const HEADS = "refs/heads/";
-const WORKERS = 12;
 const DAY = 24 * 60 * 60;
 export const OLD_DAYS = 14; // a worktree without a commit for this many days is "old"
 
@@ -36,9 +35,9 @@ export const launcherHasRepos = () => candidates().length > 0;
  * is the output of listWorktrees() (the main checkout first). Only a main
  * checkout with 1 or more linked worktrees is returned.
  */
-export async function findMains(paths, onProgress = () => {}) {
+export async function findMains(paths, workers, onProgress = () => {}) {
   const mains = new Map();
-  await mapLimit(paths, WORKERS, async (p) => {
+  await mapLimit(paths, workers, async (p) => {
     const list = await listWorktrees(p).catch(() => []);
     onProgress();
     if (list.length < 2) return;
@@ -102,8 +101,12 @@ async function readWorktree(g, w) {
         row.baseBehind = behind; row.baseAhead = ahead;
       }
       // Merged: no commit outside the base, and the branch did some work (a new branch has no commit of its own either).
-      if (branch && row.baseAhead === 0 && branch !== g.base.local) row.merged = await hasHistory(g.main, branch, row.upstream);
-      if (row.merged && row.upstream && row.hasAb) {
+      // A protected branch is never "merged". An upstream that is the base or a protected branch
+      // (git switch -c x origin/main) is not a copy of this branch: no sign of work, and never delete it.
+      const upBranch = row.upstream.slice(row.upstream.indexOf("/") + 1);
+      const ownUpstream = upBranch && upBranch !== g.base.local && !isProtected(upBranch) ? row.upstream : "";
+      if (branch && row.baseAhead === 0 && branch !== g.base.local && !isProtected(branch)) row.merged = await hasHistory(g.main, branch, ownUpstream);
+      if (row.merged && ownUpstream && row.hasAb) {
         const up = await git(w.path, ["merge-base", "--is-ancestor", "@{upstream}", g.base.ref]);
         row.remoteMerged = up.code === 0;
         const sha = await git(w.path, ["rev-parse", "@{upstream}"]);
@@ -169,7 +172,7 @@ export function rowActions(g, w) {
   const out = [];
   if (w.prunable) {
     out.push({ id: "prune", tone: "danger", steps: [removeStep(w)] });
-    if (w.branch) out.push({ id: "pruneDelete", tone: "danger", warn: "warnPrune", steps: [removeStep(w), gitStep(w.main, "branch", "-D", w.branch)] });
+    if (w.branch && !isProtected(w.branch)) out.push({ id: "pruneDelete",tone: "danger", warn: "warnPrune", steps: [removeStep(w), gitStep(w.main, "branch", "-D", w.branch)] });
     return out;
   }
   if (w.error) return [{ id: "remove", tone: "danger", steps: [removeStep(w)] }];
@@ -179,8 +182,8 @@ export function rowActions(g, w) {
   else if (dirty(w)) out.push({ id: "forceRemove", tone: "danger", warn: "warnForce", steps: [removeStep(w, true)] });
   else out.push({ id: "remove", tone: "danger", warn: "warnSpace", steps: [removeStep(w)] });
 
-  // Remove and delete the branch.
-  if (w.branch && !w.locked && !dirty(w)) {
+  // Remove and delete the branch. Never for a protected branch.
+  if (w.branch && !isProtected(w.branch) && !w.locked && !dirty(w)) {
     if (w.merged && g.base) {
       const steps = [gitStep(w.main, "merge-base", "--is-ancestor", `${HEADS}${w.branch}`, g.target), removeStep(w)];
       if (w.remoteMerged) {

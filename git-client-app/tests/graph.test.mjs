@@ -90,7 +90,10 @@ assert.equal(G.parseBranch("## HEAD (no branch)\0").detached, true);
 assert.deepEqual([G.parseBranch("## No commits yet on main\0").unborn, G.parseBranch("## No commits yet on main\0").branch], [true, "main"]);
 // The search field.
 assert.equal(G.parseFilter("  "), null);
-assert.deepEqual(G.parseFilter('fix login author:ana path:"src/a b.js"'), { text: "fix login", author: "ana", path: "src/a b.js", hash: null });
+assert.deepEqual(G.parseFilter('fix login author:ana path:"src/a b.js"'), { text: "fix login", author: "ana", path: "src/a b.js", code: "", hash: null });
+const codeFilter = G.parseFilter('code:"return value"');
+assert.deepEqual(codeFilter, { text: "", author: "", path: "", code: "return value", hash: null });
+assert.ok(G.logArgs({ all: false, remotes: false, limit: 5, filter: codeFilter }).includes("-Sreturn value"));
 assert.equal(G.parseFilter("1a2b3c").hash, "1a2b3c");
 assert.deepEqual(G.logArgs({ all: false, remotes: false, limit: 5, filter: G.parseFilter("--output=x path:-p") }).slice(-3), ["--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s", "--", ":(top,literal)-p"], "a path stays a path");
 assert.ok(G.logArgs({ all: false, remotes: false, limit: 5, filter: G.parseFilter("--output=x") }).includes("--grep=--output=x"), "text stays the value of --grep");
@@ -99,7 +102,7 @@ assert.throws(() => G.commitArgs("--all"), /hash/);
 // status still names paths from the root and the log is the whole history.
 {
   const sub = join(repo, "deep", "er");
-  execFileSync("mkdir", ["-p", sub]);
+  mkdirSync(sub, { recursive: true });
   writeFileSync(join(sub, "new.txt"), "x");
   const fromRoot = git(repo, [...G.READ, ...G.STATUS]).stdout, fromSub = git(sub, [...G.READ, ...G.STATUS]).stdout;
   assert.equal(fromSub, fromRoot);
@@ -131,9 +134,9 @@ console.log("uncommitted ok");
 // ---- menus
 const ctx = ctxOf();
 const labelsIn = (items) => items.filter((i) => !i.separator).map((i) => i.label);
-assert.deepEqual(labelsIn(G.menuFor({ kind: "branch", name: "main", commit: tip }, ctx)), ["Create branch from here…", "Rename branch…", "Push branch…", "Force push (with lease)…", "Set upstream…", "Copy branch name"], "no checkout/delete/merge of the current branch");
+assert.deepEqual(labelsIn(G.menuFor({ kind: "branch", name: "main", commit: tip }, ctx)), ["Filter graph to this branch", "Create branch from here…", "Rename branch…", "Push branch…", "Force push (with lease)…", "Set upstream…", "Copy branch name"], "no checkout/delete/merge of the current branch");
 assert.deepEqual(labelsIn(G.menuFor({ kind: "branch", name: "fix", commit: tip }, ctx)),
-  ["Checkout branch", "Create branch from here…", "Rename branch…", "Delete branch…", "Merge into main…", "Rebase main on this branch…", "Push branch…", "Force push (with lease)…", "Set upstream…", "Copy branch name"]);
+  ["Checkout branch", "Filter graph to this branch", "Create branch from here…", "Rename branch…", "Delete branch…", "Merge into main…", "Rebase main on this branch…", "Push branch…", "Force push (with lease)…", "Set upstream…", "Copy branch name"]);
 assert.deepEqual(labelsIn(G.menuFor({ kind: "remote", name: "origin/fix", commit: tip }, ctx))[0], "Checkout fix", "a local branch with the name is checked out instead");
 const headMenu = labelsIn(G.menuFor({ kind: "commit", commit: tip }, ctx));
 assert.ok(!headMenu.includes("Checkout…") && !headMenu.includes("Cherry pick…") && headMenu.includes("Revert…"), "HEAD's own menu");
@@ -339,4 +342,6 @@ await import("./action-context.test.mjs");
 await import("./changes.test.mjs");
 await import("./branches.test.mjs");
 await import("./phase3.test.mjs");
+await import("./graph-v2.test.mjs");
+await import("./file-filter.test.mjs");
 console.log("all tests passed");

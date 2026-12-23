@@ -67,6 +67,16 @@ export function isInside(path, folder) {
   return p === f || p.startsWith(f + "/");
 }
 
+/** Expands `~` or `~/...` against the machine's home folder (`info` from machineInfo(), or local home). */
+export function expandHome(path, info = null) {
+  const p = normalize(path);
+  const h = normalize(info ? info.home : home());
+  if (!h) return p;
+  if (p === "~") return h;
+  if (p.startsWith("~/")) return h + p.slice(1);
+  return p;
+}
+
 /**
  * A path for people: native slashes, and `~` for the home folder.
  * `info`: the machine of the path (from machineInfo()); null is this computer.

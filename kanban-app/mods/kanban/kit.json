@@ -1,6 +1,6 @@
 {
   "app": "kanban-app",
-  "description": "A board of your agents in columns by status (needs you, working, waiting, done, idle), with the bar and the panels of the kanban layout, including the Soft Surface dock for pinned panels, categorized Apps launcher and tabbed Git panel. The gear menu manages Density and pinned bar buttons.",
+  "description": "A board of your agents in columns by status (needs you, working, waiting, done, idle), with timed agent reminders synced with agent-cards, temporary per-agent hide and restore synced with agent-cards, the bar and the panels of the kanban layout, including the Soft Surface dock for pinned panels, categorized Apps launcher and tabbed Git panel. The gear menu manages Density and pinned bar buttons.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/kanban-app",
   "settings": [
     {
@@ -103,7 +103,7 @@
       "key": "kanban.panelOpen",
       "default": "auto",
       "label": "Where panels open",
-      "hint": "Auto opens a panel at the side when the window is wide, else in a dialog. Shared by the Kanban bar and the Dock bar.",
+      "hint": "Auto opens a panel at the side when the window is wide, else in a dialog. PowerDock opens it in the companion window (Windows only; without PowerDock, it works as Auto). Shared by the Kanban bar and the Dock bar.",
       "options": [
         {
           "value": "auto",
@@ -116,6 +116,10 @@
         {
           "value": "dialog",
           "label": "Dialog"
+        },
+        {
+          "value": "powerdock",
+          "label": "PowerDock"
         }
       ]
     }

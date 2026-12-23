@@ -71,7 +71,7 @@ The **Agents** list of the sidebar is the [Agent Cards](../agent-cards-app) mod 
 ```json
 {
   "panels": [
-    { "id": "repos", "label": "Dashboard", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
+    { "id": "repos", "label": "Cleanup Dash", "icon": "mods/tabs-dock/repos.svg", "mod": "git-dash", "group": "git" },
     { "id": "insights", "label": "Insights", "icon": "mods/insights/insights.svg", "mod": "insights", "opens": "tab", "name": "Insights" }
   ]
 }
@@ -90,13 +90,13 @@ The **Agents** list of the sidebar is the [Agent Cards](../agent-cards-app) mod 
 | `group` | Optional. The entries with the same group share one button. `"git"` places the `repos` and `prs` panel entries in the **Git** panel. A group of 1 command entry is a plain button. |
 | `section` | Optional. In the menu of a group, a line comes before the first entry of another section ([Quick Actions](../quick-actions-app) puts its pinned actions in the section `pinned`, after **Actions**). |
 
-**Git.** The Git button opens a panel with **Repository**, **Dashboard**, and **Pull requests** in the dock or in a dialog. Dashboard and Pull requests use the `repos` and `prs` entries with `"group": "git"`. Dashboard loads when you select it. Other groups still use a menu.
+**Git.** The Git button opens a panel with **Repository**, **Cleanup Dash**, and **Pull requests** in the dock or in a dialog. Cleanup Dash and Pull requests use the `repos` and `prs` entries with `"group": "git"`. Cleanup Dash loads when you select it. Other groups still use a menu.
 
 The bar has its own icons for the panels, from [Lucide](https://lucide.dev) (ISC license): `mods/tabs-dock/files.svg`, `changes.svg`, `git.svg`, `graph.svg`, `repos.svg` and `ci.svg`. Use them in `panels.json` for a set of icons that match.
 
 The bar organizes controls into three distinct categories so stateful panels and one-off tools never mix:
 
-- **Panels dock** (Soft Surface container on the right): holds the **mode switch** (`Auto` → `Side` → `Modal`, showing the active mode icon and label) followed by your **pinned panels** (by default **Files** and **Git**). Every button in this dock obeys the Side/Modal toggle. When an unpinned panel (such as **Issues** or **CI**) is opened from **Apps**, a dashed **dynamic chip** appears inside the dock while it is open (left-click closes it; right-click pins or unpins any panel).
+- **Panels dock** (Soft Surface container on the right): holds the **mode switch** (`Auto` → `Side` → `Modal` → `PowerDock`, showing the active mode icon and label) followed by your **pinned panels** (by default **Files** and **Git**). Every button in this dock obeys the Side/Modal toggle. When an unpinned panel (such as **Issues** or **CI**) is opened from **Apps**, a dashed **dynamic chip** appears inside the dock while it is open (left-click closes it; right-click pins or unpins any panel).
 - **Apps** (`Apps ▾`): a categorized launcher popover for everything not pinned to the bar (showing configured `keys.json` shortcuts as `<kbd>` badges on matching rows, and in tooltips of pinned bar panels):
   - **Panels (Side / Modal):** unpinned side panels, with a `Panel` / `Open` tag and a pin button on each row to pin it to the bar.
   - **Views:** `opens: "tab"` entries (such as **Visual Review** and **Insights**) with a `Tab` tag; clicking always opens or focuses their tab.
@@ -110,7 +110,7 @@ A mod can hide a command button for a while: `shared("dock.hiddenEntries")` is `
 
 Language: English, or Portuguese with `"lang": "pt"` in the `props` of the bar block. With the `mods-hub` mod, its **Language** setting (`shared("herdr-mods.lang")`) wins over the prop.
 
-The **panel-open** mode switch (the first button inside the Panels dock) cycles **Auto → Side → Modal**. **Modal** opens the panel in the middle of the window, 82% wide and 85% high. **Auto** (the default) opens a modal when the window is narrower than 1600 px (the px of the app: with a Windows scale of 125%, a 1920 px monitor has 1536 px), else the side panel. This applies strictly to side panels (**Files**, **Git**, and `opens: "panel"` entries); tab views always open in their tab and command tools always run their own action or modal. The side panel has a title row with the name of the shown panel and a button that opens that panel in a dialog. The dialog has a title row with a button that moves the panel to the side panel and a close button; Esc and a click beside it close it too. The Kanban bar has the same mode switch and uses the same value (`shared("kanban.panelOpen")`). A dialog stays open when you switch layout.
+The **panel-open** mode switch (the first button inside the Panels dock) cycles **Auto → Side → Modal → PowerDock**. **PowerDock** (Windows, with [PowerDock](../power-dock-app) installed and on) opens panels and views in the companion window. **Modal** opens the panel in the middle of the window, 82% wide and 85% high. **Auto** (the default) opens a modal when the window is narrower than 1600 px (the px of the app: with a Windows scale of 125%, a 1920 px monitor has 1536 px), else the side panel. This applies strictly to side panels (**Files**, **Git**, and `opens: "panel"` entries); tab views always open in their tab and command tools always run their own action or modal. The side panel has a title row with the name of the shown panel and a button that opens that panel in a dialog. The dialog has a title row with a button that moves the panel to the side panel and a close button; Esc and a click beside it close it too. The Kanban bar has the same mode switch and uses the same value (`shared("kanban.panelOpen")`). A dialog stays open when you switch layout. The title rows of the side panel and of the dialog also have a **Move to PowerDock** button.
 
 - A save of the file shows in the bar at once. Remove an entry and its button and panel go.
 - A broken file keeps the last good list and shows an error toast. A bad entry is skipped.

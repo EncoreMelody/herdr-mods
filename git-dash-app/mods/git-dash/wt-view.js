@@ -1,9 +1,10 @@
-// The Worktrees tab of Git Dash: its state, its data runs and its views.
+// The Worktrees tab of Cleanup Dash: its state, its data runs and its views.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { run, panes, spaces, shared, setShared } from "herdr";
 import { candidates, findMains, readGroup, rereadGroup, rowActions, runActionSteps, showStep, dirty, isOld } from "./wt.js";
-import { samePath, findRepos } from "./git.js";
+import { progressUpdates } from "./refresh.js";
+import { samePath, mapLimit } from "./git.js";
 import { icon, mono, pill, searchBox, busy, filterChip, smallButton, tint } from "./ui.js";
 
 // The last result, for every copy: a dialog of the Dock is a new copy each time, and shows it at once.
@@ -14,7 +15,7 @@ export const WT_STR = {
     tabRepos: "Repositories", tabWorktrees: "Worktrees",
     wtScanning: "Looking for worktrees… {done}/{total}", wtReading: "Reading worktrees…",
     wtSummary: "{n} worktrees in {r} repositories", wtNone: "No worktree found.",
-    wtNoneHint: "Git Dash looks in the repositories of its folders and of Repo Launcher.",
+    wtNoneHint: "Cleanup Dash looks in the repositories of its folders and of Repo Launcher.",
     wtNoFolders: "No repository folders.", wtNoFoldersHint: "Add folders here (folder button) or in Repo Launcher.",
     wtFilterPh: "Filter worktrees…",
     wf_all: "All", wf_merged: "Merged", wf_changes: "Changes", wf_old: "Old", wf_missing: "Missing",
@@ -42,7 +43,7 @@ export const WT_STR = {
     tabRepos: "Repositórios", tabWorktrees: "Worktrees",
     wtScanning: "Procurando worktrees… {done}/{total}", wtReading: "Lendo worktrees…",
     wtSummary: "{n} worktrees em {r} repositórios", wtNone: "Nenhum worktree encontrado.",
-    wtNoneHint: "O Git Dash procura nos repositórios das pastas dele e do Repo Launcher.",
+    wtNoneHint: "O Cleanup Dash procura nos repositórios das pastas dele e do Repo Launcher.",
     wtNoFolders: "Nenhuma pasta de repositórios.", wtNoFoldersHint: "Adicione pastas aqui (botão de pasta) ou no Repo Launcher.",
     wtFilterPh: "Filtrar worktrees…",
     wf_all: "Todos", wf_merged: "Mergeados", wf_changes: "Com mudanças", wf_old: "Antigos", wf_missing: "Sem pasta",
@@ -103,21 +104,21 @@ export class WtTab {
     setShared(KEY_CACHE, { updated: this.updated, groups: [...this.groups.values()] });
   }
 
-  /** The folders to look in, without a search: Repo Launcher's repositories and the cards of Git Dash. */
+  /** The folders to look in, without a search: Repo Launcher's repositories and the cards of Cleanup Dash. */
   paths() {
     return candidates([...this.host.repos.values()].map((r) => r.worktree?.main ?? r.path));
   }
 
   /**
-   * The folders to look in: Repo Launcher's repositories and the repositories in the folders of Git Dash.
+   * The folders to look in: Repo Launcher's repositories and the repositories in the folders of Cleanup Dash.
    * Only the folder search (findRepos) runs, not the analysis of the Repositories tab.
    */
-  async search() {
-    const found = await Promise.all(this.host.roots.map((root) => findRepos(root, this.host.depth).catch(() => [])));
-    return candidates([...this.paths(), ...found.flat().map((e) => e.path)]);
+  async search(maxAge) {
+    const found = await this.host.discovery.scan(this.host.roots, this.host.depth, maxAge);
+    return candidates([...this.paths(), ...found.flatMap((r) => r.list ?? []).map((e) => e.path)]);
   }
 
-  refresh(cx) {
+  refresh(cx, maxAge = 0) {
     if (this.loading) return;
     const gen = ++this.gen;
     this.due = false;
@@ -126,17 +127,22 @@ export class WtTab {
     this.progress = { done: 0, total: 0 };
     cx.spawn(async (cx) => {
       try {
-        const paths = await this.search();
+        const paths = await this.search(maxAge);
         if (gen !== this.gen) return;
         this.progress = { done: 0, total: paths.length };
         cx.notify();
-        const mains = await findMains(paths, () => { if (gen === this.gen) { this.progress.done += 1; cx.notify(); } });
+        const progress = progressUpdates(cx);
+        const workers = this.host.workers;
+        const mains = await findMains(paths, workers, () => {
+          if (gen === this.gen) { this.progress.done += 1; progress(); }
+        });
         if (gen !== this.gen) return;
         const next = new Map();
-        await Promise.all(mains.map(async (m) => {
+        await mapLimit(mains, workers, async (m) => {
+          if (gen !== this.gen) return;
           const g = await readGroup(m);
-          if (gen === this.gen) { next.set(samePath(g.main), g); this.groups.set(samePath(g.main), g); cx.notify(); }
-        }));
+          if (gen === this.gen) { next.set(samePath(g.main), g); this.groups.set(samePath(g.main), g); progress(); }
+        });
         if (gen !== this.gen) return;
         this.groups = next;
         this.updated = Date.now();
@@ -270,7 +276,7 @@ export class WtTab {
       .on_click((_e, cx) => cx.stop_propagation())
       .child(main)
       .when(Boolean(res), (e) => e.child(v_flex().gap(2).p(8).rounded(8).bg(tint(res.ok ? t.ansi2 : t.ansi1, "14"))
-        .child(div().text_size(11).font_semibold().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
+        .child(div().text_size(11).font_medium().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
         .children(tail.map((line) => div().w_full().truncate().font_family(mono()).text_size(10).text_color(t.muted).child(line)))
         .when(!res.ok && Boolean(res.failed?.argv), (x) => x.child(h_flex().pt(4).child(
           smallButton(t, key("wt-retry"), this.s("retry"), (cx) => this.host.openTerminal({ path: res.failed.cwd }, "tab", cx, res.failed.argv),
@@ -286,7 +292,7 @@ export class WtTab {
       .child(h_flex().gap(8).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(color))
         .child(svg(icon("branch")).size(12).flex_none().text_color(t.ansi4))
-        .child(div().flex_shrink_1().min_w(0).truncate().font_family(mono()).text_size(12).font_semibold()
+        .child(div().flex_shrink_1().min_w(0).truncate().font_family(mono()).text_size(12).font_medium()
           .child(w.branch || this.s("detached")))
         .child(div().flex_1())
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸")))
@@ -299,7 +305,7 @@ export class WtTab {
   groupHeader(g, t, n) {
     return h_flex().h(30).flex_none().px(14).gap(8).items_center().bg(t.raised).border_b(1).border_color(t.border)
       .child(svg(icon("repos")).size(13).flex_none().text_color(t.accent))
-      .child(div().flex_shrink_1().min_w(0).truncate().text_size(12).font_semibold().child(g.name))
+      .child(div().flex_shrink_1().min_w(0).truncate().text_size(12).font_medium().child(g.name))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(g.mainBranch ? `${g.mainBranch} · ${g.main}` : g.main))
       .child(pill(t, { label: String(n) }));
   }

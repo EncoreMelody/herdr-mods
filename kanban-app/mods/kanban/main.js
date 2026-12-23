@@ -12,10 +12,17 @@
 // The parts share their state through shared(): hidden columns, search text, scope.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, spaces, panes, focused, layout, layouts, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
-  setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys } from "herdr";
+import { agents, spaces, panes, focused, layout, layouts, machines, window, theme, props, shared, setShared, run, openOverlay, closeOverlay,
+  setAgentOrder, appHome, home, terminals, readTextFile, watchFolder, notify, nextCommand, hc, knownAgents, exec, keys, checking } from "herdr";
 import * as fs from "fs/promises";
-import { icon, tint, mono, iconButton, columnChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
+import * as api from "herdr";
+import { atEvent, buildPlacementMenu, canMove, dispatchPowerDockAction, focusOrTogglePanel, movedContent, openInPowerDock, powerDockReady, panelKey, panelStatusLabel, renderPinMenu, shownPanel } from "./bar-bridge.js";
+import { createPrimaryController } from "./primary-controller.js";
+import { icon, tint, mono, iconButton, columnChip, hiddenAgentsChip, segmented, searchBox, pill, button, panelButton, panelGlyph, buttonGroup, softDock, dockButton, dynamicChip, modeButton, appsButton, divider, stop, machineChip, remoteColor } from "./ui.js";
+import {
+  reminderOf, hasActiveReminders, completeReminder, openReminderDialog,
+  formatRemaining, formatOverdue, fallbackTickReminders,
+} from "./reminders.js";
 
 /** The machine of an agent on another computer: its address is "<machine>/<terminal>". */
 const machineOf = (a) => (String(a?.address ?? "").includes("/") ? a.address.split("/")[0] : null);
@@ -23,6 +30,8 @@ import { WaitingTracker } from "./waiting.js";
 
 const KEY_LANG = "herdr-mods.lang"; // the language of the whole kit, set in the mods-hub; absent: props.lang
 const KEY_HIDDEN = "kanban.hidden"; // ids of the hidden columns
+const KEY_HIDDEN_AGENTS = "herdr-mods.hiddenAgents"; // addresses of agents hidden manually across agent-cards and kanban
+const KEY_SHOW_HIDDEN_AGENTS = "kanban.showHiddenAgents"; // whether the Hidden agents column is open on the board
 const KEY_WAITING = "kanban.waiting"; // "on" | "off"; absent: props.waiting (on unless it is false)
 const KEY_DISMISSED = "kanban.waiting.dismissed"; // { "<terminal>": turn }: cards the person sent back to Done/Idle, for that turn
 const KEY_QUERY = "kanban.query"; // the search text
@@ -31,11 +40,11 @@ const KEY_WIDTH = "kanban.width"; // widest a column may be, in px; absent: colu
 const KEY_ORDER = "kanban.order"; // ids of the columns, left to right; absent: the order of COLUMNS
 const KEY_DENSITY = "kanban.density"; // "auto" | "compact" | "normal"; absent: auto
 const KEY_CARDS = "kanban.cards"; // "auto" | "summary" | "full"; absent: auto (summary while the board is compact)
-const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog"; absent: auto. Shared with the Dock bar (tabs-dock)
+const KEY_PANEL_OPEN = "kanban.panelOpen"; // "auto" | "side" | "dialog" | "powerdock"; absent: auto. Shared with the Dock bar (tabs-dock)
 const KEY_PANEL_DIALOG = "kanban.panelDialog"; // { id, panel }: the panel dialog that is open now; null: none
 // Where the panel buttons open their panel. The button in the bar goes auto -> side -> dialog -> auto.
 // Auto opens a dialog when the bar is narrower than PANEL_NARROW px (a small monitor), else the side panel.
-const PANEL_OPENS = ["auto", "side", "dialog"];
+const PANEL_OPENS = ["auto", "side", "dialog", "powerdock"];
 const PANEL_NARROW = 1600;
 const DIALOG_TITLE = 36; // px: the title row of a panel dialog
 const PANEL_HEAD = 28; // px: the title row of the side panel (the block "panel-head")
@@ -47,6 +56,7 @@ const liveDialogs = () => (globalThis.__kanbanPanelDialogs ??= new Set());
 // as in mods/tabs-dock. The bar shows no button of an entry whose mod is off, hides the blocks of an off mod in its
 // layout, and shows Herdr's own mod in a block of an off replacement mod (ORIGINALS). It undoes only what it did.
 const KEY_OFF = "herdr-mods.disabled";
+const KEY_TOKENHOUND_STATUS = "tokenhound.showStatus"; // false: hide the tokenhound status bar block
 const ORIGINALS = { "space-deck": "spaces", "files-md": "files", "git-client": "changes" };
 const offMods = () => { const v = shared(KEY_OFF); return new Set(Array.isArray(v) ? v.filter((n) => typeof n === "string") : []); };
 // The mod of a panels.json entry: its `mod`, the mod of a "<mod>.<command>" or of a mod.open command.
@@ -277,8 +287,8 @@ const STR = {
     cards_auto: "Auto", cards_summary: "Summary", cards_full: "Full",
     cardsAuto: "Auto (summary in compact density)",
     cardsTip: "Cards: {mode}. Click to switch to {next}.",
-    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog",
-    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Side panel", opens_dialog: "Dialog", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Side", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal now)", opensNowSide: "{mode} (side panel now)",
     opensTip: "Panels open in: {mode}. Click to switch to {next}.",
     appsLabel: "Apps", appsTip: "Apps & tools",
@@ -287,9 +297,14 @@ const STR = {
     pinToBar: "Pin to bar", unpinFromBar: "Unpin from bar",
     pinnedSection: "Pinned in bar", unpinnedSection: "In Apps menu", noPinned: "No panels pinned",
     dynamicTip: "{name} (open — click to close, right-click to pin)",
-    toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", closeDialog: "Close",
+    toSide: "Open in the side panel", toTab: "Open in a tab", toDialog: "Open in a dialog", toDock: "Move to PowerDock", closeDialog: "Close",
     rename: "Rename the tab", duplicate: "Duplicate this agent", cloneHere: "Duplicate in this space", cloneWorktree: "Duplicate in a new worktree…",
     cloneTitle: "Duplicate {name}", cloneFail: "Kanban: duplicate", noCommand: "The command of this agent is not known.",
+    hiddenAgents: "Hidden", hideAgent: "Hide agent", restoreAgent: "Restore agent", restoreAll: "Restore all",
+    showHiddenAgents: "Show hidden agents ({n})", hideHiddenAgents: "Hide the Hidden column",
+    allAgentsHidden: "All agents are hidden", allAgentsHiddenHint: "Open the Hidden column to view or restore them.", openHiddenCol: "Show hidden",
+    remind: "Set reminder", editRemind: "Edit reminder", snooze: "Snooze", reminderDue: "Reminder",
+    markDone: "Mark reminder done", doneShort: "Done", remindIn: "in {t}", dueAgo: "{t}",
   },
   pt: {
     title: "Agentes", search: "Buscar agentes…",
@@ -327,8 +342,8 @@ const STR = {
     cards_auto: "Auto", cards_summary: "Resumido", cards_full: "Completo",
     cardsAuto: "Auto (resumido na densidade compacta)",
     cardsTip: "Cartões: {mode}. Clique para mudar para {next}.",
-    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal",
-    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal",
+    opens_auto: "Auto", opens_side: "Painel lateral", opens_dialog: "Modal", opens_powerdock: "PowerDock",
+    mode_auto: "Auto", mode_side: "Lateral", mode_dialog: "Modal", mode_powerdock: "PowerDock",
     opensNowDialog: "{mode} (modal agora)", opensNowSide: "{mode} (painel lateral agora)",
     opensTip: "Os painéis abrem em: {mode}. Clique para mudar para {next}.",
     appsLabel: "Apps", appsTip: "Apps e ferramentas",
@@ -337,9 +352,14 @@ const STR = {
     pinToBar: "Fixar na barra", unpinFromBar: "Desafixar da barra",
     pinnedSection: "Fixados na barra", unpinnedSection: "No menu Apps", noPinned: "Nenhum painel fixado",
     dynamicTip: "{name} (aberto — clique para fechar, clique direito para fixar)",
-    toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", closeDialog: "Fechar",
+    toSide: "Abrir no painel lateral", toTab: "Abrir numa aba", toDialog: "Abrir num diálogo", toDock: "Mover para o PowerDock", closeDialog: "Fechar",
     rename: "Renomear a tab", duplicate: "Duplicar este agente", cloneHere: "Duplicar neste espaço", cloneWorktree: "Duplicar num novo worktree…",
     cloneTitle: "Duplicar {name}", cloneFail: "Kanban: duplicar", noCommand: "O comando deste agente não é conhecido.",
+    hiddenAgents: "Ocultos", hideAgent: "Ocultar agente", restoreAgent: "Restaurar agente", restoreAll: "Restaurar todos",
+    showHiddenAgents: "Mostrar agentes ocultos ({n})", hideHiddenAgents: "Ocultar a coluna Ocultos",
+    allAgentsHidden: "Todos os agentes estão ocultos", allAgentsHiddenHint: "Abra a coluna Ocultos para vê-los ou restaurá-los.", openHiddenCol: "Mostrar ocultos",
+    remind: "Definir lembrete", editRemind: "Editar lembrete", snooze: "Adiar", reminderDue: "Lembrete",
+    markDone: "Concluir lembrete", doneShort: "Concluir", remindIn: "em {t}", dueAgo: "{t}",
   },
 };
 
@@ -413,6 +433,15 @@ export default class Kanban extends View {
     // Read props once and keep them: props() in a later callback can answer for another copy.
     this.props = (given && Object.keys(given).length ? given : props()) || {};
     this.part = ["bar", "panel-title", "git-tabs", "panel-head", "group-menu", "clone-menu", "gear-menu", "buttons-menu", "apps-menu", "pin-menu"].includes(this.props.part) ? this.props.part : "board";
+    if (this.part === "pin-menu") {
+      this.cursor = 0;
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+    }
+    if (this.part === "bar" && !api.checking()) {
+      this.pd = createPrimaryController({ api, name: "kanban", mods: () => window()?.platform === "windows" ? this.pdMods : null, mkdir: fs.mkdir,
+        entries: () => this.liveEntries() });
+    }
     if (this.part === "panel-head") {
       // The names and the icons of the panels, from dock/panels.json. A save of the file shows at once.
       this.info = new Map(PANELS.map((p) => [p.id, p]));
@@ -438,6 +467,7 @@ export default class Kanban extends View {
     this.tracker = new WaitingTracker({ hc, home, exec, dirs: this.props.claudeDirs, ttlMs: minutes > 0 ? minutes * 60000 : undefined });
     this.waitSig = null;
     this.waitBusy = false;
+    this.pruneSig = null;
     // The pencil of a card opens the tab-namer dialog, when that mod is installed.
     this.namer = false;
     const findNamer = (cx) => cx.spawn(async (cx) => {
@@ -478,10 +508,17 @@ export default class Kanban extends View {
       cx.spawn(async (cx) => {
         for (;;) {
           const cmd = String(await nextCommand());
+          if (this.pd?.handle(cmd, cx)) continue;
+          if (String(cmd).startsWith("pd-menu:")) {
+          const id = cmd.split(":")[1];
+          this.openPinMenu({ id }, barButtons().pinned.includes(id));
+          continue;
+        }
           if (cmd === "panel-open") this.stepPanelOpen();
           else if (cmd === "apps") this.openApps();
           else if (cmd === "gear") this.openGear();
           else if (cmd === "buttons") this.openButtons();
+          else if (cmd === "toggle-hidden") this.toggleHiddenCol();
           else if (cmd.startsWith("group-")) this.openGroup(cmd.slice(6));
           else if (cmd.startsWith("panel-")) this.togglePanel(cmd.slice(6));
           else if (cmd.startsWith("dialog-")) this.panelToDialog(cmd.slice(7));
@@ -490,6 +527,10 @@ export default class Kanban extends View {
       });
     } else {
       cx.timer.every(30000, (cx) => { if (window()?.visible !== false) cx.notify(); }); // keeps "3 min ago" fresh
+      if (!checking()) {
+        cx.timer.every(2000, () => fallbackTickReminders());
+        cx.timer.every(15000, (cx) => { if (window()?.visible !== false && hasActiveReminders()) cx.notify(); });
+      }
     }
     // The subagents run on their own: look again now and then at the agents known to wait, so a
     // limit of time or a lost session cannot keep a card here for good.
@@ -515,6 +556,60 @@ export default class Kanban extends View {
   hidden() {
     const list = shared(KEY_HIDDEN);
     return new Set(Array.isArray(list) ? list : []);
+  }
+
+  hiddenAgentList() {
+    const list = shared(KEY_HIDDEN_AGENTS);
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  }
+
+  hiddenAgents() { return new Set(this.hiddenAgentList()); }
+  showHiddenCol() { return Boolean(shared(KEY_SHOW_HIDDEN_AGENTS)); }
+  toggleHiddenCol() { setShared(KEY_SHOW_HIDDEN_AGENTS, !this.showHiddenCol()); }
+
+  hideAgent(address) {
+    const list = this.hiddenAgentList();
+    if (!list.includes(address)) setShared(KEY_HIDDEN_AGENTS, [...list, address]);
+    this.hoverCard = null;
+  }
+
+  restoreAgent(address) {
+    const next = this.hiddenAgentList().filter((a) => a !== address);
+    setShared(KEY_HIDDEN_AGENTS, next);
+    if (next.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    this.hoverCard = null;
+  }
+
+  restoreAgents(addresses) {
+    const target = new Set(addresses);
+    const next = this.hiddenAgentList().filter((a) => !target.has(a));
+    setShared(KEY_HIDDEN_AGENTS, next);
+    if (next.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    this.hoverCard = null;
+  }
+
+  // After a reboot Herdr restores the terminal at the same address before the agent reports in.
+  pruneHiddenAgents(cx, allAgents) {
+    if (spaces().length === 0) return;
+    const raw = this.hiddenAgentList();
+    if (raw.length === 0) { this.pruneSig = null; return; }
+    const live = new Set(allAgents.map((a) => a.address));
+    for (const p of panes()) if (p.terminal) live.add(p.terminal);
+    for (const t of terminals()) {
+      if (t.state === "live" || t.state === "lost") live.add(t.address);
+    }
+    const offlineSet = new Set((machines() ?? []).filter((m) => m.name && m.layout === "unavailable").map((m) => m.name));
+    const pruned = raw.filter((addr) => live.has(addr) || (addr.includes("/") && offlineSet.has(addr.split("/")[0])));
+    if (pruned.length === raw.length) { this.pruneSig = null; return; }
+    const sig = `${raw.join(",")}->${pruned.join(",")}`;
+    if (sig === this.pruneSig) return;
+    this.pruneSig = sig;
+    cx.timer.after(0, () => {
+      // Another view or a reminder may have changed visibility since render.
+      if (this.pruneSig !== sig || this.hiddenAgentList().join(",") !== raw.join(",")) return;
+      setShared(KEY_HIDDEN_AGENTS, pruned);
+      if (pruned.length === 0 && this.showHiddenCol()) setShared(KEY_SHOW_HIDDEN_AGENTS, false);
+    });
   }
 
   toggleColumn(id) {
@@ -576,11 +671,14 @@ export default class Kanban extends View {
   syncWaiting(cx, again = false) {
     if (!this.waitingOn()) { this.waitSig = null; return; }
     const turns = new Map(terminals().map((x) => [x.address, x.turn]));
-    const candidates = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"))
-      .map((a) => ({ address: a.address, turn: turns.get(a.address), cwd: panes().find((p) => p.pane === a.pane)?.cwd ?? null }));
-    const sig = candidates.map((c) => `${c.address}:${c.turn}`).join("|");
+    const eligible = agents().filter((a) => a.app === "claude-code" && (a.status === "done" || a.status === "idle"));
+    const sig = eligible.map((a) => `${a.address}:${turns.get(a.address)}`).join("|");
     if (sig === this.waitSig && !again) return;
     if (this.waitBusy) { this.waitSig = null; return; } // look again on the next render
+    const cwdByPane = new Map(eligible.length ? panes().map((p) => [p.pane, p.cwd]) : []);
+    const candidates = eligible.map((a) => ({
+      address: a.address, turn: turns.get(a.address), cwd: cwdByPane.get(a.pane) ?? null,
+    }));
     this.waitSig = sig;
     this.waitBusy = true;
     const recheck = again ? new Set(this.tracker.waits.keys()) : new Set();
@@ -659,16 +757,22 @@ export default class Kanban extends View {
     return typeof width === "number" && width < wide;
   }
 
-  /** Agents after the scope and the search text. */
-  visible() {
+  /** Agents matching the scope and search filter (before excluding hidden agents). */
+  filteredAgents(all, paneById, activeSpace) {
     const q = String(shared(KEY_QUERY) ?? "").trim().toLowerCase();
-    const space = spaces().find((p) => p.active)?.id;
-    const scoped = this.withWaiting(this.scope() === "space" ? agents().filter((a) => a.space === space) : agents());
+    const scoped = this.withWaiting(this.scope() === "space" ? all.filter((a) => a.space === activeSpace) : all);
     if (!q) return scoped;
+    paneById ??= new Map(panes().map((p) => [p.pane, p]));
     return scoped.filter((a) => {
-      const pane = panes().find((p) => p.pane === a.pane);
+      const pane = paneById.get(a.pane);
       return `${a.title} ${a.program?.name} ${a.space_name} ${a.tab_name} ${pane?.branch ?? ""}`.toLowerCase().includes(q);
     });
+  }
+
+  visibleHidden(filtered, hidden) {
+    return filtered
+      .filter((a) => hidden.has(a.address))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
   }
 
   /** The stack child that shows now ("board-view" or "tabs-view"). */
@@ -700,6 +804,7 @@ export default class Kanban extends View {
       if (text === null) this.entries = [];
       else {
         const mods = new Set(await fs.readdir(`${appHome()}/mods`));
+        this.pdMods = mods;
         const list = JSON.parse(text)?.panels;
         if (!Array.isArray(list)) throw new Error('expected {"panels": [...]}');
         const seen = new Set(), entries = [];
@@ -738,14 +843,14 @@ export default class Kanban extends View {
   syncGit(root, body, live) {
     const current = body?.children.find((node) => node.id === "changes");
     if (!current || (!isGitStack(current) && current.type !== "block")) return false;
-    const source = isGitStack(current) ? current.children[0].content : current.content;
+    const source = isGitStack(current) ? current.children.find(child => child.id === GIT_TABS.changes).content : current.content;
     if (!source?.mod) return false;
     const entries = ["repos", "prs"].map((id) => live.find((e) => e.id === id && isGitEntry(e))).filter(Boolean);
     const children = [
       { id: GIT_TABS.changes, type: "block", title: "Repository", content: source },
       ...entries.map((e) => ({
         id: GIT_TABS[e.id], type: "block", title: e.label,
-        content: { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
+        content: movedContent(api, e.id) ?? { mod: e.mod, ...(e.props ? { props: e.props } : {}) },
       })),
     ];
     const active = children.some((child) => child.id === current.active) ? current.active : GIT_TABS.changes;
@@ -794,10 +899,13 @@ export default class Kanban extends View {
 
   /** Makes the layout follow the mods that are on (the same as reconcile in mods/tabs-dock). A block of a mod
    *  that is off (shared KEY_OFF) is hidden; a block of an off replacement mod shows Herdr's own mod (ORIGINALS).
-   *  When the mod is on again, the bar shows the block again, or puts the mod back. A side panel that shows a
-   *  hidden block closes. One attempt for each layout and wanted change, as in inject(). */
-  reconcile(root) {
+   *  Also hides the tokenhound status bar block when `tokenhound.showStatus` is false. When the mod or block is on
+   *  again, the bar shows it again, or puts the mod back. A side panel that shows a hidden block closes.
+   *  One attempt for each layout and wanted change, as in inject(). */
+  reconcile(root, cx) {
     const name = shared("layout"), off = offMods();
+    const hideThStatus = shared(KEY_TOKENHOUND_STATUS) === false;
+    const isThStatus = (n) => n?.content?.mod === "tokenhound" && n?.content?.props?.part === "status";
     const tree = JSON.parse(JSON.stringify(root));
     let changed = false;
     const walk = (node) => {
@@ -805,12 +913,13 @@ export default class Kanban extends View {
       const mod = node?.content?.mod, key = `${name}|${node?.id}`;
       if (!node?.id || typeof mod !== "string") return;
       const mine = this.kitOff[key];
-      if (mine && !off.has(mine)) {
-        // The mod is on again: undo what this bar did (only when the block is still as the bar left it).
+      const thHidden = hideThStatus && isThStatus(node);
+      if (mine && !off.has(mine) && !thHidden) {
+        // The mod or block is on again: undo what this bar did (only when the block is still as the bar left it).
         if (ORIGINALS[mine] && mod === ORIGINALS[mine]) { node.content = { ...node.content, mod: mine }; changed = true; }
         else if (!ORIGINALS[mine] && mod === mine && node.hidden) { delete node.hidden; changed = true; }
         delete this.kitOff[key];
-      } else if (off.has(mod)) {
+      } else if (off.has(mod) || thHidden) {
         if (ORIGINALS[mod]) node.content = { ...node.content, mod: ORIGINALS[mod] };
         else if (!node.hidden) node.hidden = true;
         else return;
@@ -849,6 +958,9 @@ export default class Kanban extends View {
     if (live.length < this.entries.length && this.entries.some((e) => e.id === id) && !live.some((e) => e.id === id)) return;
     const gitTab = id === "git-changes" ? GIT_TABS.changes
       : live.some((e) => e.id === id && isGitEntry(e)) ? GIT_TABS[id] : null;
+    const moving = gitTab === GIT_TABS.changes ? "changes" : id;
+    if (this.pd && focusOrTogglePanel(api, moving)) return;
+    if (this.panelOpen() === "powerdock" && openInPowerDock(api, moving, this.pdOptions())) return;
     if (gitTab) id = "changes";
     const command = live.find((e) => e.id === id && e.opens === "command");
     if (command) return this.runEntry(command); // a command of a group menu
@@ -874,18 +986,34 @@ export default class Kanban extends View {
 
   panelOpen() {
     const v = shared(KEY_PANEL_OPEN);
-    return PANEL_OPENS.includes(v) ? v : "auto";
+    return this.panelOpens().includes(v) ? v : "auto";
+  }
+
+  // "PowerDock" is a choice only on Windows, with the power-dock mod installed and on. Else a saved "powerdock" is Auto.
+  panelOpens() {
+    const ready = this.pd && window()?.platform === "windows" && powerDockReady(this.pdMods, shared(KEY_OFF));
+    return ready ? PANEL_OPENS : PANEL_OPENS.filter((v) => v !== "powerdock");
+  }
+
+  pdOptions() {
+    return { root: layout(), disabled: shared(KEY_OFF), mods: this.pdMods, routing: shared("power-dock.routing"), entries: this.liveEntries() };
+  }
+
+  /** The state and the actions of a panel for the menus: the menus are other copies, with no list of entries. */
+  pdInfo(id) {
+    const panel = this.panelOpens().includes("powerdock") ? shared("power-dock.routing")?.panels?.[panelKey(id)] : null;
+    return { pdState: panel?.state && panel.state !== "local" ? panel.state : null, pdStatus: panelStatusLabel(panel), actions: this.placements(id) };
   }
 
   stepPanelOpen() {
-    const i = PANEL_OPENS.indexOf(this.panelOpen());
-    setShared(KEY_PANEL_OPEN, PANEL_OPENS[(i + 1) % PANEL_OPENS.length]);
+    const list = this.panelOpens();
+    setShared(KEY_PANEL_OPEN, list[(list.indexOf(this.panelOpen()) + 1) % list.length]);
   }
 
   /** True when a panel button opens a dialog now: always in Dialog, below PANEL_NARROW px of bar in Auto. */
   dialogNow() {
     const v = this.panelOpen();
-    return v === "dialog" || (v === "auto" && typeof this.barW === "number" && this.barW < PANEL_NARROW);
+    return v === "dialog" || (v !== "side" && typeof this.barW === "number" && this.barW < PANEL_NARROW);
   }
 
   /** Opens the panel `id` in a dialog: a title row (this mod, part "panel-title") over `content`, the same mod
@@ -895,10 +1023,11 @@ export default class Kanban extends View {
     if (!node) return;
     // The native stack header sends layout.select to the main layout. Compose the
     // dialog with its own tab bar and mount only the selected mod.
-    const git = isGitStack(node) ? { ...node, active: gitTab ?? node.active } : null;
+    const git = isGitStack(node) ? { ...node, active: gitTab ?? GIT_TABS.changes } : null;
     const rawContent = git ? (git.children.find((child) => child.id === git.active) ?? git.children[0]).content : node.content;
     const isGit = id === "changes" || rawContent?.mod === "git-client";
-    const content = rawContent?.mod === "git-client" ? { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } } : rawContent;
+    if (this.pd && (!git || git.active === GIT_TABS.changes) && focusOrTogglePanel(api, id)) return;
+    const content = { ...rawContent, props: { ...(rawContent.props ?? {}), modal: true } };
     const entry = [...PANELS, ...(this.entries ?? [])].find((e) => e.id === id);
     const title = { part: "panel-title", panel: id, label: entry?.label ?? id, icon: entry?.icon ?? "", lang: this.lang,
       ...(tab ? { tab: { mod: tab.mod, name: tab.name } } : {}), ...(git ? { git } : {}) };
@@ -914,29 +1043,42 @@ export default class Kanban extends View {
       ] },
     });
     liveDialogs().add(overlay);
-    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { mods: git.children.map((child) => child.content.mod) } : {}) });
+    setShared(KEY_PANEL_DIALOG, { id: overlay, panel: id, ...(git ? { active: git.active, mods: git.children.map((child) => child.content.mod) } : {}) });
   }
 
   /** Moves the panel `id` from the side panel to a dialog: hides the side panel and opens the dialog. */
   panelToDialog(id) {
     const root = layout(), panel = sidePanel(root), body = find(root, "panel-body");
-    const node = (body?.children ?? []).find((c) => c.id === id && !c.hidden);
-    if (!node || (!this.liveEntries().some((e) => e.id === id) && !PANELS.some((p) => p.id === id))) return;
+    const entry = this.liveEntries().find((e) => e.id === id), tab = entry?.opens === "tab" ? entry : null;
+    // A return from PowerDock also asks for a tab of the Git panel, or for a view (a tab entry).
+    const gitTab = entry && isGitEntry(entry) ? GIT_TABS[id] ?? null : null;
+    const node = tab ? { content: { mod: tab.mod, ...(tab.props ? { props: tab.props } : {}) } }
+      : (body?.children ?? []).find((c) => c.id === (gitTab ? "changes" : id) && !c.hidden);
+    if (!node || (!entry && !PANELS.some((p) => p.id === id))) return;
     const open = shared(KEY_PANEL_DIALOG);
     if (open?.id) { closeOverlay(open.id); setShared(KEY_PANEL_DIALOG, null); }
-    if (panel && !panel.hidden) run("layout.hide", { id: panel.id });
-    this.openDialog(id, node);
+    if (panel && !panel.hidden && body.active === node.id) run("layout.hide", { id: panel.id });
+    this.openDialog(node.id ?? id, node, tab, gitTab);
+  }
+
+  /** The button of a title row that moves the shown panel to PowerDock, or null when it cannot move there. */
+  toDockButton(t, id, child, size, glyph) {
+    const panelId = shownPanel(id, child);
+    return canMove(api, panelId) ? iconButton(t, "kb-to-dock", "power-dock",
+      () => dispatchPowerDockAction(api, { panelId, action: "move-tab" }), { tooltip: this.s("toDock"), size, glyph }) : null;
   }
 
   /** The title row of the side panel: the icon and the name of the shown panel, and a button that opens it in
    *  a dialog. The same as panelHead in mods/tabs-dock. */
   panelHead(t) {
-    const id = find(layout(), "panel-body")?.active, entry = this.info.get(id);
+    const body = find(layout(), "panel-body"), id = body?.active, entry = this.info.get(id);
+    const dock = this.toDockButton(t, id, body?.children?.find((c) => c.id === id)?.active, 22, 13);
     const path = String(entry?.icon || "");
     const glyph = !path ? div().size(13) : path.endsWith(".svg") ? svg(path).size(13).text_color(t.accent) : image(path).size(13);
     return h_flex().id("kb-panel-head").size_full().pl(12).pr(4).gap(7).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium().text_color(t.foreground).child(String(entry?.label ?? id ?? "")))
+      .when(Boolean(dock), (e) => e.child(dock))
       .when(Boolean(id), (e) => e.child(iconButton(t, "kb-head-dialog", "dialog", () => run(`kanban.dialog-${id}`), { tooltip: this.s("toDialog"), size: 22, glyph: 13 })));
   }
 
@@ -980,11 +1122,13 @@ export default class Kanban extends View {
     const move = p.tab
       ? iconButton(t, "kb-dlg-tab", "open", () => this.dialogToSide(), { tooltip: this.s("toTab"), size: 26, glyph: 14 })
       : iconButton(t, "kb-dlg-side", "panel", () => this.dialogToSide(), { tooltip: this.s("toSide"), size: 26, glyph: 14 });
+    const dock = this.toDockButton(t, p.panel, p.git?.active, 26, 14);
     return h_flex().id("kb-dlg-title").size_full().pl(14).pr(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.closeDialog(); } })
       .child(glyph.flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(String(p.label ?? "")))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(String(p.label ?? "")))
+      .when(Boolean(dock), (e) => e.child(dock))
       .child(move)
       .child(iconButton(t, "kb-dlg-close", "close", () => this.closeDialog(), { tooltip: this.s("closeDialog"), size: 26, glyph: 13 }));
   }
@@ -1025,15 +1169,15 @@ export default class Kanban extends View {
 
   /** Opens the menu of a group button at the pointer: one row per panel of the group, with its full name. The rows
    *  come from the last render (lit = open now). A popup is as tall as its content, so the height is set here. */
-  openGroup(group) {
+  openGroup(group, event) {
     if (group === "git" && !this.groups?.has(group)) return this.togglePanel("changes");
     if (group === "quick-actions") return this.openApps();
     const members = this.groups?.get(group);
     if (!members?.length) return;
     const info = this.groupInfo(group);
     openOverlay({
-      mod: "kanban", kind: "popup", width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
-      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
+      mod: "kanban", kind: "popup", at: atEvent(event), width: MENU_W, height: MENU_PAD * 2 + MENU_HEAD + members.length * MENU_ROW + members.filter((m, i) => i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "")).length * MENU_SEP,
+      props: { part: "group-menu", lang: this.lang, title: info.title ?? info.label, items: members.map((m, i) => ({ id: m.id, label: m.label, icon: m.icon, on: m.on, ...this.pdInfo(m.id), sep: i > 0 && (m.section ?? "") !== (members[i - 1].section ?? "") })) },
     });
   }
 
@@ -1045,14 +1189,16 @@ export default class Kanban extends View {
       .text_size(13).text_color(it.on ? t.accent : t.foreground)
       .when(it.on, (e) => e.bg(tint(t.accent, "1a")))
       .hover((s) => s.bg(it.on ? tint(t.accent, "33") : t.hover))
+      .on_mouse_down("right", this.placeMenu(it))
       .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
       .child(panelGlyph(it.icon, 15, it.on ? t.accent : t.muted))
       .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
+      .when(Boolean(it.pdStatus), (e) => e.child(this.pdTag(t, it)))
       .when(it.on, (e) => e.child(svg(icon("tick")).size(13).flex_none().text_color(t.accent)));
     // A row of another section (an entry's "section" in panels.json) starts after a line.
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("kb-gm-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(String(p.title ?? "")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(String(p.title ?? "")))
       .children(items.flatMap((it) => (it.sep ? [sepRow(), row(it)] : [row(it)])));
   }
 
@@ -1115,9 +1261,9 @@ export default class Kanban extends View {
     const inDialog = openDlg?.id && liveDialogs().has(openDlg.id) ? openDlg.panel : null;
     const isPanelOn = (id) => Boolean((panel && !panel.hidden && body?.active === id) || inDialog === id);
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(9).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).font_medium().text_color(t.dim).child(label);
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
-    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10).font_semibold()
+    const tag = (label, fg, bg) => div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10).font_medium()
       .bg(bg).text_color(fg).child(label);
     const monoFont = mono();
     const kbd = (text) => div().h(18).px(5).flex_none().flex().items_center().rounded(4).text_size(10).font_family(monoFont)
@@ -1129,16 +1275,23 @@ export default class Kanban extends View {
       const on = isPanelOn(it.id);
       const isPinned = pinnedSet.has(it.pinId);
       const key = shortcutFor(it, "kanban.panel-");
+      const extColor = it.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
       return h_flex().id(`kb-apps-p-${it.id}`).w_full().h(MENU_ROW).pl(9).pr(4).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(on ? t.accent : t.foreground)
         .when(on, (e) => e.bg(tint(t.accent, "1c")))
         .hover((s) => s.bg(on ? tint(t.accent, "30") : t.hover))
+        .on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          if (this.overlay) closeOverlay(this.overlay);
+          this.openPinMenu({ id: it.pinId, actions: it.actions }, false, e);
+        })
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.entryId ?? it.id); })
         .child(panelGlyph(it.icon, 15, on ? t.accent : t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
         .when(on, (e) => e.child(tag(this.s("tagOpen"), t.accent, tint(t.accent, "26"))))
-        .when(!on, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
+        .when(!on && Boolean(it.pdStatus), (e) => e.child(tag(it.pdStatus, extColor, tint(extColor, "22"))).child(svg(icon("open")).size(11).flex_none().text_color(extColor)))
+        .when(!on && !it.pdStatus, (e) => e.child(tag(this.s("tagPanel"), t.accent, tint(t.accent, "1c"))))
         .when(on, (e) => e.child(svg(icon("tick")).size(12).flex_none().text_color(t.accent)))
         .child(div().id(`kb-apps-pin-${it.pinId}`).size(22).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
           .tooltip(this.s(isPinned ? "unpinFromBar" : "pinToBar"))
@@ -1153,11 +1306,12 @@ export default class Kanban extends View {
       const key = shortcutFor(it, "kanban.panel-");
       return h_flex().id(`kb-apps-v-${it.id}`).w_full().h(MENU_ROW).px(9).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
         .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_mouse_down("right", this.placeMenu(it))
         .on_click((_e, cx) => { cx.stop_propagation(); this.pick(it.id); })
         .child(panelGlyph(it.icon, 15, t.muted))
         .child(div().flex_1().min_w(0).truncate().child(String(it.label ?? it.id)))
         .when(Boolean(key), (e) => e.child(kbd(key)))
-        .child(tag(this.s("tagTab"), amber, tint(amber, "22")));
+        .child(this.pdTag(t, it) ?? tag(this.s("tagTab"), amber, tint(amber, "22")));
     };
 
     const cmdRow = (it) => {
@@ -1189,26 +1343,40 @@ export default class Kanban extends View {
   }
 
   /** Right-click menu on a bar panel button or dynamic chip: Pin to bar / Unpin from bar. */
-  openPinMenu(item, pinned) {
+  openPinMenu(item, pinned, event, pinnable = true) {
+    const actions = item.actions ?? this.placements(item.id);
     openOverlay({
-      mod: "kanban", kind: "popup", width: 185, height: MENU_PAD * 2 + MENU_ROW,
-      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned },
+      mod: "kanban", kind: "popup", at: atEvent(event), width: actions.length ? 242 : 185,
+      height: MENU_PAD * 2 + MENU_ROW * (actions.length + (pinnable ? 1 : 0)),
+      props: { part: "pin-menu", lang: this.lang, id: item.id, pinned, actions, pinnable },
     });
   }
 
+  // The right-click menu of a menu row that has no pin (a view, an entry of a group): the PowerDock actions.
+  placeMenu(item) {
+    return (e, cx) => {
+      cx.stop_propagation();
+      if (!item.actions?.length) return;
+      if (this.overlay) closeOverlay(this.overlay);
+      this.openPinMenu(item, false, e, false);
+    };
+  }
+
+  // The PowerDock state of a menu row, or null.
+  pdTag(t, item) {
+    if (!item.pdStatus) return null;
+    const color = item.pdState === "uncertain" ? (t.blocked || t.ansi3 || t.accent) : t.accent;
+    return div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10)
+      .bg(tint(color, "22")).text_color(color).child(item.pdStatus);
+  }
+
+  placements(id) {
+    return this.pd && window()?.platform === "windows" ? buildPlacementMenu(panelKey(id), this.pdOptions()) : [];
+  }
+
   pinMenu(t) {
-    const { id, pinned } = this.props;
-    const row = h_flex().id("kb-pin-menu-act").w_full().h(MENU_ROW).px(10).gap(9).flex_none().items_center().rounded(6)
-      .cursor_pointer().text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        if (pinned) unpinPanel(id);
-        else pinPanel(id);
-        if (this.overlay) closeOverlay(this.overlay);
-      })
-      .child(svg(icon(pinned ? "pin-off" : "pin")).size(14).flex_none().text_color(pinned ? t.muted : t.accent))
-      .child(div().flex_1().min_w(0).truncate().child(this.s(pinned ? "unpinFromBar" : "pinToBar")));
-    return v_flex().id("kb-pin-menu-root").w_full().p(MENU_PAD).child(row);
+    return renderPinMenu(this, t, { api, v_flex, h_flex, svg, pinPanel, unpinPanel,
+      name: "kanban", pad: MENU_PAD, height: MENU_ROW });
   }
 
   /** Opens the editor of the bar panels: Pinned in bar (reorder + unpin) and In Apps menu (pin). */
@@ -1245,7 +1413,7 @@ export default class Kanban extends View {
       .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); fn(); }))
       .child(svg(icon(name)).size(14).text_color(enabled ? (color || t.muted) : t.border));
     const secHead = (label) => h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center()
-      .text_size(10.5).font_semibold().text_color(t.dim).child(label);
+      .text_size(10.5).font_medium().text_color(t.dim).child(label);
     const pinnedRow = (it, i) => h_flex().id(`kb-bm-p-${it.id}`).w_full().h(MENU_ROW).pl(10).pr(2).gap(8).flex_none().items_center().rounded(6)
       .text_size(13).text_color(t.foreground).hover((s) => s.bg(tint(t.foreground, "0a")))
       .child(panelGlyph(it.icon, 15, t.accent))
@@ -1262,7 +1430,7 @@ export default class Kanban extends View {
     const changed = raw !== null && raw !== undefined;
     const sepRow = () => div().w_full().h(MENU_SEP).px(6).flex_none().flex().items_center().child(div().w_full().h(1).bg(t.border));
     return v_flex().id("kb-bm-root").w_full().max_h(540).overflow_y_scrollbar().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("buttonsTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(this.s("buttonsTitle")))
       .child(secHead(this.s("pinnedSection")))
       .when(pinnedRows.length === 0, (e) => e.child(h_flex().w_full().h(MENU_ROW).px(10).items_center().text_size(12).text_color(t.dim).child(this.s("noPinned"))))
       .children(pinnedRows.map(pinnedRow))
@@ -1285,10 +1453,10 @@ export default class Kanban extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); fn(); })
       .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(label))
-      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_semibold()
+      .when(Boolean(badge), (e) => e.child(div().h(18).px(6).flex_none().flex().items_center().rounded(5).text_size(10.5).font_medium()
         .bg(tint(t.accent, "1f")).text_color(t.accent).child(String(badge))));
     return v_flex().id("kb-gear-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim).child(this.s("gearTitle")))
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim).child(this.s("gearTitle")))
       .child(row("herdr", "settings", this.s("gearHerdr"), () => go(() => run("app.settings"))))
       .child(row("density", "density", this.s("gearDensity"), () => setShared(KEY_DENSITY, nextDensity), this.s(`density_${density}`)))
       .child(row("buttons", "buttons", this.s("gearButtons"), () => go(() => run("kanban.buttons"))))
@@ -1319,7 +1487,7 @@ export default class Kanban extends View {
       .child(svg(icon(symbol)).size(15).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().child(label));
     return v_flex().id("kb-cm-root").w_full().p(MENU_PAD)
-      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_semibold().text_color(t.dim)
+      .child(h_flex().w_full().h(MENU_HEAD).px(10).flex_none().items_center().text_size(11).font_medium().text_color(t.dim)
         .child(div().flex_1().min_w(0).truncate().child(String(p.title ?? ""))))
       .child(row("here", "copy", this.s("cloneHere"), "here"))
       .child(row("worktree", "branch", this.s("cloneWorktree"), "worktree"));
@@ -1363,6 +1531,7 @@ export default class Kanban extends View {
   /** Herdr calls this when the block goes. For the title row of a dialog: the dialog closed (the close
    *  button, Esc or a click beside it), so the bar stops showing its button as lit. */
   async close() {
+    this.pd?.close();
     if (this.part !== "panel-title") return;
     liveDialogs().delete(this.overlay);
     const open = shared(KEY_PANEL_DIALOG);
@@ -1496,11 +1665,14 @@ export default class Kanban extends View {
   /** A card of 2 lines: the program icon, the space and the status mark, then the title, with no
    *  age so the title has room. The icon tells the program, so the space names the card. While the
    *  pointer is on the card, the pin and open buttons show at the end of the title line. */
-  summaryCard(a, t) {
+  summaryCard(a, t, paneById, isHidden = false) {
     const color = statusColor(t, a.status);
-    const pane = panes().find((p) => p.pane === a.pane);
+    const pane = paneById.get(a.pane);
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
+    const rem = isHidden ? null : reminderOf(a.address);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
     const name = a.program?.name || a.app || "Agent";
     const { text: title } = this.cardTitle(a, name);
     const head = a.space_name || name;
@@ -1509,13 +1681,13 @@ export default class Kanban extends View {
       : title && title !== name ? title : [name, pane?.branch].filter(Boolean).join(" · ");
     const over = this.hoverCard === a.address;
     const machine = machineOf(a);
-    const small = (id, symbol, action, tooltip, active = false) => iconButton(t, `${id}-${a.address}`, symbol, action,
-      { active, tooltip, size: 20, glyph: 11, color: active ? t.accent : t.dim });
+    const small = (id, symbol, action, tooltip, active = false, colorOverride) => iconButton(t, `${id}-${a.address}`, symbol, action,
+      { active, tooltip, size: 20, glyph: 11, color: colorOverride || (active ? t.accent : t.dim) });
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().px(9).py(7).gap(4).rounded(9).cursor_pointer()
       .bg(selected ? t.raised : t.background)
-      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : machine ? tint(remoteColor(t), "88") : t.border)
-      .when(selected || hot, (e) => e.shadow_md())
+      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : due ? tint(alertColor, "aa") : machine ? tint(remoteColor(t), "88") : t.border)
+      .when(selected || hot || due, (e) => e.shadow_md())
       .hover((s) => s.bg(t.raised))
       .on_hover((hovered, cx) => {
         const next = hovered ? a.address : this.hoverCard === a.address ? null : this.hoverCard;
@@ -1532,10 +1704,15 @@ export default class Kanban extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(line))
         .when(over, (e) => e
           .when(Boolean(a.wait), (e) => e.child(small("notwait", "check", () => this.dismissWaiting(a), this.s("notWaiting"))))
+          .when(!isHidden, (e) => e.child(small("remind", "clock", () => this.openReminder(a),
+            rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), Boolean(rem), due ? alertColor : rem ? t.accent : undefined)))
           .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(small("rename", "pencil", () => this.openNamer(a), this.s("rename"))))
           .child(small("clone", "copy", () => this.openClone(a), this.s("duplicate")))
+          .when(!isHidden, (e) => e.child(small("hide-agent", "eye-off", () => this.hideAgent(a.address), this.s("hideAgent"))))
           .child(small("pin", "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), this.s(a.pinned ? "unpin" : "pin"), a.pinned))
-          .child(small("open", "open", () => this.openInTab(a), this.s("open")))));
+          .child(small("open", "open", () => this.openInTab(a), this.s("open"))))
+        .when(isHidden, (e) => e.child(small("restore-agent", "eye", () => this.restoreAgent(a.address), this.s("restoreAgent"), false, t.accent))))
+      .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, true)));
   }
 
   /** The title of a card: the name of its tab when a person named the tab (not a number, not the
@@ -1544,6 +1721,122 @@ export default class Kanban extends View {
     const tabName = String(a.tab_name ?? "").trim();
     const named = Boolean(tabName) && !/^\d+$/.test(tabName) && tabName !== programName;
     return named ? { text: tabName, named, agentTitle: (a.title || "").trim() } : { text: (a.title || "").trim(), named };
+  }
+
+  /** Opens the Agent Reminder dialog for this card. */
+  openReminder(a) {
+    const name = a.program?.name || a.app || "Agent";
+    const { text: title } = this.cardTitle(a, name);
+    openReminderDialog(a, title || a.space_name || name);
+  }
+
+  reminderStrip(a, t, rem, compact = false) {
+    const due = rem.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
+    const now = Date.now();
+    if (!due) {
+      return h_flex()
+        .id(`kb-rem-${a.address}`)
+        .w_full()
+        .px(7)
+        .py(compact ? 3 : 4)
+        .gap(5)
+        .rounded(7)
+        .items_center()
+        .bg(tint(t.accent, "16"))
+        .border_1()
+        .border_color(tint(t.accent, "44"))
+        .cursor_pointer()
+        .hover((s) => s.bg(tint(t.accent, "24")))
+        .tooltip(rem.note ? `${rem.note} · ${this.s("editRemind")}` : this.s("editRemind"))
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.openReminder(a);
+        })
+        .child(svg(icon("clock")).size(11).flex_none().text_color(t.accent))
+        .child(div().flex_none().text_size(11).font_medium().text_color(t.accent)
+          .child(this.s("remindIn", { t: formatRemaining(rem.dueAt, now) })))
+        .when(Boolean(rem.note), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(rem.note)))
+        .when(!rem.note, (e) => e.child(div().flex_1()))
+        .child(div()
+          .id(`kb-rem-done-${a.address}`)
+          .flex_none()
+          .p(2)
+          .rounded(4)
+          .text_color(t.muted)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(this.s("markDone"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            completeReminder(a.address);
+            cx.notify();
+          })
+          .child(svg(icon("check")).size(11.5)));
+    }
+    return h_flex()
+      .id(`kb-rem-${a.address}`)
+      .w_full()
+      .px(7)
+      .py(compact ? 4 : 5)
+      .gap(5)
+      .rounded(7)
+      .items_center()
+      .bg(tint(alertColor, "22"))
+      .border_1()
+      .border_color(tint(alertColor, "77"))
+      .tooltip(rem.note ? `${rem.note} (${formatOverdue(rem.dueAt, now)})` : `${this.s("reminderDue")} (${formatOverdue(rem.dueAt, now)})`)
+      .child(svg(icon("clock")).size(11.5).flex_none().text_color(alertColor).loop("opacity", { from: 0.4, to: 1, period: 1000 }))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(h_flex().gap(4).items_center()
+          .child(div().flex_none().text_size(11).font_medium().text_color(alertColor).child(this.s("reminderDue")))
+          .child(div().flex_none().text_size(10).text_color(t.muted).child(formatOverdue(rem.dueAt, now))))
+        .when(Boolean(rem.note), (e) => e.child(div().truncate().text_size(11).text_color(t.foreground).child(rem.note))))
+      .child(h_flex().flex_none().gap(4).items_center()
+        .child(div()
+          .id(`kb-rem-snooze-${a.address}`)
+          .flex_none()
+          .px(5)
+          .py(2)
+          .rounded(5)
+          .bg(tint(t.foreground, "12"))
+          .text_size(10.5)
+          .font_medium()
+          .text_color(t.foreground)
+          .cursor_pointer()
+          .hover((s) => s.bg(tint(t.foreground, "20")))
+          .tooltip(this.s("snooze"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.openReminder(a);
+          })
+          .child(this.s("snooze")))
+        .child(h_flex()
+          .id(`kb-rem-done-${a.address}`)
+          .flex_none()
+          .px(5)
+          .py(2)
+          .gap(3)
+          .rounded(5)
+          .items_center()
+          .bg(tint(alertColor, "2e"))
+          .text_size(10.5)
+          .font_medium()
+          .text_color(alertColor)
+          .cursor_pointer()
+          .hover((s) => s.bg(tint(alertColor, "48")))
+          .tooltip(this.s("markDone"))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            completeReminder(a.address);
+            cx.notify();
+          })
+          .child(svg(icon("check")).size(10.5))
+          .child(this.s("doneShort"))));
   }
 
   /** The tab-namer dialog for the tab of this agent. */
@@ -1563,13 +1856,16 @@ export default class Kanban extends View {
     return parts.join(" · ");
   }
 
-  card(a, t, compact = false) {
+  card(a, t, paneById, tabById, compact = false, isHidden = false) {
     const color = statusColor(t, a.status);
-    const pane = panes().find((p) => p.pane === a.pane);
-    const tab = spaces().find((p) => p.id === a.space)?.tabs.find((x) => x.id === a.tab);
+    const pane = paneById.get(a.pane);
+    const tab = tabById.get(a.tab);
     const since = a.status === "working" ? tab?.working_since ?? tab?.changed_at : tab?.changed_at;
     const selected = a.focused || focused()?.agent === a.address;
     const hot = a.status === "blocked";
+    const rem = isHidden ? null : reminderOf(a.address);
+    const due = rem?.status === "due";
+    const alertColor = t.ansi3 || t.blocked;
     const name = a.program?.name || a.app || "Agent";
     // A tab that a person named gives the card its title (the agent's own title goes to the tooltip).
     const { text: title, named, agentTitle } = this.cardTitle(a, name);
@@ -1579,8 +1875,8 @@ export default class Kanban extends View {
 
     return v_flex().id(`card-${a.address}`).w_full().flex_none().p(compact ? 9 : 12).gap(compact ? 7 : 9).rounded(compact ? 10 : 12).cursor_pointer()
       .bg(selected ? t.raised : t.background)
-      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : machine ? tint(remoteColor(t), "88") : t.border)
-      .when(selected || hot, (e) => e.shadow_md())
+      .border_1().border_color(selected ? t.accent : hot ? tint(color, "99") : due ? tint(alertColor, "aa") : machine ? tint(remoteColor(t), "88") : t.border)
+      .when(selected || hot || due, (e) => e.shadow_md())
       .hover((s) => s.bg(t.raised))
       .on_click(() => this.select(a))
       .when(a.status === "working", (e) => e.child(
@@ -1603,14 +1899,21 @@ export default class Kanban extends View {
         .when(Boolean(branch), (e) => e.child(pill(t, { label: branch, symbol: "branch", code: true })))
         // No pill that repeats the head of the card (the space, the program) or the branch.
         .when(Boolean(folder) && folder !== branch && folder !== a.space_name, (e) => e.child(pill(t, { label: folder, symbol: "folder" }))))
+      .when(Boolean(rem), (e) => e.child(this.reminderStrip(a, t, rem, compact)))
       .child(h_flex().h(22).gap(2).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.age(since)))
         .when(Boolean(a.wait), (e) => e.child(iconButton(t, `notwait-${a.address}`, "check", () => this.dismissWaiting(a),
           { tooltip: this.s("notWaiting"), size: 22, glyph: 12, color: t.dim })))
+        .when(!isHidden, (e) => e.child(iconButton(t, `remind-${a.address}`, "clock", () => this.openReminder(a),
+          { active: Boolean(rem), tooltip: rem ? (due ? this.s("snooze") : this.s("editRemind")) : this.s("remind"), size: 22, glyph: 12, color: due ? alertColor : rem ? t.accent : t.dim })))
         .when(this.namer && !offMods().has("tab-namer"), (e) => e.child(iconButton(t, `rename-${a.address}`, "pencil", () => this.openNamer(a),
           { tooltip: this.s("rename"), size: 22, glyph: 12, color: t.dim })))
         .child(iconButton(t, `clone-${a.address}`, "copy", () => this.openClone(a),
           { tooltip: this.s("duplicate"), size: 22, glyph: 12, color: t.dim }))
+        .when(!isHidden, (e) => e.child(iconButton(t, `hide-agent-${a.address}`, "eye-off", () => this.hideAgent(a.address),
+          { tooltip: this.s("hideAgent"), size: 22, glyph: 12, color: t.dim })))
+        .when(isHidden, (e) => e.child(iconButton(t, `restore-agent-${a.address}`, "eye", () => this.restoreAgent(a.address),
+          { tooltip: this.s("restoreAgent"), size: 22, glyph: 12, color: t.accent })))
         .child(iconButton(t, `pin-${a.address}`, "pin", () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }),
           { active: a.pinned, tooltip: this.s(a.pinned ? "unpin" : "pin"), size: 22, glyph: 12, color: a.pinned ? t.accent : t.dim }))
         .child(iconButton(t, `open-${a.address}`, "open", () => this.openInTab(a),
@@ -1634,7 +1937,7 @@ export default class Kanban extends View {
 
   /** One status column. `compact`: smaller header and cards. `fixed`: see sized().
    *  `stacked`: the column shares its place with another column, one under the other. */
-  column(c, list, t, searching, { compact = false, fixed = false, stacked = false, summary = false } = {}) {
+  column(c, list, t, searching, { paneById, tabById, compact = false, fixed = false, stacked = false, summary = false } = {}) {
     const color = statusColor(t, c.id);
     const urgent = c.id === "blocked" && list.length > 0;
     const tile = div().size(compact ? 22 : 26).rounded(compact ? 7 : 8).flex_none().flex().items_center().justify_center().bg(tint(color, "26"))
@@ -1651,15 +1954,15 @@ export default class Kanban extends View {
           if (next !== this.hoverCol) { this.hoverCol = next; cx.notify(); }
         }))
         .child(urgent ? tile.loop("opacity", { from: 0.55, to: 1, period: 1200 }) : tile)
-        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_semibold().text_color(t.foreground).child(this.s(c.id)))
-        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_semibold()
+        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_medium().text_color(t.foreground).child(this.s(c.id)))
+        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_medium()
           .bg(tint(color, "26")).text_color(color).child(String(list.length)))
         .when(tools, (e) => e
           .child(this.moveButton(t, c, -1, compact))
           .child(this.moveButton(t, c, 1, compact))
           .child(iconButton(t, `hide-${c.id}`, "eye-off", () => this.toggleColumn(c.id), { tooltip: this.s("hide"), size: btn, glyph: compact ? 12 : 14, color: t.dim }))))
       .child(v_flex().id(`scroll-${c.id}`).flex_1().min_h(0).overflow_y_scrollbar().px(compact ? 7 : 10).pb(compact ? 7 : 10).gap(summary ? 6 : compact ? 7 : 10)
-        .children(list.map((a) => (summary ? this.summaryCard(a, t) : this.card(a, t, compact))))
+        .children(list.map((a) => (summary ? this.summaryCard(a, t, paneById) : this.card(a, t, paneById, tabById, compact))))
         .when(list.length === 0, (e) => e.child(
           v_flex().h(compact ? 64 : 96).flex_none().items_center().justify_center().gap(compact ? 4 : 8).rounded(12)
             .border_1().border_dashed().border_color(tint(color, "44"))
@@ -1671,30 +1974,88 @@ export default class Kanban extends View {
     return v_flex().size_full().items_center().justify_center().gap(12).p(24)
       .child(div().size(52).rounded(16).flex().items_center().justify_center().bg(tint(t.accent, "1f"))
         .child(svg(icon("board")).size(26).text_color(t.accent)))
-      .child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
+      .child(div().text_size(15).font_medium().text_color(t.foreground).child(title))
       .child(div().max_w(380).text_size(12).text_color(t.dim).text_center().child(hint))
       .child(action);
   }
 
-  board(t) {
+  hiddenColumn(list, t, searching, { paneById, tabById, compact = false, fixed = false, summary = false } = {}) {
+    const hasBlocked = list.some((a) => a.status === "blocked");
+    const color = hasBlocked ? t.blocked : t.muted;
+    const tile = div().size(compact ? 22 : 26).rounded(compact ? 7 : 8).flex_none().flex().items_center().justify_center().bg(tint(color, "26"))
+      .child(svg(icon("eye-off")).size(compact ? 12 : 14).text_color(color));
+    const btn = compact ? 20 : 24;
+    const restoreAllBtn = h_flex()
+      .id("kb-restore-all")
+      .h(compact ? 20 : 22)
+      .px(compact ? 6 : 7)
+      .gap(4)
+      .flex_none()
+      .items_center()
+      .rounded(6)
+      .text_size(11)
+      .font_medium()
+      .cursor_pointer()
+      .bg(tint(t.accent, "1f"))
+      .text_color(t.accent)
+      .hover((s) => s.bg(tint(t.accent, "33")))
+      .tooltip(this.s("restoreAll"))
+      .on_mouse_down("left", stop)
+      .on_click(() => this.restoreAgents(list.map((a) => a.address)))
+      .child(svg(icon("eye")).size(11).flex_none())
+      .when(!compact, (e) => e.child(this.s("restoreAll")));
+    return this.sized(v_flex().id("col-hidden-agents").h_full().min_h(0).rounded(compact ? 12 : 16).overflow_hidden(), compact, fixed)
+      .border_1().border_color(hasBlocked ? tint(t.blocked, "66") : tint(t.muted, "33")).bg(tint(t.muted, "0d"))
+      .child(h_flex().id("head-hidden-agents").h(compact ? 40 : 48).flex_none().px(compact ? 8 : 12).gap(compact ? 4 : 9).items_center()
+        .child(tile)
+        .child(div().flex_1().min_w(0).truncate().text_size(compact ? 12 : 13).font_medium().text_color(t.foreground).child(this.s("hiddenAgents")))
+        .child(div().h(20).px(compact ? 6 : 8).flex_none().rounded(10).flex().items_center().text_size(11).font_medium()
+          .bg(tint(color, "26")).text_color(color).child(String(list.length)))
+        .when(list.length >= 2, (e) => e.child(restoreAllBtn))
+        .child(iconButton(t, "hide-col-hidden-agents", "close", () => this.toggleHiddenCol(),
+          { tooltip: this.s("hideHiddenAgents"), size: btn, glyph: compact ? 12 : 13, color: t.dim })))
+      .child(v_flex().id("scroll-hidden-agents").flex_1().min_h(0).overflow_y_scrollbar().px(compact ? 7 : 10).pb(compact ? 7 : 10).gap(summary ? 6 : compact ? 7 : 10)
+        .children(list.map((a) => (summary ? this.summaryCard(a, t, paneById, true) : this.card(a, t, paneById, tabById, compact, true))))
+        .when(list.length === 0, (e) => e.child(
+          v_flex().h(compact ? 64 : 96).flex_none().items_center().justify_center().gap(compact ? 4 : 8).rounded(12)
+            .border_1().border_dashed().border_color(tint(t.muted, "44"))
+            .child(svg(icon("eye-off")).size(18).text_color(tint(t.muted, "88")))
+            .child(div().px(8).text_center().text_size(12).text_color(t.dim).child(this.s(searching ? "emptyColSearch" : "emptyCol"))))));
+  }
+
+  board(t, cx) {
     const hidden = this.hidden();
     const all = agents();
+    this.pruneHiddenAgents(cx, all);
     const searching = String(shared(KEY_QUERY) ?? "").trim().length > 0;
     if (!all.length) {
       return this.emptyState(t, this.s("none"), this.s("noneHint"),
         button(t, "kb-new", this.s("newAgent"), () => this.newAgent(), { primary: true, symbol: "plus" }));
     }
-    const shown = this.visible();
+    const hiddenSet = this.hiddenAgents();
+    const totalHidden = all.filter((a) => hiddenSet.has(a.address)).length;
+    const showHidden = this.showHiddenCol() && totalHidden > 0;
+    const allSpaces = spaces();
+    const paneById = new Map(panes().map((p) => [p.pane, p]));
+    const tabById = new Map(allSpaces.flatMap((s) => s.tabs.map((tab) => [tab.id, tab])));
+    const filtered = this.filteredAgents(all, paneById, allSpaces.find((s) => s.active)?.id);
+    const shown = filtered.filter((a) => !hiddenSet.has(a.address));
+    const isDue = (a) => reminderOf(a.address)?.status === "due";
     const byStatus = (id) => shown.filter((a) => a.status === id)
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
+      .sort((a, b) => (isDue(b) ? 1 : 0) - (isDue(a) ? 1 : 0) || Number(b.pinned) - Number(a.pinned) || b.seq - a.seq);
     const cols = this.columns().filter((c) => !hidden.has(c.id));
-    // agent.next and agent.prev walk the cards in the order they show.
+    // agent.next and agent.prev walk the active cards in the order they show.
     setAgentOrder(cols.flatMap((c) => byStatus(c.id)).map((a) => a.address));
-    if (!cols.length) {
+    if (!cols.length && !showHidden) {
       return this.emptyState(t, this.s("allHidden"), this.s("allHiddenHint"),
         button(t, "kb-show-all", this.s("showAll"), () => setShared(KEY_HIDDEN, []), { primary: true, symbol: "eye" }));
     }
-    const compact = this.compact(this.boardW, cols.length * COLUMN_WIDE + (cols.length - 1) * GAP);
+    if (totalHidden === all.length && !showHidden) {
+      return this.emptyState(t, this.s("allAgentsHidden"), this.s("allAgentsHiddenHint"),
+        button(t, "kb-open-hidden", this.s("openHiddenCol"), () => this.toggleHiddenCol(), { primary: true, symbol: "eye" }));
+    }
+    const colCount = cols.length + (showHidden ? 1 : 0);
+    const compact = this.compact(this.boardW, colCount * COLUMN_WIDE + Math.max(0, colCount - 1) * GAP);
     // Places in the row: one column each. In compact density the columns of a group (Working with
     // Waiting, Done with Idle) share one place, one under the other, at the place of the first of
     // them in the order.
@@ -1707,24 +2068,30 @@ export default class Kanban extends View {
     // A row that scrolls sideways lays its children out at their content width, so the columns
     // would not share the board. Scroll only when the places do not fit at their minimum width,
     // and then give each place exactly that width.
-    const n = places.length;
+    const n = places.length + (showHidden ? 1 : 0);
     const min = compact ? MIN_COLUMN_COMPACT : MIN_COLUMN, gap = compact ? GAP_COMPACT : GAP;
-    const fixed = typeof this.boardW === "number" && this.boardW < n * min + (n - 1) * gap;
-    const opts = { compact, fixed, summary: this.summary(compact) };
+    const fixed = typeof this.boardW === "number" && this.boardW < n * min + Math.max(0, n - 1) * gap;
+    const opts = { paneById, tabById, compact, fixed, summary: this.summary(compact) };
+    const hiddenList = showHidden ? this.visibleHidden(filtered, hiddenSet) : [];
     return h_flex().id("kb-columns").size_full().min_h(0).gap(gap)
       .when(fixed, (e) => e.overflow_x_scrollbar())
       .children(places.map((p) => p.length === 1
         ? this.column(p[0], byStatus(p[0].id), t, searching, opts)
         : this.sized(v_flex().id(`place-${p[0].id}`).h_full().min_h(0).gap(gap), compact, fixed)
-          .children(p.map((c) => this.column(c, byStatus(c.id), t, searching, { ...opts, stacked: true })))));
+          .children(p.map((c) => this.column(c, byStatus(c.id), t, searching, { ...opts, stacked: true })))))
+      .when(showHidden, (e) => e.child(this.hiddenColumn(hiddenList, t, searching, opts)));
   }
 
   // ---- the top bar -------------------------------------------------------------
 
   tabStrip(t) {
     const space = spaces().find((p) => p.active);
+    const programs = new Map();
+    for (const p of panes()) {
+      if (!programs.has(p.tab) || (p.program?.agent && !programs.get(p.tab)?.agent)) programs.set(p.tab, p.program);
+    }
     const pills = (space?.tabs ?? []).map((tab) => {
-      const program = panes().find((p) => p.tab === tab.id && p.program?.agent)?.program ?? panes().find((p) => p.tab === tab.id)?.program;
+      const program = programs.get(tab.id);
       const name = /^tb\d+$/.test(tab.name) ? program?.name ?? "Terminal" : tab.name;
       return h_flex().id(`kb-tab-${tab.id}`).h(28).px(10).gap(7).flex_none().items_center().rounded(8).text_size(12).cursor_pointer()
         .border_1().border_color(tab.active ? t.border : t.chrome).bg(tab.active ? t.raised : t.chrome)
@@ -1744,7 +2111,7 @@ export default class Kanban extends View {
 
   /** Builds the Panels softDock (mode button + pinned panels + optional dynamic chip) and populates `this.appsData`
    *  for the Apps launcher popover. Also syncs dock/panels.json blocks into the layout. */
-  panelItems(t, iconOnly = false) {
+  panelItems(t, iconOnly, cx) {
     const root = layout(), panel = sidePanel(root), body = find(root, "panel-body");
     if (!panel || !body) { this.appsData = null; return { panelDock: [], hasApps: false }; }
     // The entries that may use the panel stack: not the id of any other node of the layout.
@@ -1753,9 +2120,10 @@ export default class Kanban extends View {
     const live = this.liveEntries();
     const usable = live.filter((e) => !isGitEntry(e) && e.opens !== "command" && !taken.has(e.id) && !PANELS.some((p) => p.id === e.id));
     // One layout edit for each render: the title row of the side panel and the off mods wait for the panel edit.
-    const injecting = this.loaded ? this.syncGit(root, body, live) || this.inject(root, body, usable.filter((e) => e.opens === "panel")) : false;
+    const routed = this.pd?.render(root, cx);
+    const injecting = routed || (this.loaded ? this.syncGit(root, body, live) || this.inject(root, body, usable.filter((e) => e.opens === "panel")) : false);
     const heading = !injecting && this.loaded ? this.ensureHead(root) : false;
-    if (!injecting && !heading) this.reconcile(root);
+    if (!injecting && !heading) this.reconcile(root, cx);
     // A panel dialog that shows a mod that is now off closes.
     const openDialog = shared(KEY_PANEL_DIALOG);
     if (openDialog?.id && liveDialogs().has(openDialog.id)) {
@@ -1779,6 +2147,20 @@ export default class Kanban extends View {
     this.groups = new Map(allPanels.filter((it) => it.members).map((g) => [g.group, g.members]));
     this.buttonItems = allPanels.map((it) => (it.members ? { id: it.id, ...this.groupInfo(it.group) } : { id: it.id, label: it.label, icon: it.icon }));
 
+    // A group button shows the state of the first of its panels that is not here.
+    const pdPanel = (it) => {
+      if (!this.pd || offMods().has("power-dock")) return null;
+      const routed = (it.members ? it.members.map((m) => m.id) : [it.id]).map((id) => shared("power-dock.routing")?.panels?.[panelKey(id)]);
+      return routed.find((p) => p && p.state !== "local") ?? null;
+    };
+    const pdState = (it) => {
+      const s = pdPanel(it)?.state;
+      return s && s !== "local" ? s : null;
+    };
+    const withStatus = (it, text) => {
+      const status = panelStatusLabel(pdPanel(it));
+      return status ? text + " · " + status : text;
+    };
     const prefs = barButtons(), pinnedSet = new Set(prefs.pinned);
     const byId = new Map(allPanels.map((it) => [it.id, it]));
     const pinnedPanels = prefs.pinned.map((id) => byId.get(id)).filter(Boolean);
@@ -1792,9 +2174,9 @@ export default class Kanban extends View {
       panels: unpinnedPanels.map((it) => {
         const info = it.members ? this.groupInfo(it.group) : it;
         const mod = it.mod ?? (it.id === "files" ? "files" : it.id === "group-git" ? "git-client" : undefined);
-        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, label: info.label, icon: info.icon, mod };
+        return { id: it.members ? (it.members[0]?.id ?? it.id) : it.entryId, pinId: it.id, entryId: it.entryId, actions: this.placements(it.id), label: info.label, pdState: pdState(it), pdStatus: panelStatusLabel(pdPanel(it)), icon: info.icon, mod };
       }),
-      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod })),
+      views: views.map((e) => ({ id: e.id, label: e.label, icon: e.icon, mod: e.mod, ...this.pdInfo(e.id) })),
       commands: appCommands.map((e) => ({ id: e.id, label: e.label, icon: e.icon, run: e.run, args: e.args, group: e.group, section: e.section })),
     };
 
@@ -1805,19 +2187,19 @@ export default class Kanban extends View {
     const makePinnedBtn = (it) => {
       if (!it.members) {
         return dockButton(t, it.key, it.icon, it.label, it.on, () => this.togglePanel(it.entryId),
-          { tooltip: withKey(it.tip, { ...it, mod: it.mod ?? (it.id === "files" ? "files" : undefined) }), iconOnly, onRightClick: () => this.openPinMenu(it, true) });
+          { tooltip: withKey(withStatus(it, it.tip), { ...it, mod: it.mod ?? (it.id === "files" ? "files" : undefined) }), iconOnly, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
       }
       const info = this.groupInfo(it.group);
-      return dockButton(t, `kb-group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), () => this.openGroup(it.group),
-        { tooltip: withKey(`${info.label}: ${it.members.map((m) => m.label).join(", ")}`, { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: () => this.openPinMenu({ id: it.id }, true) });
+      return dockButton(t, `kb-group-${it.group}`, info.icon, info.label, it.members.some((m) => m.on), (_, e) => this.openGroup(it.group, e),
+        { tooltip: withKey(withStatus(it, `${info.label}: ${it.members.map((m) => m.label).join(", ")}`), { ...it, mod: "git-client" }), iconOnly, menu: true, onRightClick: e => this.openPinMenu(it, true, e), external: pdState(it) });
     };
     const shownPanelBtns = pinnedPanels.map(makePinnedBtn);
     if (activeUnpinned) {
       const info = activeUnpinned.members ? this.groupInfo(activeUnpinned.group) : activeUnpinned;
       shownPanelBtns.push(dynamicChip(t, `kb-dyn-${activeUnpinned.id}`, info.icon, info.label,
-        () => (activeUnpinned.members ? this.openGroup(activeUnpinned.group) : this.togglePanel(activeUnpinned.entryId)),
-        () => this.openPinMenu(activeUnpinned, false),
-        { tooltip: this.s("dynamicTip", { name: info.label }), iconOnly }));
+        (_, e) => (activeUnpinned.members ? this.openGroup(activeUnpinned.group, e) : this.togglePanel(activeUnpinned.entryId)),
+        e => this.openPinMenu(activeUnpinned, false, e),
+        { tooltip: withStatus(activeUnpinned, this.s("dynamicTip", { name: info.label })), iconOnly, external: pdState(activeUnpinned) }));
     }
 
     const panelDock = allPanels.length > 0
@@ -1880,11 +2262,11 @@ export default class Kanban extends View {
   /** Where the panel buttons open their panel: Auto / Side / Modal. Coupled exclusively to the Panels softDock. */
   panelOpenButton(t, iconOnly = false) {
     const v = this.panelOpen(), now = this.dialogNow();
-    const next = PANEL_OPENS[(PANEL_OPENS.indexOf(v) + 1) % PANEL_OPENS.length];
+    const list = this.panelOpens(), next = list[(list.indexOf(v) + 1) % list.length], dock = v === "powerdock";
     const name = (x) => this.s(`opens_${x}`);
     const mode = v === "auto" ? this.s(now ? "opensNowDialog" : "opensNowSide", { mode: name(v) }) : name(v);
-    return modeButton(t, "kb-panel-open", this.s(`mode_${v}`), now, () => this.stepPanelOpen(),
-      { tooltip: this.s("opensTip", { mode, next: name(next) }), iconOnly });
+    return modeButton(t, "kb-panel-open", this.s(`mode_${v}`), now || dock, () => this.stepPanelOpen(),
+      { tooltip: this.s("opensTip", { mode, next: name(next) }), iconOnly, glyph: dock ? "power-dock" : null });
   }
 
   /** The card view button: lit while the cards are set to summary. */
@@ -1896,10 +2278,14 @@ export default class Kanban extends View {
       { active: v === "summary", size: 26, tooltip: this.s("cardsTip", { mode: v === "auto" ? this.s("cardsAuto") : name(v), next: name(next) }) });
   }
 
-  bar(t) {
+  bar(t, cx) {
     const hidden = this.hidden();
     const all = agents();
-    const need = all.filter((a) => a.status === "blocked").length;
+    this.pruneHiddenAgents(cx, all);
+    const hiddenSet = this.hiddenAgents();
+    const activeAll = all.filter((a) => !hiddenSet.has(a.address));
+    const hiddenAll = all.filter((a) => hiddenSet.has(a.address));
+    const need = activeAll.filter((a) => a.status === "blocked").length;
     const view = this.view();
     const w = window();
     const wbtn = (id, glyph, action) => div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(7)
@@ -1908,7 +2294,7 @@ export default class Kanban extends View {
     const win = w?.platform === "windows";
     const onBoard = view !== "tabs-view";
     const compact = this.compact(this.barW, BAR_WIDE);
-    const count = need ? `${this.s("agents", all.length)} · ${this.s("needYou", { n: need })}` : this.s("agents", all.length);
+    const count = need ? `${this.s("agents", activeAll.length)} · ${this.s("needYou", { n: need })}` : this.s("agents", activeAll.length);
 
     // The bar reads left to right: what to see (Board / Terminals) | what to show (search, scope, columns)
     // | how it looks (width, density, cards) | the agent and shell blocks | Settings | New agent | the right end.
@@ -1919,7 +2305,7 @@ export default class Kanban extends View {
     // from LABELS_WIDE px. tabs-dock reads the same density with the same rule, so the right ends match.
     const d = this.density();
     const iconOnly = d === "normal" ? false : d === "compact" ? true : !(this.barW >= LABELS_WIDE);
-    const { panelDock, hasApps } = this.panelItems(t, iconOnly); // once per render: it also adds the file's blocks to the layout
+    const { panelDock, hasApps } = this.panelItems(t, iconOnly, cx); // once per render: it also adds the file's blocks to the layout
     const regions = onBoard ? this.regionButtons(t, iconOnly) : [];
     const regionGroup = regions.length ? [buttonGroup(t, regions)] : [];
     const appsBtn = appsButton(t, "kb-apps", this.s("appsLabel"), () => this.openApps(), { tooltip: this.s("appsTip"), iconOnly });
@@ -1935,11 +2321,16 @@ export default class Kanban extends View {
         .child(wbtn("kb-max", win ? svg(icon(w.maximized ? "win-restore" : "win-max")).size(16) : "□", () => run("window.maximize")))
         .child(wbtn("kb-close", win ? svg(icon("win-close")).size(16) : svg(icon("close")).size(13), () => run("window.close")))));
     const newAgent = button(t, "kb-new", this.s("newAgent"), () => this.newAgent(), { primary: true, symbol: "bot", iconOnly: compact });
+    const filtered = this.filteredAgents(all, null, spaces().find((s) => s.active)?.id);
+    const counts = new Map();
+    for (const a of filtered) {
+      if (!hiddenSet.has(a.address)) counts.set(a.status, (counts.get(a.status) ?? 0) + 1);
+    }
     const chips = this.columns().map((c) => {
       const on = !hidden.has(c.id), name = this.s(c.id);
       return columnChip(t, `kb-chip-${c.id}`, {
         label: name, color: statusColor(t, c.id), on, compact,
-        count: this.visible().filter((a) => a.status === c.id).length,
+        count: counts.get(c.id) ?? 0,
         tooltip: this.s(on ? "hideCol" : "showCol", { name }),
       }, () => this.toggleColumn(c.id));
     });
@@ -1947,6 +2338,17 @@ export default class Kanban extends View {
       ...chips,
       iconButton(t, "kb-waiting", "hourglass", () => this.toggleWaiting(),
         { active: this.waitingOn(), tooltip: this.s(this.waitingOn() ? "waitingOn" : "waitingOff") }),
+      ...(hiddenAll.length > 0 ? [
+        divider(t, true),
+        hiddenAgentsChip(t, "kb-chip-hidden-agents", {
+          label: this.s("hiddenAgents"),
+          count: this.visibleHidden(filtered, hiddenSet).length,
+          on: this.showHiddenCol(),
+          alert: hiddenAll.some((a) => a.status === "blocked"),
+          compact,
+          tooltip: this.s(this.showHiddenCol() ? "hideHiddenAgents" : "showHiddenAgents", { n: hiddenAll.length }),
+        }, () => this.toggleHiddenCol()),
+      ] : []),
     ];
     const search = h_flex().flex_none().gap(4).items_center()
       .child(searchBox(t, "kb-search", this.query, {
@@ -1971,7 +2373,7 @@ export default class Kanban extends View {
         .when(compact, (e) => e.tooltip(`${this.s("title")} · ${count}`))
         .child(svg(icon("board")).size(15).text_color(need && compact ? t.blocked : t.accent)))
       .when(!compact, (e) => e.child(v_flex().flex_none()
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child(this.s("title")))
+        .child(div().text_size(14).font_medium().text_color(t.foreground).child(this.s("title")))
         .child(div().text_size(11).text_color(need ? t.blocked : t.dim).child(count))))
       .child(segmented(t, [
         { id: "kb-view-board", label: compact ? "" : this.s("board"), symbol: "board", active: onBoard, tooltip: this.s("boardTip"),
@@ -2000,12 +2402,12 @@ export default class Kanban extends View {
     const waitForce = Boolean(this.waitDue && window()?.visible !== false && this.waitingOn() && this.tracker.waits.size);
     if (waitForce) this.waitDue = false;
     this.syncWaiting(cx, waitForce);
-    if (this.part === "bar") return this.bar(t);
+    if (this.part === "bar") return this.bar(t, cx);
     return v_flex().id("kanban").size_full().min_h(0).min_w(0).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
         const w = Math.round(size.width);
         if (w !== this.boardW) { this.boardW = w; cx.notify(); }
       })
-      .child(this.board(t));
+      .child(this.board(t, cx));
   }
 }

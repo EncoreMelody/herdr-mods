@@ -5,13 +5,15 @@
 //
 // Field: { id, type, label, hint?, key?, path?, default?, ... }
 //   bool        values?: [on, off] when the key holds other values than true/false
-//   enum        options: [{ value, label }]; a value of null or "" removes the key
+//   enum        options: [{ value, label, sound? }]; a value of null or "" removes the key; sound plays on pick
 //   number      min, max, step, scale? (shown = stored / scale), unit?
 //   text        placeholder?
 //   folder-list (an array of folders with forward slashes)
 //   folder-map  (a table: an array of { name, folder }, 1 row for each name); placeholder?: of the name field
 //   key         action: the keys.json action ("mod.open:mods-hub")
 //   action      command, args?, button: the text of the button
+//               overlay?: openOverlay options ({ mod, width, height, props }). The button then opens that
+//               dialog and does not run the command: a command of a mod fails when no copy of it is on screen.
 
 import { shared, setShared } from "herdr";
 

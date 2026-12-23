@@ -20,7 +20,7 @@ const ownDialog = () => { const o = props()?.overlay; return o && shared("kanban
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -547,7 +547,7 @@ export default class CiDash extends View {
     const artifactCount = this.art.groups.reduce((sum, g) => sum + g.artifacts.length, 0);
     return v_flex().flex_none()
       .child(h_flex().h(38).flex_none().px(12).gap(8).items_center()
-        .child(div().font_semibold().flex_none().child("CI Dash"))
+        .child(div().font_medium().flex_none().child("CI Dash"))
         .when(Boolean(this.repo && this.gh?.on), (e) => e.child(machineChip(t, this.gh.on)))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.repo ? this.repo.slug : ""))
         .when(onArtifacts && !this.gh?.on, (e) => e.child(div().id("pick-folder-tip").tooltip(`Download folder: ${this.root ? this.artifactsRoot() : "(no repository)"}`)
@@ -693,7 +693,7 @@ export default class CiDash extends View {
   jobBlock(j, t) {
     const st = stateOf(j), now = Date.now();
     return v_flex().flex_none().pb(4)
-      .child(h_flex().h(28).flex_none().px(14).gap(8).items_center().font_semibold()
+      .child(h_flex().h(28).flex_none().px(14).gap(8).items_center().font_medium()
         .child(this.icon(st, t))
         .child(div().flex_1().min_w(0).truncate().child(j.name))
         .child(div().flex_none().text_size(11).text_color(t.muted).child(j.started_at ? duration(j.started_at, j.completed_at ? Date.parse(j.completed_at) : now) : "")))
@@ -757,7 +757,7 @@ export default class CiDash extends View {
         .child(v_flex().flex_none().px(14).py(12).gap(8)
           .child(h_flex().gap(8).items_center().child(this.icon(st, t))
             .when(Boolean(wf), (e) => e.child(workflowBadge(t, wf)))
-            .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title))
+            .child(div().flex_1().min_w(0).truncate().text_size(15).font_medium().child(title))
             .child(div().flex_none().text_size(11).text_color(t.dim).child(`#${run.run_number}`)))
           .child(h_flex().pl(22).flex_wrap().gap(6).items_center()
             .child(this.statePill(st, t))

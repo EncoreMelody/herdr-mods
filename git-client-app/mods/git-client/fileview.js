@@ -7,6 +7,7 @@ import { exec, theme, settings } from "herdr";
 import { READ, patchRows } from "./git.js";
 import { fileLogArgs, parseFileLog, blameArgs, parseBlame, ago } from "./refs.js";
 import { icon } from "./menu.js";
+import { segment } from "./ui.js";
 import { DiffView } from "./diffview.js";
 
 const ROW = 30, LINE = 20;
@@ -78,14 +79,12 @@ export class FileView {
 
   render(t, cx) {
     const mono = settings().font_family ?? "JetBrains Mono", parts = (this.path ?? "").split("/"), name = parts.pop();
-    const seg = (m, label) => div().id(`gf-mode-${m}`).h_full().px(8).flex().items_center().rounded(4).text_size(11.5)
-      .text_color(this.mode === m ? t.foreground : t.muted).when(this.mode === m, (e) => e.bg(t.selected))
-      .when(this.mode !== m, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover))).on_click((_e, cx) => this.setMode(m, cx)).child(label);
+    const seg = (m, label) => segment(t, `gf-mode-${m}`, this.mode === m, true).on_click((_e, cx) => this.setMode(m, cx)).child(label);
     const head = h_flex().h(36).flex_none().px(8).gap(8).items_center().border_b(1).border_color(t.border)
       .child(h_flex().id("gf-back").h(26).pl(4).pr(8).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.close(); cx.notify(); })
         .child(svg(icon("back")).size(14)).child("Back"))
-      .child(div().id("gf-name").flex_1().min_w(0).truncate().font_semibold().tooltip(this.path ?? "").child(name))
+      .child(div().id("gf-name").flex_1().min_w(0).truncate().font_bold().tooltip(this.path ?? "").child(name))
       .child(h_flex().flex_none().h(26).p(2).gap(2).rounded(6).border_1().border_color(t.border).child(seg("history", "History")).child(seg("blame", "Blame")));
     const body = v_flex().flex_1().min_h(0);
     if (this.error) return v_flex().id("gc-file").flex_1().min_h(0).child(head).child(div().p(12).text_size(12).text_color(t.ansi1).child(this.error));

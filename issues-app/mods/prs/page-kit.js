@@ -22,14 +22,14 @@ export function kit(t) {
   k.arrow = (id, glyph, onClick, enabled) => button(t, id, glyph, onClick, { small: true, disabled: !enabled });
   // A state as GitHub shows it: a filled, rounded badge with an icon.
   k.badge = (label, color, iconName) => h_flex().flex_none().gap(5).items_center().px(10).py(2).rounded_full().bg(color)
-    .text_color(t.background).text_size(fs.meta).font_semibold()
+    .text_color(t.background).text_size(fs.meta).font_medium()
     .when(Boolean(iconName), (e) => e.child(icon(iconName, t.background, 13))).child(label);
   k.pill = (text, fg) => div().flex_none().px(6).py(1).rounded(4).border_1().border_color(t.border).text_size(fs.tiny).text_color(fg ?? t.muted).child(text);
   k.label = (text) => div().flex_none().px(8).rounded_full().border_1().border_color(t.ansi3 + "88").bg(t.ansi3 + "1f").text_size(fs.tiny).text_color(t.foreground).child(text);
   k.code = (text) => div().flex_none().px(6).rounded(5).bg(t.surface).text_size(fs.meta).text_color(t.accent).font_family("Menlo").child(text);
   // A property in the sidebar: a small heading (with an optional count on the right) and its value.
   k.section = (title, body, extra) => v_flex().gap(5).min_w(0)
-    .child(h_flex().text_size(fs.tiny).font_semibold().text_color(t.muted).child(div().flex_1().child(title)).when(Boolean(extra), (e) => e.child(extra)))
+    .child(h_flex().text_size(fs.tiny).font_medium().text_color(t.muted).child(div().flex_1().child(title)).when(Boolean(extra), (e) => e.child(extra)))
     .child(body);
   k.person = (name, label = name) => h_flex().gap(6).items_center().min_w(0).text_size(fs.meta)
     .child(avatar(name, t, 20)).child(div().min_w(0).truncate().child(label ?? "Nobody"));
@@ -39,25 +39,25 @@ export function kit(t) {
     .child(avatar(who, t, 28))
     .child(v_flex().flex_1().min_w(0).rounded(8).border_1().border_color(t.border).overflow_hidden()
       .child(h_flex().gap(6).items_center().px(10).py(5).bg(t.surface).border_b_1().border_color(t.border).text_size(fs.meta).text_color(t.muted)
-        .child(div().font_semibold().text_color(t.foreground).child(who ?? "?")).child(verb).child(div().text_color(t.dim).child(at))
+        .child(div().font_medium().text_color(t.foreground).child(who ?? "?")).child(verb).child(div().text_color(t.dim).child(at))
         .when(Boolean(action), (e) => e.child(div().flex_1()).child(action)))
       .child(div().px(12).py(10).child(body)));
   // A small event between the cards: who did what, when.
   k.event = (id, who, text, at, color) => h_flex().id(id).gap(6).items_center().pl(38).text_size(fs.meta).text_color(t.muted)
     .child(div().w(8).h(8).rounded(4).flex_none().bg(color ?? t.border))
-    .child(avatar(who, t, 16)).child(div().font_semibold().text_color(t.foreground).child(who ?? "?"))
+    .child(avatar(who, t, 16)).child(div().font_medium().text_color(t.foreground).child(who ?? "?"))
     .child(div().min_w(0).truncate().child(text)).child(div().flex_none().text_color(t.dim).child(at));
   // A fact under the title (priority, points, sprint): a tinted pill with an icon. `strong`: filled in its color.
   k.chip = (iconName, text, color = t.muted, strong = false) => h_flex().flex_none().gap(5).items_center().h(22).px(8).rounded_full()
     .border_1().border_color(tint(color, strong ? "99" : "55")).bg(tint(color, strong ? "33" : "14"))
-    .text_size(fs.meta).text_color(strong ? color : t.foreground).when(strong, (e) => e.font_semibold())
+    .text_size(fs.meta).text_color(strong ? color : t.foreground).when(strong, (e) => e.font_medium())
     .when(Boolean(iconName), (e) => e.child(icon(iconName, color, 12))).child(text);
   // A small tag of a list (a version, a component).
   k.tag = (text, color = t.muted) => div().flex_none().px(7).py(1).rounded(5).bg(tint(color, "1f")).text_size(fs.tiny).text_color(color === t.muted ? t.foreground : color).child(text);
   // The Details card of the sidebar: rows of [label, value, icon?]; a falsy row is left out.
   // `fold` ({ open, toggle(cx) }, optional): a click on the title collapses or expands the rows.
   k.facts = (title, rows, fold) => v_flex().w_full().min_w(0).rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-    .child(h_flex().id(`facts-${title}`).px(12).pt(9).pb(fold && !fold.open ? 9 : 7).gap(6).items_center().text_size(fs.tiny).font_semibold().text_color(t.muted)
+    .child(h_flex().id(`facts-${title}`).px(12).pt(9).pb(fold && !fold.open ? 9 : 7).gap(6).items_center().text_size(fs.tiny).font_medium().text_color(t.muted)
       .when(Boolean(fold), (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => fold.toggle(cx)))
       .child(div().flex_1().child(title))
@@ -71,7 +71,7 @@ export function kit(t) {
   k.tabs = (current, list, pick) => h_flex().flex_none().gap(2).px(14).border_b_1().border_color(t.border).text_size(fs.meta)
     .children(list.map(([id, label, count]) => h_flex().id(`tab-${id}`).gap(6).items_center().px(10).py(7).cursor_pointer()
       .border_b_2().border_color(id === current ? t.accent : t.background)
-      .text_color(id === current ? t.foreground : t.muted).when(id === current, (e) => e.font_semibold())
+      .text_color(id === current ? t.foreground : t.muted).when(id === current, (e) => e.font_medium())
       .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => pick(id, cx))
       .child(label).when(count != null, (e) => e.child(div().px(6).rounded_full().bg(t.selected).text_size(fs.tiny).text_color(t.muted).child(String(count))))));
   // Agent spaces working on this item (links.js agentSpaces), each with its status and Go to space.
@@ -96,7 +96,7 @@ export function pageLayout(p) {
   const header = v_flex().flex_none().gap(8).px(16).pt(12).pb(10).border_b_1().border_color(t.border)
     .child(h_flex().gap(6).items_center().pr(28).child(p.nav ?? div()).child(div().flex_1()).children(p.actions))
     .child(h_flex().gap(8).items_baseline().min_w(0)
-      .child(div().min_w(0).font_semibold().text_size(fs.title + 5).line_height(1.3).child(p.title))
+      .child(div().min_w(0).font_medium().text_size(fs.title + 5).line_height(1.3).child(p.title))
       .child(div().flex_none().text_size(fs.title + 3).text_color(t.dim).child(p.key))
       // `copy(cx)` (optional): a button that copies the key.
       .when(Boolean(p.copy), (e) => e.child(div().flex_none().self_center().on_mouse_down("left", (_e, cx) => cx.stop_propagation())

@@ -209,7 +209,7 @@ export class ImageDiffView {
     const meta = [item.size ? `${item.size.w}×${item.size.h}` : null, kb(item.bytes)].filter(Boolean).join(" · ");
     return v_flex().flex_1().min_w(0).min_h(0).overflow_hidden()
       .child(h_flex().h(CARD_HEAD).flex_none().px(10).gap(8).items_center().bg(t.raised).border_b(1).border_color(t.border)
-        .child(div().px(6).py(1).rounded(4).bg(accent + "20").text_size(10.5).font_semibold().text_color(accent).child(item.label))
+        .child(div().px(6).py(1).rounded(4).bg(accent + "20").text_size(10.5).text_color(accent).child(item.label))
         .child(div().flex_1())
         .child(div().flex_none().text_size(10.5).text_color(t.muted).child(meta)))
       .child(div().flex_1().min_h(0).p(PAD).bg(t.canvas).flex().items_center().justify_center().overflow_hidden().child(pic));

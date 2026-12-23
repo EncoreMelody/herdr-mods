@@ -59,7 +59,7 @@ export function detail(pr, t, a) {
     const row = (id, c, glyph, title, sub, click) => h_flex().id(id).gap(10).items_center().px(12).py(9).border_b_1().border_color(t.border)
       .when(Boolean(click), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => click(cx)))
       .child(div().size(26).flex_none().rounded_full().bg(c).flex().items_center().justify_center().child(icon(glyph, t.background, 14)))
-      .child(v_flex().flex_1().min_w(0).child(div().font_semibold().text_size(fs.body).child(title)).child(div().text_size(fs.meta).text_color(t.muted).child(sub)));
+      .child(v_flex().flex_1().min_w(0).child(div().font_medium().text_size(fs.body).child(title)).child(div().text_size(fs.meta).text_color(t.muted).child(sub)));
     const asked = (pr.reviewers ?? []).some((r) => r.login === a.login && r.state === "REQUESTED");
     const rows = [];
     // A merged or closed pull request needs only its outcome.
@@ -194,7 +194,7 @@ export function detail(pr, t, a) {
         .when(pr.additions != null, (e) => e.child(h_flex().flex_none().gap(5).items_center().h(22).px(8).rounded_full().border_1().border_color(t.border).text_size(fs.meta)
           .child(div().text_color(t.ansi2).child(`+${pr.additions}`)).child(div().text_color(t.ansi1).child(`−${pr.deletions}`)))))
       .child(h_flex().gap(6).items_center().flex_wrap().text_size(fs.meta).text_color(t.muted)
-        .child(div().font_semibold().text_color(t.foreground).child(pr.author?.login ?? "?"))
+        .child(div().font_medium().text_color(t.foreground).child(pr.author?.login ?? "?"))
         .child(pr.state === "MERGED" ? `merged ${commits}` : `wants to merge ${commits}`).when(Boolean(pr.baseRefName), (e) => e.child("into").child(k.code(pr.baseRefName)))
         .child("from").child(k.code(pr.headRefName ?? ""))
         .child(iconButton(t, "copy-branch", "copy", (cx) => a.copyBranch(cx), { size: 24, tooltip: "Copy the branch name" }))),

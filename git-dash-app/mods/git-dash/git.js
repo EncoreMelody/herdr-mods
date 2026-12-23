@@ -26,8 +26,10 @@ export const MAX_REPOS = 400;
 
 // Long-lived branches. The panel never offers to delete them, here or on a remote.
 const PROTECTED = new Set([
-  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "release",
+  "main", "master", "develop", "development", "dev", "trunk", "staging", "production", "prod", "release",
+  "stable", "qa", "homolog",
 ]);
+export const isProtected = (name) => PROTECTED.has(String(name ?? "").toLowerCase());
 const MAX_MERGED = 20; // merged-branch candidates checked per repository
 
 const isWin = () => /^[A-Za-z]:[\\/]/.test(home());
@@ -217,7 +219,7 @@ async function findMerged(repo, base, worktrees) {
     if (!ref.startsWith(HEADS)) continue;
     const name = ref.slice(HEADS.length);
     const b = refs.get(ref);
-    if (!b || PROTECTED.has(name) || name === base.local || ref === base.ref) continue;
+    if (!b || isProtected(name) || name === base.local || ref === base.ref) continue;
     // Checked out in a linked worktree (this one or another): its delete removes the worktree.
     // Checked out in the main worktree, seen from a linked one: the main worktree stays.
     const wt = b.worktree ? linked.get(samePath(b.worktree)) : null;
@@ -227,7 +229,7 @@ async function findMerged(repo, base, worktrees) {
     let remote = null, hasUpstream = false;
     if (b.upstream.startsWith("refs/remotes/") && b.remoteRef.startsWith(HEADS)) {
       const branch = b.remoteRef.slice(HEADS.length);
-      if (b.upstream === base.ref || PROTECTED.has(branch)) {
+      if (b.upstream === base.ref || isProtected(branch)) {
         // Started from the base (git switch -c x origin/main): no evidence, and never touch the base.
       } else {
         hasUpstream = true;
@@ -341,7 +343,10 @@ export async function analyze({ path: repo, operations }, root, { fetch = false 
         if (xy[1] !== ".") r.modified += 1;
         let path = after(line, kind === "1" ? 8 : 9);
         if (kind === "2") path = path.split("\t")[0];
-        r.files.push({ state: xy.replace(/\./g, " "), path, submodule });
+        // Only ordinary gitlink modifications can be restored to HEAD.
+        const pointer = kind === "1" && submodule && /^(M[.M]|[.]M)$/.test(xy)
+          && line.startsWith("160000 160000 160000 ", 10);
+        r.files.push({ pointer, state: xy.replace(/\./g, " "), path, submodule });
       } else if (kind === "u") {
         r.conflicts += 1;
         r.files.push({ state: "UU", path: after(line, 10), submodule: false });
@@ -465,6 +470,22 @@ export function fixes(r, inUse = () => false) {
 export function commitSteps(mode, message) {
   const add = mode === "all" ? [["add", "-A"]] : mode === "tracked" ? [["add", "-u"]] : [];
   return [...add, ["commit", "-m", message]];
+}
+
+export function pointersOnly(r) {
+  return !r.error && !r.behind && !r.ahead && !r.notes.length
+    && r.files.length > 0 && r.files.every((f) => f.pointer)
+    && !pending({ ...r, staged: 0, modified: 0 });
+}
+
+export function resetPointerSteps(files) {
+  const pointers = files.filter((f) => f.pointer);
+  if (!pointers.length) return [];
+  const staged = pointers.filter((f) => f.state[0] === "M").map((f) => f.path);
+  return [
+    ...(staged.length ? [["--literal-pathspecs", "restore", "--staged", "--", ...staged]] : []),
+    ["--literal-pathspecs", "submodule", "update", "--checkout", "--", ...pointers.map((f) => f.path)],
+  ];
 }
 
 /** Git steps for a submodule pointer: "remote" updates to its remote branch, "reset" returns to the recorded commit. */

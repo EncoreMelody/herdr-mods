@@ -17,8 +17,10 @@ import { search, issue, myself, watched, extraFields, addComment, mentionable, m
 import { extraFieldNames, placeholderOf } from "./prompts.js";
 import { TOKEN_PAGE, STORE, platform } from "./jira-client.js";
 import * as github from "./github.js";
-import { rows, haystack, words, matches, ago, hash, slug } from "./rows.js";
+import { rows, haystack, words, matches, ago, hash } from "./rows.js";
+import { shortSlug, issueBranches } from "./branch-name.js";
 import { adfToMarkdown } from "./adf.js";
+import { openIssuePage, prepareDescription } from "./page-dialog.js";
 import { kit, pageLayout, PAGE_WIDE } from "./page-kit.js";
 import { LinkDialog } from "./link-dialog.js";
 import { ComponentsDialog } from "./components-dialog.js";
@@ -46,7 +48,7 @@ const offView = () => { const o = props()?.overlay; if (o) closeOverlay(o); retu
 const machineChip = (t, machine) => {
   const color = t.ansi5 || t.accent;
   const tint = /^#[0-9a-f]{6}$/i.test(color || "") ? (a) => color + a : () => color;
-  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_semibold()
+  return h_flex().id("machine-chip").h(20).px(7).gap(4).flex_none().max_w(140).items_center().rounded(6).text_size(11).font_medium()
     .bg(tint("26")).border_1().border_color(tint("66")).text_color(color)
     .tooltip(`On ${machine}`)
     .child(svg("mods/workspace-chrome/server.svg").size(11).flex_none())
@@ -193,7 +195,14 @@ export default class SpaceIssues extends View {
         : dialog === "field" ? FieldMenu
         : dialog === "row" ? RowMenu
         : AgentDialog;
-      this.dialog = cx.new(Cmp, props());
+      try {
+        this.dialog = cx.new(Cmp, props());
+      } catch (e) {
+        notify({ title: "Could not open dialog", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
+        const o = props()?.overlay;
+        if (o) closeOverlay(o);
+        throw e;
+      }
       return;
     }
     // This copy's id: Start agent of a row's menu (row-menu.js) comes back only to the list that opened it.
@@ -249,7 +258,18 @@ export default class SpaceIssues extends View {
       if (this.stale || contextKey(this.space()) !== this.context) this.refresh(cx);
     });
     // Key commands from keys.json ("issues.down"), also reachable with `herdr-app do`.
-    cx.spawn(async (cx) => { try { for (;;) this.command(await nextCommand(), cx); } catch { /* the copy is closing */ } });
+    cx.spawn(async (cx) => {
+      try {
+        for (;;) {
+          const name = await nextCommand();
+          try {
+            this.command(name, cx);
+          } catch (e) {
+            notify({ title: `Issues command "${name}" failed`, body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 5000 });
+          }
+        }
+      } catch { /* the copy is closing */ }
+    });
   }
 
   scheduleScrollCheck(cx) {
@@ -293,7 +313,13 @@ export default class SpaceIssues extends View {
     const list = this.items().items.filter((x) => !x.group).map((x) => byKey.get(x.data.key)).filter(Boolean);
     const kids = {};
     for (const x of this.issues) if (x.fields.parent) (kids[x.fields.parent.key] ??= []).push({ key: x.key, summary: x.fields.summary, done: false });
-    openPageDialog("issues", { key: i.key, list: list.length ? list : [i], repo: this.repo, github: this.github, kids, page: this.pages.get(pageKey(i)) ?? null });
+    const base = { key: i.key, list: list.length ? list : [i], repo: this.repo, github: this.github, kids };
+    const cached = this.pages.get(pageKey(i)) ?? null;
+    try {
+      openIssuePage(openPageDialog, i, base, cached);
+    } catch (e) {
+      notify({ title: `Could not open ${i.key}`, body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
+    }
   }
 
   command(name, cx) {
@@ -368,7 +394,9 @@ export default class SpaceIssues extends View {
       try {
         const c = await context(space);
         if (!current()) return;
+        const repoChanged = JSON.stringify(this.repo) !== JSON.stringify(c.repo);
         this.repo = c.repo; this.github = c.github;
+        if (repoChanged && this.open) cx.notify(this.pageView);
         const linked = await projects(c);
         if (!current()) return;
         this.projects = linked.projects; this.from = linked.from;
@@ -549,6 +577,7 @@ export default class SpaceIssues extends View {
     page.me = me;
     // The story points field of this issue's edit screen (a site can have two; a project uses one).
     page.pointsField = edits ? mf.points.find((id) => edits.has(id)) ?? null : null;
+    page.sprintField = mf.sprint ?? null;
     // What the Details card and the chips under the title show (Jira; GitHub has none of it).
     const pf = page.fields;
     const points = mf.points.map((id) => pf[id]).find((v) => typeof v === "number");
@@ -570,7 +599,8 @@ export default class SpaceIssues extends View {
     // Converted once here, not on every render (Herdr renders on any live change): the
     // description, then comments and events in time order.
     const comments = page.fields.comment?.comments ?? [];
-    page.md = { description: short(text(page.fields.description)), descLong: longText(text(page.fields.description)), count: comments.length };
+    const desc = prepareDescription(page.fields);
+    page.md = { description: short(desc), descLong: longText(desc), count: comments.length };
     // A reply (Jira's parentId) goes under the first comment of its thread, in time order.
     // A reply whose thread starts before the shown comments stands alone.
     const shown = comments.slice(-COMMENTS).map((c) => {
@@ -745,39 +775,76 @@ export default class SpaceIssues extends View {
   }
 
   dispatch(i, page) {
-    const title = page.fields.summary;
-    // From a page dialog: the agent's dialog takes its place.
-    if (this.only) closeOverlay(props().overlay);
-    const f = page.fields, branch = isGithub(i) ? `agent/issue-${i.number}-${slug(title)}-${hash(`github-${i.repo}-${i.number}`)}`
-      : `agent/${i.key}-${slug(title)}-${hash(`jira-${i.site}-${i.key}`)}`;
-    const tab = `${i.key} ${title}`.slice(0, 60);
-    openAgentDialog("issues", {
-      kind: "issue", repo: this.repo.main, on: this.repo.on, key: i.key, title, icon: issueKind(f.issuetype?.name, f.labels ?? []),
-      jira: isGithub(i) ? null : {
-        site: i.site,
-        key: i.key,
-        url: browse(i),
-        me: page.me ?? null,
-        status: f.status?.name ?? "",
-        statusCategory: f.status?.statusCategory?.key ?? "",
-        assignee: f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null,
-        points: page.meta?.points ?? null,
-        pointsField: page.pointsField ?? null,
-        components: page.meta?.components ?? [],
-        versions: (page.meta?.versions ?? []).map((v) => v.name),
-        actionContext: { repo: this.repo, space: this.fileSpace(), issue: i, page },
-      },
-      vars: {
-        key: isGithub(i) ? `${i.repo}${i.key}` : i.key, title, url: browse(i), type: f.issuetype?.name ?? "", status: f.status?.name ?? "",
-        priority: f.priority?.name ?? "", labels: (f.labels ?? []).join(", "), description: text(f.description) || "(no description)", tracker: home(i),
-        // The extra fields: each by its placeholder ("none" when empty or not on this issue), and all in {fields}.
-        ...Object.fromEntries(extraFieldNames().map((n) => [placeholderOf(n), ""])),
-        ...Object.fromEntries((page.extra ?? []).map((x) => [x.ph, x.text])),
-        fields: (page.extra ?? []).filter((x) => x.text).map((x) => `## ${x.name}\n\n${x.text}`).join("\n\n"),
-      },
-      // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
-      branches: { work: branch, plan: branch.replace(/^agent\//, "agent/plan-"), investigate: branch.replace(/^agent\//, "agent/investigate-") }, tabs: { work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
-    });
+    if (!this.repo?.main) {
+      notify({ title: "Could not open Start agent", body: "No git repository found for this space. Refresh the list and try again.", level: "warning", timeout: 5000 });
+      return;
+    }
+    try {
+      const f = page?.fields ?? i?.fields ?? {};
+      const title = f.summary ?? "";
+      // From a page dialog: the agent's dialog takes its place.
+      if (this.only) closeOverlay(props().overlay);
+      const branchId = isGithub(i) ? `issue-${i.number}` : i.key;
+      // A title without Latin letters or digits gives no slug: a hash takes its place.
+      const branches = issueBranches(branchId, shortSlug(title) || hash(`${i.site ?? i.repo}-${branchId}`));
+      const tab = `${i.key} ${title}`.slice(0, 60);
+      const descMd = text(f.description) || "(no description)";
+      const sp = this.fileSpace();
+      const slimSpace = sp ? {
+        id: sp.id, name: sp.name, folder: sp.folder, machine: sp.machine ?? null,
+        branch: sp.branch ?? null, tabs: (sp.tabs ?? []).map((t) => ({ id: t.id })),
+      } : null;
+      const slimFields = {
+        summary: title,
+        issuetype: f.issuetype ? { name: f.issuetype.name ?? "" } : null,
+        status: f.status ? { name: f.status.name ?? "" } : null,
+        priority: f.priority ? { name: f.priority.name ?? "" } : null,
+        labels: f.labels ?? [],
+      };
+      const slimIssue = { key: i.key, site: i.site, repo: i.repo ?? "", url: i.url ?? browse(i), fields: slimFields };
+      const slimPage = { fields: { ...slimFields, description: descMd }, extra: (page?.extra ?? []).map((x) => ({ name: x.name, ph: x.ph, text: x.text })) };
+      const activeBoards = isGithub(i) ? [] : [...new Set(
+        (this.issues ?? this.only?.list ?? [])
+          .filter((x) => x?.site === i.site && x.sprint?.state === "active" && x.sprint.board != null)
+          .map((x) => x.sprint.board),
+      )];
+      const issueSprint = page?.meta?.sprint ?? i.sprint ?? null;
+      const hintBoard = issueSprint?.board ?? (activeBoards.length === 1 ? activeBoards[0] : null);
+      openAgentDialog("issues", {
+        kind: "issue", repo: this.repo.main, on: this.repo.on, key: i.key, title, icon: issueKind(f.issuetype?.name, f.labels ?? []),
+        jira: isGithub(i) ? null : {
+          site: i.site,
+          key: i.key,
+          url: browse(i),
+          me: page?.me ?? null,
+          status: f.status?.name ?? "",
+          statusCategory: f.status?.statusCategory?.key ?? "",
+          assignee: f.assignee ? { accountId: f.assignee.accountId ?? "", name: f.assignee.displayName ?? "" } : null,
+          points: page?.meta?.points ?? null,
+          pointsField: page?.pointsField ?? null,
+          sprint: issueSprint,
+          sprintField: page?.sprintField ?? null,
+          isSubtask: Boolean(f.issuetype?.subtask),
+          hintBoard,
+          components: page?.meta?.components ?? [],
+          versions: (page?.meta?.versions ?? []).map((v) => v.name),
+          actionContext: { repo: this.repo, space: slimSpace, issue: slimIssue, page: slimPage },
+        },
+        vars: {
+          key: isGithub(i) ? `${i.repo}${i.key}` : i.key, title, url: browse(i), type: f.issuetype?.name ?? "", status: f.status?.name ?? "",
+          priority: f.priority?.name ?? "", labels: (f.labels ?? []).join(", "), description: descMd, tracker: home(i),
+          // The extra fields: each by its placeholder ("none" when empty or not on this issue), and all in {fields}.
+          ...Object.fromEntries(extraFieldNames().map((n) => [placeholderOf(n), ""])),
+          ...Object.fromEntries((page?.extra ?? []).map((x) => [x.ph, x.text])),
+          fields: (page?.extra ?? []).filter((x) => x.text).map((x) => `## ${x.name}\n\n${x.text}`).join("\n\n"),
+        },
+        // A branch per mode (agent/plan-…, agent/investigate-…), so planning and then working on one issue don't collide.
+        // The SDD flow does the work, so it takes the branch of the work.
+        branches, branchId, tabs: { sdd: tab, work: tab, plan: `Plan ${tab}`.slice(0, 60), investigate: `Investigate ${tab}`.slice(0, 60) },
+      });
+    } catch (e) {
+      notify({ title: "Could not open Start agent", body: String(e?.message ?? e).slice(0, 300), level: "error", timeout: 6000 });
+    }
   }
 
   // One row from its item and the styles `render` picked once (`s`). Built once per
@@ -790,7 +857,7 @@ export default class SpaceIssues extends View {
       .bg(d.active ? s.activeBg : t.raised).text_color(d.active ? t.accent : t.muted).child(d.status);
     const blocked = (e) => (d.blocked ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(t.border).text_size(fs.tiny).text_color(t.ansi1).child("blocked")) : e);
     const reopened = (e) => (d.reopened
-      ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(tint(t.ansi3, "66")).bg(tint(t.ansi3, "1a")).text_size(fs.tiny).font_semibold().text_color(t.ansi3)
+      ? e.child(div().flex_none().px(6).py(1).rounded(4).border_1().border_color(tint(t.ansi3, "66")).bg(tint(t.ansi3, "1a")).text_size(fs.tiny).font_medium().text_color(t.ansi3)
           .tooltip("This issue was reopened").child("reopened"))
       : e);
     const count = (e) => (collapsed && hidden > 0
@@ -838,7 +905,8 @@ export default class SpaceIssues extends View {
   // Herdr calls this when the copy goes (only on this root view, never on the dialogs made with
   // cx.new). A page dialog or a Link space / Start agent / Prompts dialog (closed with Esc, × or a
   // click beside it) hands the keyboard back to the list, else keys would go to a terminal.
-  async close() { if (this.only || this.dialog) run("issues.focus"); }
+  // A dialog that PowerMods opened has no list to go back to ("issues.focus" would fail).
+  async close() { if ((this.only || this.dialog) && props()?.from !== "hub") run("issues.focus"); }
 
   // Goes to an agent's space; a page dialog closes first, so it doesn't cover that space.
   go(id) {
@@ -977,7 +1045,7 @@ export default class SpaceIssues extends View {
         .when(!gh && Boolean(p?.me) && f.assignee?.accountId !== p?.me, (e) => e.child(button(t, "assign-me", this.assigning ? "Assigning…" : "Assign to me",
           (cx) => this.assignMe(i, cx), { kind: "link", small: true, disabled: Boolean(this.assigning), tooltip: "Make you the assignee of this issue" }))), "user"],
       reporter && [gh ? "Author" : "Reporter", k.person(reporter), "user"],
-      prio && ["Priority", div().text_color(urgent ? prioColor : t.foreground).when(urgent, (e) => e.font_semibold()).child(prio), "flag"],
+      prio && ["Priority", div().text_color(urgent ? prioColor : t.foreground).when(urgent, (e) => e.font_medium()).child(prio), "flag"],
       !gh && ["Story points", this.pointsEdit === i.key ? this.pointsEditor(t, i)
         : div().id("points-value").when(Boolean(p?.pointsField), (e) => e.cursor_pointer().tooltip("Click to change the story points")
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.editPoints(i, m.points, cx)))
@@ -1067,7 +1135,7 @@ export default class SpaceIssues extends View {
       if (!actRunning) return k.button("issue-actions", "Actions", openAct, { icon: "zap" });
       const label = (actRun.steps?.length ?? 0) > 1 ? `Actions · ${actRun.stepIndex + 1}/${actRun.steps.length}` : "Actions…";
       return h_flex().id("issue-actions").h(30).px(12).gap(6).flex_none().items_center().rounded(8)
-        .text_size(12).font_semibold().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
+        .text_size(12).font_medium().text_color(t.accent).border_1().border_color(t.accent).bg(tint(t.accent, "18"))
         .cursor_pointer().hover((s) => s.bg(tint(t.accent, "2e")))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => openAct())
@@ -1092,7 +1160,7 @@ export default class SpaceIssues extends View {
         // Fetches this issue again: fields, comments, pull requests.
         iconButton(t, "issue-refresh", "refresh", (cx) => this.load(i, cx), { spin: Boolean(this.pageLoading), tooltip: "Refresh this issue" }),
         // Jira only: the moves of its workflow (the one write of this mod).
-        ...(!gh ? [k.button("issue-move", `Move · ${f.status?.name ?? "?"}`, () => this.openMove(i, f.status?.name ?? ""), { icon: "pending" })] : []),
+        ...(!gh ? [this.moveButton(t, i, f.status?.name)] : []),
         ...(actButton ? [actButton] : []),
         k.button("issue-open", `Open in ${home(i)}`, () => openUrl(browse(i))),
         ...(lead ? [
@@ -1171,7 +1239,7 @@ export default class SpaceIssues extends View {
       return h_flex().id(`act-banner-${i.key}`).gap(8).items_center().px(12).py(8).rounded(8)
         .border_1().border_color(tint(t.accent, "66")).bg(tint(t.accent, "12"))
         .child(svg(SPINNER).size(14).flex_none().text_color(t.accent).spin(900))
-        .child(div().flex_1().min_w(0).text_size(fs.meta).font_semibold()
+        .child(div().flex_1().min_w(0).text_size(fs.meta).font_medium()
           .child(r.status === "awaiting_verification" ? `Verifying ${step?.name ?? r.label}${stepInfo}…` : `Running ${step?.name ?? r.label}${stepInfo} in background…`))
         .when(Boolean(r.outputPath), (e) => e.child(button(t, "banner-log", "Log", () => openActionLogDialog("issues", {
           runKey, spaceId: this.fileSpace()?.id ?? null, repoMain: this.repo?.main ?? null, repoOn: this.repo?.on ?? null,
@@ -1188,7 +1256,7 @@ export default class SpaceIssues extends View {
       .border_1().border_color(tint(col, "66")).bg(tint(col, "12"))
       .child(h_flex().gap(6).items_center()
         .child(icon("alert", col, 14))
-        .child(div().flex_1().min_w(0).font_semibold().text_size(fs.meta).text_color(col).child(heading))
+        .child(div().flex_1().min_w(0).font_medium().text_size(fs.meta).text_color(col).child(heading))
         .child(button(t, "banner-dismiss", "Dismiss", (cx) => { dismissRun(runKey); cx.notify(this.pageView); }, { kind: "link", small: true })))
       .when(Boolean(r.reason), (e) => e.child(div().text_size(fs.meta).text_color(t.foreground).child(r.reason)))
       .child(h_flex().gap(6).flex_wrap()
@@ -1497,9 +1565,17 @@ export default class SpaceIssues extends View {
     });
   }
 
-  // The Move menu of a Jira issue: a popup of this mod (transition.js) under the pointer.
-  openMove(i, status) {
-    openOverlay({ mod: "issues", kind: "popup", width: 300, props: { dialog: "transition", site: i.site, key: i.key, status } });
+  moveButton(t, i, status) {
+    // Clicks lack coordinates, and the layout's pointer can be stale inside a dialog.
+    const open = () => openOverlay({
+      mod: "issues", kind: "popup", width: 300, at: this.moveAt ?? "pointer",
+      props: { dialog: "transition", site: i.site, key: i.key, status: status ?? "" },
+    });
+    return button(t, "issue-move", `Move · ${status ?? "?"}`, open, { icon: "pending" })
+      .on_mouse_down("left", ({ bounds, position }, cx) => {
+        cx.stop_propagation();
+        this.moveAt = bounds ? { x: bounds.x, y: bounds.y + bounds.height + 4 } : position;
+      });
   }
 
   // The Fix versions or Components menu of a Jira issue: a popup of this mod (field-menu.js).
@@ -1550,7 +1626,7 @@ export default class SpaceIssues extends View {
     const source = this.projects.map((p) => (isGithub(p) ? `GitHub ${p.repo}` : p.key)).join(", ")
       + (this.from === "guess" ? " (guessed)" : this.from === "file" ? " (.herdr/jira.toml)" : this.from === "default" ? " (default)" : "");
     const heading = (g) => h_flex().h(fs.head).flex_none().px(10).gap(6).items_end().text_size(fs.meta).text_color(t.dim)
-      .child(div().font_semibold().child(g.label)).child(div().child(g.count));
+      .child(div().font_medium().child(g.label)).child(div().child(g.count));
     const s = { t, keyW, activeBg: t.accent + "30", two: this.width < ROOMY, keys: this.keys, cursor: this.cursor, tree, agents: agentSpaces(this.repo?.main).issues, actionRuns: allRuns() };
     const issue = (key) => this.issues.find((x) => x.key === key);
     // A plain list, built once per render. A virtual list calls its row builder for every
@@ -1591,12 +1667,12 @@ export default class SpaceIssues extends View {
       .border_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? tint(t.ansi3, "66") : t.border)
       .bg(this.reopened ? tint(t.ansi3, "26") : t.background)
       .text_color(this.reopened ? t.ansi3 : reopenedCount > 0 ? t.foreground : t.muted)
-      .when(this.reopened, (e) => e.font_semibold())
+      .when(this.reopened, (e) => e.font_medium())
       .hover((s) => s.bg(this.reopened ? tint(t.ansi3, "38") : t.hover))
       .tooltip("Show only reopened Jira issues (works with All, Assigned, Created, Watching, Recent, Sprint and Repo). Configure extra statuses in PowerMods → Settings → Issues.")
       .on_click((_e, cx) => this.pickReopened(cx))
       .child("Reopened")
-      .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_semibold().text_color(t.ansi3).child(String(reopenedCount))));
+      .when(reopenedCount > 0, (e) => e.child(div().px(5).rounded(8).bg(tint(t.ansi3, this.reopened ? "33" : "22")).text_size(fs.tiny).font_medium().text_color(t.ansi3).child(String(reopenedCount))));
     // A wrapped row: the sprint chips go under the filters in a narrow panel. GitHub has no sprints.
     const filters = h_flex().w_full().flex_wrap().gap(6).items_center().child(segmented("filter", [["assigned", "Assigned"], ["created", "Created"], ["mentioned", watching ? "Watching" : "Mentioned"], ["recent", "Recent"]], this.filter, (id, cx) => {
       this.filter = id;
@@ -1612,6 +1688,7 @@ export default class SpaceIssues extends View {
         (cx) => this.foldAll(!allCollapsed, cx), { tooltip: allCollapsed ? "Expand all" : "Collapse all" })));
     // Refresh (a spinner while loading), the cog and × in a window: the icon buttons of the kit.
     const search = div().min_w(0).px(8).py(3).rounded(6).border_1().border_color(t.input).text_size(fs.meta)
+      .on_mouse_down("left", (_e, cx) => { try { this.search.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
       .on_key_down((e, cx) => {
         if (e.key !== "escape") return;
         if (this.search.value()) { this.search.set_value(""); this.query = ""; cx.notify(); cx.stop_propagation(); }
@@ -1626,6 +1703,8 @@ export default class SpaceIssues extends View {
       .on_key_down((e, cx) => {
         // The comment box has the keyboard: only Esc is the list's.
         if (this.typing && e.key !== "escape") return;
+        // Leave editing and navigation keys to the search field while it has focus.
+        if (this.searching && e.key !== "escape") return;
         // In a split Up and Down step through the issues, the page following along.
         if (this.open && inSplit && (e.key === "down" || e.key === "up")) { this.move(e.key === "down" ? 1 : -1, cx); const i = this.issues.find((x) => x.key === this.cursor); if (i) this.load(i, cx); }
         else if (this.open) { if (e.key === "escape") this.back(cx); else if (!this.pageKey(e, cx)) return; }
@@ -1659,7 +1738,7 @@ export default class SpaceIssues extends View {
         // (the search field stops its own press and keeps it).
         .on_mouse_down("left", (_e, cx) => { try { this.handle.focus(); } catch { /* best effort */ } cx.stop_propagation(); })
         .child(h_flex().gap(8).items_center()
-          .when(!dock, (e) => e.child(div().flex_none().font_semibold().child("Issues")))
+          .when(!dock, (e) => e.child(div().flex_none().font_medium().child("Issues")))
           .when(Boolean(this.repo?.on), (e) => e.child(machineChip(t, this.repo.on)))
           .child(div().flex_1().min_w(0).text_size(fs.meta).text_color(t.dim).truncate().child(this.loading && this.issues.length ? `${source} · Refreshing…` : source))
           .when(wide, (e) => e.child(search.w(220)))

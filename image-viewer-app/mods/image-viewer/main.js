@@ -162,7 +162,7 @@ export default class ImageViewer extends View {
     if (kitOff()) return offView();
     const t = theme(), zoomable = Boolean(this.size);
     const bar = h_flex().h(42).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(div().font_semibold().flex_none().child("Image"))
+      .child(div().font_medium().flex_none().child("Image"))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
         .child(this.status === "ready" ? [this.name(), this.size ? `${this.size.w}×${this.size.h}` : null, kb(this.bytes)].filter(Boolean).join(" · ") : this.name()))
       .when(this.files.length > 1, el => el

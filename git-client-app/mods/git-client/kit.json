@@ -1,9 +1,49 @@
 {
   "app": "git-client-app",
-  "description": "A Git client in one panel: stage files and hunks, commit (amend, commit all, push, an AI message), the commit graph with a search, branches, tags, remotes, worktrees, stashes, a file's history and blame, and an agent for merge conflicts. Fetch, pull and push from its bar, or update a submodule to a remote branch you choose.",
+  "description": "Stage files and hunks, commit with an optional AI message, fetch, pull, push, review file history and blame, and manage branches, pull requests, tags, remotes, worktrees, stashes and submodules. Filter the changed files, search the commit graph or drag branches to merge, fast-forward, rebase or ask an agent to merge and resolve conflicts.",
   "readme": "https://github.com/dougcunha/herdr-mods/tree/main/git-client-app",
   "credit": { "text": "Based on Git Graph for Herdr by rabeeh-ta (MIT license).", "url": "https://github.com/rabeeh-ta/herdr-git-graph" },
   "settings": [
+    {
+      "id": "graphStyle",
+      "type": "enum",
+      "key": "git-client.graphStyle",
+      "default": "full",
+      "label": "Graph style",
+      "hint": "Full shows author avatars, rounded-elbow rails, lane ribbons and a dedicated Refs column in wide panels. Compact keeps the classic dense rows and inline labels.",
+      "options": [
+        { "value": "full", "label": "Full (avatars and refs column)" },
+        { "value": "compact", "label": "Compact (classic)" }
+      ]
+    },
+    {
+      "id": "inspectorPosition",
+      "type": "enum",
+      "key": "git-client.inspectorPosition",
+      "default": "bottom",
+      "label": "Changed files panel",
+      "hint": "In a wide panel: the changed files, commit details and stash under the graph, or in a column at its right. On the right, a commit shows its message above its files, and a click on a file opens its diff in a window. The button in the panel's header switches it too. Right-click the grid header to show or hide columns.",
+      "options": [
+        { "value": "bottom", "label": "Bottom" },
+        { "value": "right", "label": "Right (vertical)" }
+      ]
+    },
+    {
+      "id": "fileFuzzy",
+      "type": "bool",
+      "key": "git-client.fileFuzzy",
+      "default": true,
+      "label": "Fuzzy file filter",
+      "hint": "The filter of the changed files finds letters in order, with gaps (chjs finds changes.js). Off: it finds the exact text. The Fuzzy switch next to the filter changes it too."
+    },
+    {
+      "id": "avatars",
+      "type": "bool",
+      "key": "git-client.avatars",
+      "default": true,
+      "label": "Load author avatars",
+      "hint": "Fetch author pictures from GitHub noreply addresses and Gravatar (SHA-256) in the background and cache them locally. Initials show immediately and offline."
+    },
     {
       "id": "view",
       "type": "enum",

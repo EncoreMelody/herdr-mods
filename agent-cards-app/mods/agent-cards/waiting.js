@@ -55,9 +55,9 @@ const text = (content) => (typeof content === "string" ? content
 
 /** The background subagents and shell commands of a transcript that have not finished.
  *  Returns [{ id, kind, description, since }] (`kind`: "agent" or "shell"; `since`: ms since the epoch, or 0). */
-export function scanTranscript(transcript) {
-  const calls = new Map(); // tool_use id -> { kind, description }
-  const agents = new Map(); // agentId or shell id -> { kind, toolUseId, since, last, pending }
+export function scanTranscript(transcript, state = {}) {
+  const calls = state.calls ??= new Map(); // tool_use id -> { kind, description }
+  const agents = state.agents ??= new Map(); // agentId or shell id -> { kind, toolUseId, since, last, pending }
   for (const line of String(transcript).split("\n")) {
     if (line.startsWith('{"type":"api-request')) continue; // request dumps: big and of no use here
     if (line.includes('"type":"tool_use"') && (AGENT_TOOLS.some((n) => line.includes(n)) || SHELL_MARKS.some((n) => line.includes(n)) || STOP_MARKS.some((n) => line.includes(n)))) {
@@ -150,7 +150,70 @@ export const machineOf = (address) => {
 // The words that mark the transcript lines `scanTranscript` reads. A remote transcript is filtered with them.
 const MARKS = ['"name":"Agent"', '"name":"Task"', '"name":"Bash"', '"name":"PowerShell"', '"name":"KillShell"', '"name":"KillBash"',
   "Async agent launched", "Command running in background", "<task-notification>"];
-// The scripts contain no backslash: the way to a remote machine can drop it.
+// Local Claude transcripts are append-only JSONL. Keep only matching records in the
+// mod and resume at a complete line, even if Claude was writing during the read.
+const READ_TRANSCRIPT = String.raw`
+const fs = require("node:fs");
+const [file, limit, marks, previous] = JSON.parse(process.argv[1]);
+const fd = fs.openSync(file, "r");
+const { dev, ino, birthtimeMs, size, mtimeMs } = fs.fstatSync(fd);
+const id = [dev, ino, birthtimeMs].join("/");
+const lines = [];
+let pos = 0;
+const resume = size <= limit && previous && id === previous.id && size >= previous.size &&
+  (size > previous.size || mtimeMs === previous.mtimeMs);
+if (size <= limit) {
+  if (resume) pos = previous.pos;
+  let offset = pos;
+  const buf = Buffer.allocUnsafe(65536);
+  let parts = [];
+  while (offset < size) {
+    const n = fs.readSync(fd, buf, 0, Math.min(size - offset, buf.length), offset);
+    if (!n) throw Error("Transcript truncated");
+    let start = 0;
+    for (let i = 0; i < n; i++) {
+      if (buf[i] !== 10) continue;
+      const tail = buf.subarray(start, i);
+      const line = parts.length ? Buffer.concat([...parts, tail]).toString() : tail.toString();
+      parts = [];
+      if (!line.startsWith('{"type":"api-request') && marks.some(m => line.includes(m))) lines.push(line);
+      start = i + 1;
+      pos = offset + start;
+    }
+    if (start < n) parts.push(Buffer.from(buf.subarray(start, n)));
+    offset += n;
+  }
+  if (parts.length) {
+    const line = Buffer.concat(parts).toString();
+    try {
+      JSON.parse(line);
+      if (marks.some(m => line.includes(m))) lines.push(line);
+      pos = size;
+    } catch { /* retry the unfinished record */ }
+  }
+}
+fs.closeSync(fd);
+process.stdout.write(JSON.stringify({ resume: !!resume, cursor: { id, size, mtimeMs, pos }, lines }));
+`;
+
+async function localScan(path, exec, kept) {
+  if (exec) {
+    try {
+      const args = [path, MAX_TRANSCRIPT, [...MARKS, '"name":"TaskStop"'], kept?.cursor];
+      const result = await exec("node", ["-e", READ_TRANSCRIPT, JSON.stringify(args)], { timeout: 10000 });
+      if (result.code === 0) {
+        const { resume, cursor, lines } = JSON.parse(result.stdout);
+        if (resume && !lines.length) return { ...kept, cursor };
+        const state = resume ? kept.state : {};
+        return { cursor, state, items: scanTranscript(lines.join("\n"), state) };
+      }
+    } catch { /* Node is optional. */ }
+  }
+  const body = await fs.readFile(path, "utf8");
+  return { items: body.length <= MAX_TRANSCRIPT ? scanTranscript(body) : [] };
+}
+
+// The remote scripts avoid backslashes because a remote shell may drop them.
 const shq = (s) => `'${String(s).replace(/'/g, `'"'"'`)}'`;
 // PowerShell also takes the curly quotes ‘ ’ ‚ ‛ as single quotes: they are doubled too.
 const psq = (s) => `'${String(s).replace(/['\u2018-\u201B]/g, "$&$&")}'`;
@@ -336,12 +399,10 @@ export class WaitingTracker {
       return this.alive(withShellStatus(items, registry, session.sessionId), now);
     }
     const path = await this.transcriptPath(session, roots);
-    if (path) {
-      let body = "";
-      try { body = await fs.readFile(path, "utf8"); } catch {}
-      if (body.length <= MAX_TRANSCRIPT) items = scanTranscript(body);
-    }
-    this.scans.set(candidate.address, { turn: candidate.turn, sessionId: session.sessionId, items });
+    if (!path) return this.alive(withShellStatus([], registry, session.sessionId), now);
+    const scan = await localScan(path, this.exec, kept?.path === path ? kept : null);
+    items = scan.items;
+    this.scans.set(candidate.address, { ...scan, path, turn: candidate.turn, sessionId: session.sessionId });
     return this.alive(withShellStatus(items, registry, session.sessionId), now);
   }
 
@@ -376,8 +437,16 @@ export class WaitingTracker {
           roots = await this.configRoots();
           registry = await this.registry(roots);
         }
-        const results = await Promise.all(list.map((c) => this.pending(c, roots, registry, now, recheck.has(c.address), machine, windows).catch(() => [])));
-        list.forEach((c, i) => found.set(c.address, results[i]));
+        // Bound concurrent transcript reads, including the full-file fallback.
+        let i = 0;
+        const worker = async () => {
+          while (i < list.length) {
+            const c = list[i++];
+            const items = await this.pending(c, roots, registry, now, recheck.has(c.address), machine, windows).catch(() => []);
+            found.set(c.address, items);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(2, list.length) }, worker));
       }));
       for (const c of candidates) { // in the order of `candidates`, so the comparison below is stable
         const items = found.get(c.address) ?? [];

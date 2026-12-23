@@ -148,15 +148,21 @@ const lists = { conflict: [], unstaged, staged };
     labels({ kind: "files", side: "staged", files: [{ path: "a.txt", untracked: false, status: "M" }, { path: "b.txt", untracked: false, status: "A" }] }),
     ["Unstage 2 files", "Stash 2 files…", "Stop tracking 2 files…", "Copy 2 paths"],
   );
+  const files = ["a.txt", "b.txt"].map((path) => ({ path, untracked: false, status: "U" }));
+  const multiple = { kind: "files", side: "conflict", files };
+  const single = { kind: "file", side: "conflict", file: files[0] };
+  assert.deepEqual(labels(multiple),
+    ["Keep ours for 2 files", "Accept theirs for 2 files", "Resolve 2 files in merge tool", "Mark 2 files resolved (stage)", "Copy 2 paths"]);
   assert.deepEqual(
-    labels({ kind: "files", side: "conflict", files: [{ path: "a.txt", untracked: false, status: "U" }, { path: "b.txt", untracked: false, status: "U" }] }),
-    ["Keep ours for 2 files", "Accept theirs for 2 files", "Mark 2 files resolved (stage)", "Copy 2 paths"],
-  );
-  assert.deepEqual(
-    G.menuFor({ kind: "file", side: "conflict", file: { path: "a.txt", untracked: false, status: "U" } }, { ...c, opSides: { ours: { ref: "master" }, theirs: { ref: "NET10" } } })
+    G.menuFor(single, { ...c, opSides: { ours: { ref: "master" }, theirs: { ref: "NET10" } } })
       .filter((i) => !i.separator).map((i) => i.label),
-    ["Keep ours (master)", "Accept theirs (NET10)", "Mark resolved (stage)", "File history", "Blame", "Open file", "Copy path"],
+    ["Keep ours (master)", "Accept theirs (NET10)", "Resolve in merge tool", "Mark resolved (stage)", "File history", "Blame", "Open file", "Copy path"],
   );
+  for (const [target, paths] of [[single, ["a.txt"]], [multiple, ["a.txt", "b.txt"]]]) {
+    const mergeTool = (ctx) => G.menuFor(target, ctx).find((i) => i.action?.type === "mergeTool");
+    assert.deepEqual(mergeTool(c).action, { type: "mergeTool", paths });
+    assert.equal(mergeTool({ ...c, on: "remote" }), undefined, "the merge tool only runs locally");
+  }
 }
 
 // ---- Disposable repo execution: bulk stage, unstage, discard, ignoreMany, untrackMany

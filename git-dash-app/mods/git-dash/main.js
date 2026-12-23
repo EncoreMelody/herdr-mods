@@ -1,9 +1,10 @@
-// Git Dash for the Herdr app: the pending work of every Git repository under
+// Cleanup Dash for the Herdr app: the pending work of every Git repository under
 // one or more base folders. Port of git-pendencias.py.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, pickFolder, run, panes, spaces, layout, openOverlay, notify, home, nextCommand, closeOverlay, window } from "herdr";
-import { findRepos, analyze, mapLimit, pending, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
+import { Discovery, progressUpdates } from "./refresh.js";
+import { findRepos, analyze, mapLimit, pending, pointersOnly, resetPointerSteps, severity, fixes, commitSteps, submoduleSteps, discardSteps, ignoreChoices, addIgnoreLine, runSteps, removedBy, samePath, show, MAX_REPOS } from "./git.js";
 import { icon, mono, pill, searchBox, busy, filterChip, iconButton, button, smallButton, tint, dialogKeys } from "./ui.js";
 import { WtTab, WT_STR } from "./wt-view.js";
 
@@ -55,18 +56,17 @@ const nativePath = (p) => {
   if (h && (samePath(s) === samePath(h) || samePath(s).startsWith(`${samePath(h)}/`))) s = `~${s.slice(h.length)}`;
   return /^[A-Za-z]:[\\/]/.test(home()) ? s.replace(/\//g, "\\") : s;
 };
-const WORKERS = 12; // repositories analyzed at once
 const AUTO_MS = 5 * 60 * 1000; // a silent refresh when the data is this old
 const MAX_FILES = 12;
 
 const STR = {
   en: {
-    title: "Git Dash", choose: "Choose folder", refresh: "Refresh",
+    title: "Cleanup Dash", choose: "Choose folder", refresh: "Refresh",
     pickTitle: "Choose a folder with your repositories",
-    pickHint: "Git Dash looks for Git repositories inside it, up to {depth} levels deep, and shows what is pending in each one.",
+    pickHint: "Cleanup Dash looks for Git repositories inside it, up to {depth} levels deep, and shows what is pending in each one.",
     pickPrompt: "Use this folder",
     folders: "Folders", nFolders: "{n} folders", foldersTitle: "Repository folders",
-    foldersHint: "Git Dash looks for Git repositories in each folder, up to {depth} levels deep.",
+    foldersHint: "Cleanup Dash looks for Git repositories in each folder, up to {depth} levels deep.",
     addFolder: "Add folder…", removeFolder: "Remove this folder", back: "Back to the list",
     reposN: "{n} repos", notFound: "not found", missing: "{n} folder(s) not found",
     alreadyThere: "This folder is in the list already.",
@@ -112,6 +112,8 @@ const STR = {
     removed: "Worktree removed", removedFailed: "Worktree removed, but a later step failed",
     refreshRepo: "Refresh this repository",
     fix_subLatest: "Update submodule", subLatestTip: "Update submodule pointer to the latest commit of its remote branch",
+    hidePointers: "Hide pointer-only repos", resetPointers: "Reset pointers ({n})",
+    resetPointersTip: "Immediately restore all changed submodule pointers to HEAD, including staged changes",
     fix_subReset: "Reset submodule", subResetTip: "Discard pointer change (reset submodule to the recorded commit)",
     fix_discard: "Discard", discardTip: "Discard changes to this file",
     fix_deleteFile: "Delete", deleteFileTip: "Delete this untracked file",
@@ -123,12 +125,12 @@ const STR = {
     ignoreAdded: "Added {line} to {file}.", ignoreExists: "{line} is already in {file}.",
   },
   pt: {
-    title: "Git Dash", choose: "Escolher pasta", refresh: "Atualizar",
+    title: "Cleanup Dash", choose: "Escolher pasta", refresh: "Atualizar",
     pickTitle: "Escolha a pasta dos seus repositórios",
-    pickHint: "O Git Dash procura repositórios Git dentro dela, até {depth} níveis, e mostra as pendências de cada um.",
+    pickHint: "O Cleanup Dash procura repositórios Git dentro dela, até {depth} níveis, e mostra as pendências de cada um.",
     pickPrompt: "Usar esta pasta",
     folders: "Pastas", nFolders: "{n} pastas", foldersTitle: "Pastas de repositórios",
-    foldersHint: "O Git Dash procura repositórios Git em cada pasta, até {depth} níveis.",
+    foldersHint: "O Cleanup Dash procura repositórios Git em cada pasta, até {depth} níveis.",
     addFolder: "Adicionar pasta…", removeFolder: "Remover esta pasta", back: "Voltar para a lista",
     reposN: "{n} repos", notFound: "não encontrada", missing: "{n} pasta(s) não encontrada(s)",
     alreadyThere: "Esta pasta já está na lista.",
@@ -216,6 +218,7 @@ export default class GitDash extends View {
     this.wt = new WtTab(this); // the Worktrees tab
     this.rootErrors = {}; // samePath(root) -> why the folder could not be read
     this.repos = new Map(); // path -> result of analyze(), with `root`
+    this.discovery = new Discovery(findRepos);
     this.gen = 0; // bumps when a run must be ignored (a new folder was chosen)
     this.loading = false;
     this.scanning = false;
@@ -262,7 +265,7 @@ export default class GitDash extends View {
     return typeof v === "boolean" ? v : this.props.fetch === true;
   }
 
-  s(key, vars) { return fill(STR[this.lang][key] ?? key, vars); }
+  s(key, vars) { return fill(STR[this.lang][key] ?? STR.en[key] ?? key, vars); }
 
   gitOff() { return gitOff(); }
 
@@ -274,6 +277,11 @@ export default class GitDash extends View {
   }
 
   // ---- data --------------------------------------------------------------
+
+  get workers() {
+    const n = shared("git-dash.workers");
+    return Number.isInteger(n) ? Math.max(1, Math.min(n, 12)) : 12;
+  }
 
   get autoRefresh() { return shared(KEY_AUTO_REFRESH) === true; }
 
@@ -292,8 +300,7 @@ export default class GitDash extends View {
       try {
         // One search per folder, at the same time. A folder that cannot be read
         // does not stop the others: it goes in rootErrors.
-        const found = await Promise.all(roots.map((root) => findRepos(root, this.depth)
-          .then((list) => ({ root, list }), (e) => ({ root, error: String(e?.message || e) }))));
+        const found = await this.discovery.scan(roots, this.depth);
         if (gen !== this.gen) return;
         const errors = {}, entries = [], seen = new Set();
         let capped = false;
@@ -313,13 +320,15 @@ export default class GitDash extends View {
         this.scanning = false;
         this.progress = { done: 0, total: entries.length };
         cx.notify();
-        await mapLimit(entries, WORKERS, async (entry) => {
+        const progress = progressUpdates(cx);
+        await mapLimit(entries, this.workers, async (entry) => {
+          if (gen !== this.gen) return;
           const r = await analyze(entry, entry.root, { fetch });
           if (gen !== this.gen) return;
           r.root = entry.root;
           this.repos.set(entry.path, r);
           this.progress.done += 1;
-          cx.notify();
+          progress();
         });
         if (gen !== this.gen) return;
         const keep = new Set(entries.map((p) => p.path));
@@ -620,7 +629,7 @@ export default class GitDash extends View {
   header(t) {
     return h_flex().h(40).flex_none().px(12).gap(6).items_center()
       .child(svg(icon("repos")).size(16).flex_none().text_color(t.accent))
-      .child(div().font_semibold().flex_none().child(this.s("title")))
+      .child(div().font_medium().flex_none().child(this.s("title")))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.rootsText()))
       .child(iconButton(t, "gd-fetch", "download", (cx) => this.toggleFetch(cx),
         { active: this.fetch, tooltip: this.s(this.fetch ? "fetchTipOn" : "fetchTipOff") }))
@@ -673,7 +682,7 @@ export default class GitDash extends View {
     };
     return v_flex().flex_1().min_h(0)
       .child(v_flex().flex_none().px(14).pt(4).pb(10).gap(2)
-        .child(div().text_size(13).font_semibold().child(this.s("foldersTitle")))
+        .child(div().text_size(13).font_medium().child(this.s("foldersTitle")))
         .child(div().text_size(11).text_color(t.dim).child(this.s("foldersHint", { depth: this.depth }))))
       .child(v_flex().id("gd-roots").flex_1().min_h(0).overflow_y_scrollbar().border_t(1).border_color(t.border)
         .children(this.roots.map(row))
@@ -754,7 +763,7 @@ export default class GitDash extends View {
     } else if (ask?.kind === "ignore") {
       const pick = ask.choices.find((c) => c.value === ask.choice) ?? ask.choices[0];
       main = panel(
-        div().text_size(11).font_semibold().text_color(t.foreground).truncate().child(this.s("ignoreTitle", { path: ask.file })),
+        div().text_size(11).font_medium().text_color(t.foreground).truncate().child(this.s("ignoreTitle", { path: ask.file })),
         v_flex().gap(2).children(ask.choices.map((c) => {
           const on = c.value === ask.choice;
           return h_flex().id(key(`gd-ign-${c.value}`)).h(24).px(8).gap(8).items_center().rounded(6).cursor_pointer()
@@ -810,7 +819,7 @@ export default class GitDash extends View {
         .child(this.s("manual", { text: fx.manual.map((m) => this.s(`m_${m}`)).join(", ") }))))
       .child(main)
       .when(Boolean(res), (e) => e.child(v_flex().gap(2).p(8).rounded(8).bg(tint(res.ok ? t.ansi2 : t.ansi1, "14"))
-        .child(div().text_size(11).font_semibold().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
+        .child(div().text_size(11).font_medium().text_color(res.ok ? t.ansi2 : t.ansi1).child(this.s(res.ok ? "done" : "failed")))
         .children(tail.map((line) => div().w_full().truncate().font_family(mono()).text_size(10).text_color(t.muted).child(line)))
         .when(!res.ok && Boolean(res.failed), (x) => x.child(h_flex().pt(4).child(
           smallButton(t, key("gd-retry"), this.s("retryTab"), (cx) => this.openTerminal(r, "tab", cx, ["git", ...res.failed]),
@@ -853,6 +862,7 @@ export default class GitDash extends View {
 
   repoCard(r, t) {
     const open = this.open.has(r.path);
+    const pointers = r.error ? [] : r.files.filter((f) => f.pointer);
     const fx = fixes(r, (dir) => this.inUse(dir));
     const expandable = Boolean(r.error) || r.files.length > 0 || fx.auto.length > 0 || pending(r) || this.result.has(r.path);
     const notes = r.notes.map((n) => this.noteText(n));
@@ -863,7 +873,13 @@ export default class GitDash extends View {
       }))
       .child(h_flex().gap(8).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(this.sevColor(r, t)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(this.label(r)))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().child(this.label(r)))
+        .when(pointers.length > 0, (e) => e.child(smallButton(t, "gd-reset-pointers-" + r.path,
+          this.s("resetPointers", { n: pointers.length }), (cx) => {
+            this.open.add(r.path);
+            this.execute(r.path, resetPointerSteps(pointers), this.s("fix_subReset"), cx);
+          }, { tone: "danger", tooltip: this.s("resetPointersTip"),
+            disabled: this.loading || this.refreshing.has(r.path) || this.running.has(r.path) })))
         .child(iconButton(t, `gd-ref-${r.path}`, "refresh",
           (cx) => { this.result.delete(r.path); this.refreshOne(r.path, cx, { fetch: this.fetch }); },
           { size: 22, iconSize: 13, spin: this.refreshing.has(r.path), disabled: this.refreshing.has(r.path) || this.running.has(r.path), tooltip: this.s("refreshRepo"), stop: true }))
@@ -886,7 +902,7 @@ export default class GitDash extends View {
     return v_flex().flex_1().min_h(0).items_center().justify_center().gap(10).p(24)
       .child(div().size(44).rounded(12).flex().items_center().justify_center().bg(t.raised)
         .child(svg(icon("repos")).size(22).text_color(t.accent)))
-      .child(div().text_size(14).font_semibold().text_color(t.foreground).child(title))
+      .child(div().text_size(14).font_medium().text_color(t.foreground).child(title))
       .when(Boolean(detail), (e) => e.child(div().max_w(300).text_size(12).text_color(t.dim).text_center().child(detail)))
       .when(Boolean(action), (e) => e.child(action))
       .when(withButton, (e) => e.child(h_flex().gap(8)
@@ -923,7 +939,10 @@ export default class GitDash extends View {
     }
     if (!this.repos.size) return busy(t, this.s("analyzing", this.progress), where);
 
-    const all = [...this.repos.values()];
+    const hide = shared("git-dash.hidePointers") === true;
+    const repos = [...this.repos.values()];
+    const hidden = repos.filter(pointersOnly);
+    const all = hide ? repos.filter((r) => !pointersOnly(r)) : repos;
     const names = new Map(all.map((r) => [r.path, this.label(r)]));
     const byName = (a, b) => names.get(a.path).localeCompare(names.get(b.path));
     const bad = all.filter((r) => r.error);
@@ -943,9 +962,12 @@ export default class GitDash extends View {
     if (bad.length || this.filter === "errors") chips.push(chip("errors", this.s("errors"), bad.length, t.ansi1));
     chips.push(chip("all", this.s("all"), all.length));
 
+    chips.push(filterChip(t, "gd-hide-pointers", this.s("hidePointers"), hidden.length, hide,
+      (cx) => { setShared("git-dash.hidePointers", !hide); cx.notify(); }, hide ? t.accent : null));
+
     let empty = null;
     if (!shown.length) {
-      empty = q ? this.s("noMatch") : this.filter === "pending" ? this.s("allClean") : this.s("noMatch");
+      empty = q || (hide && hidden.length) ? this.s("noMatch") : this.filter === "pending" ? this.s("allClean") : this.s("noMatch");
     }
 
     return v_flex().flex_1().min_h(0)
@@ -979,7 +1001,7 @@ export default class GitDash extends View {
     if (auto && this.view === "list" && this.roots.length && !this.loading &&
         !this.scanError && (!this.updated || Date.now() - this.updated >= AUTO_MS)) this.refresh(cx);
     if (auto && this.view === "worktrees" && !this.wt.loading &&
-        (this.wt.due || !this.wt.fresh || (this.wt.updated && Date.now() - this.wt.updated >= AUTO_MS))) this.wt.refresh(cx);
+        (this.wt.due || !this.wt.fresh || (this.wt.updated && Date.now() - this.wt.updated >= AUTO_MS))) this.wt.refresh(cx, AUTO_MS);
     const t = theme();
     return dialogKeys(v_flex().id("git-dash").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13), this.keys)

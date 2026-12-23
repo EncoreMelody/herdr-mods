@@ -23,6 +23,8 @@ export class Git {
     this.repos = {}; // where -> { top, repo, name, linked }: these do not change, read once
     this.pending = new Set();
     this.running = false;
+    this.active = null;
+    this.redrawPending = false;
   }
 
   get(w) {
@@ -38,7 +40,11 @@ export class Git {
   /** Queues every folder in `wheres` that is new or older than `everyMs`. */
   due(wheres, everyMs, cx) {
     const now = Date.now();
-    for (const w of wheres) if (!(w in this.info) || now - (this.checked[w] ?? 0) >= everyMs) this.pending.add(w);
+    for (const w of wheres) {
+      // Only an explicit soon() can request another read during the current one.
+      if (w === this.active) continue;
+      if (!(w in this.info) || now - (this.checked[w] ?? 0) >= everyMs) this.pending.add(w);
+    }
     this.pump(cx);
   }
 
@@ -46,21 +52,31 @@ export class Git {
     if (this.running || !this.pending.size) return;
     this.running = true;
     cx.spawn(async (cx) => {
-      while (this.pending.size) {
-        const list = [...this.pending];
-        this.pending.clear();
-        for (const w of list) {
+      try {
+        while (this.pending.size) {
+          const w = this.pending.values().next().value;
+          this.pending.delete(w);
+          this.active = w;
+          const before = this.info[w];
           await this.read(w);
-          cx.notify();
+          this.checked[w] = Date.now();
+          if (!this.redrawPending && JSON.stringify(before) !== JSON.stringify(this.info[w])) {
+            this.redrawPending = true;
+            cx.timer.after(100, (cx) => {
+              this.redrawPending = false;
+              cx.notify();
+            });
+          }
         }
+      } finally {
+        this.active = null;
+        this.running = false;
       }
-      this.running = false;
     });
   }
 
   async read(w) {
     const [on, cwd] = JSON.parse(w);
-    this.checked[w] = Date.now();
     if (!cwd) {
       this.info[w] = null;
       return;
